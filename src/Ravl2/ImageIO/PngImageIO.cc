@@ -17,7 +17,9 @@
 #include <vector>
 #include <cstdio>
 #include <cstring>
+#include <cmath>
 #include <stdexcept>
+#include <fmt/format.h>
 
 #ifdef RAVL2_HAVE_PNG
 #include <png.h>
@@ -227,7 +229,8 @@ namespace Ravl2
 
     //! Write an image as PNG. Throws std::runtime_error on failure.
     template <typename PixelT>
-    void writePng(const std::string &filename, const Array<PixelT, 2> &img, int compression, bool interlace, int filter)
+    //! @param pixelsPerMetre Resolution to record in a pHYs chunk; 0 records none.
+    void writePng(const std::string &filename, const Array<PixelT, 2> &img, int compression, bool interlace, int filter, unsigned pixelsPerMetre)
     {
       using Traits = PngPixelTraits<PixelT>;
       FilePtr file(std::fopen(filename.c_str(), "wb"));
@@ -246,6 +249,8 @@ namespace Ravl2
                    interlace ? PNG_INTERLACE_ADAM7 : PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
       png_set_compression_level(pngPtr, compression);
       if(filter != PNG_ALL_FILTERS) png_set_filter(pngPtr, 0, filter);
+      if(pixelsPerMetre > 0)
+        png_set_pHYs(pngPtr, infoPtr, pixelsPerMetre, pixelsPerMetre, PNG_RESOLUTION_METER);
       png_write_info(pngPtr, infoPtr);
       if constexpr(Traits::bitDepth == 16) {
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -263,12 +268,12 @@ namespace Ravl2
     }
 
     template <typename PixelT>
-    StreamOutputPlan makePngOutputPlan(const std::string &filename, const ConversionChain &chain, int compression, bool interlace, int filter)
+    StreamOutputPlan makePngOutputPlan(const std::string &filename, const ConversionChain &chain, int compression, bool interlace, int filter, unsigned pixelsPerMetre)
     {
       using ViaT = Array<PixelT, 2>;
-      auto strm = std::make_unique<StreamOutputCall<ViaT>>([filename, compression, interlace, filter](const ViaT &img, std::streampos pos) -> std::streampos {
+      auto strm = std::make_unique<StreamOutputCall<ViaT>>([filename, compression, interlace, filter, pixelsPerMetre](const ViaT &img, std::streampos pos) -> std::streampos {
         if(pos != 0) throw std::runtime_error("PNG output does not support seeking.");
-        writePng(filename, img, compression, interlace, filter);
+        writePng(filename, img, compression, interlace, filter, pixelsPerMetre);
         return 0;
       });
       return StreamOutputPlan {std::move(strm), chain, chain.conversionLoss()};
@@ -400,6 +405,17 @@ namespace Ravl2
         int compression = 6;
         bool interlace = false;
         int filter = PNG_ALL_FILTERS;// libpng will choose
+        unsigned pixelsPerMetre = 0;// no pHYs chunk
+        // Resolution, for images that must print or display at a physical size: "dpi" (dots per inch) or
+        // "pixelsPerMetre". Malformed values throw, rather than silently writing a file with no resolution.
+        if(ctx.mFormatHint.contains("dpi") || ctx.mFormatHint.contains("pixelsPerMetre")) {
+          const bool inches = ctx.mFormatHint.contains("dpi");
+          const auto &value = ctx.mFormatHint[inches ? "dpi" : "pixelsPerMetre"];
+          if(!value.is_number() || !(value.get<double>() > 0))
+            throw std::invalid_argument(fmt::format("PNG save option '{}' must be a positive number", inches ? "dpi" : "pixelsPerMetre"));
+          const double perMetre = inches ? value.get<double>() / 0.0254 : value.get<double>();
+          pixelsPerMetre = static_cast<unsigned>(std::lround(perMetre));
+        }
         try {
           if(ctx.mFormatHint.contains("pngCompressionLevel")) compression = std::clamp(ctx.mFormatHint["pngCompressionLevel"].get<int>(), 0, 9);
           if(ctx.mFormatHint.contains("pngInterlace")) interlace = ctx.mFormatHint["pngInterlace"].get<bool>();
@@ -421,12 +437,12 @@ namespace Ravl2
         }
 
         switch(choice) {
-          case Choice::RGB8: return makePngOutputPlan<PixelRGB8>(ctx.mFilename, *bestChain, compression, interlace, filter);
-          case Choice::RGBA8: return makePngOutputPlan<PixelRGBA8>(ctx.mFilename, *bestChain, compression, interlace, filter);
-          case Choice::Gray8: return makePngOutputPlan<uint8_t>(ctx.mFilename, *bestChain, compression, interlace, filter);
-          case Choice::Gray16: return makePngOutputPlan<uint16_t>(ctx.mFilename, *bestChain, compression, interlace, filter);
-          case Choice::RGB16: return makePngOutputPlan<RGB16Pixel>(ctx.mFilename, *bestChain, compression, interlace, filter);
-          case Choice::RGBA16: return makePngOutputPlan<RGBA16Pixel>(ctx.mFilename, *bestChain, compression, interlace, filter);
+          case Choice::RGB8: return makePngOutputPlan<PixelRGB8>(ctx.mFilename, *bestChain, compression, interlace, filter, pixelsPerMetre);
+          case Choice::RGBA8: return makePngOutputPlan<PixelRGBA8>(ctx.mFilename, *bestChain, compression, interlace, filter, pixelsPerMetre);
+          case Choice::Gray8: return makePngOutputPlan<uint8_t>(ctx.mFilename, *bestChain, compression, interlace, filter, pixelsPerMetre);
+          case Choice::Gray16: return makePngOutputPlan<uint16_t>(ctx.mFilename, *bestChain, compression, interlace, filter, pixelsPerMetre);
+          case Choice::RGB16: return makePngOutputPlan<RGB16Pixel>(ctx.mFilename, *bestChain, compression, interlace, filter, pixelsPerMetre);
+          case Choice::RGBA16: return makePngOutputPlan<RGBA16Pixel>(ctx.mFilename, *bestChain, compression, interlace, filter, pixelsPerMetre);
           case Choice::None: break;
         }
         return std::nullopt;

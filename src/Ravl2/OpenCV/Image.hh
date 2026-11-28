@@ -27,6 +27,10 @@ namespace Ravl2
       }
       return steps;
     }
+
+    //! Copy RGB(A) pixels into a new BGR(A) cv::Mat. 'step' is the row pitch in bytes.
+    [[nodiscard]] cv::Mat rgbToCvMat(const PixelRGB8 *data, int rows, int cols, size_t step);
+    [[nodiscard]] cv::Mat rgbaToCvMat(const PixelRGBA8 *data, int rows, int cols, size_t step);
   }// namespace detail
 
   //! Create a cv::Mat from a Ravl2::Array
@@ -37,9 +41,21 @@ namespace Ravl2
     requires WindowedArray<ArrayT, DataT, N>
   cv::Mat toCvMat(const ArrayT &m)
   {
-    Index<N> sizes = m.range().size();
-    const auto steps = detail::cvSteps(m);
-    return cv::Mat(int(N), sizes.data(), cv::DataType<DataT>::type, addressOfMin(m), steps.data());
+    // OpenCV colour images are BGR: RGB(A) arrays are copied with the channels swapped, so the result doesn't
+    // refer to 'm'. (Every other type is a view.)
+    if constexpr((std::is_same_v<std::remove_cv_t<DataT>, PixelRGB8> || std::is_same_v<std::remove_cv_t<DataT>, PixelRGBA8>) && N == 2) {
+      if(m.range().empty())
+        return {};
+      const auto steps = detail::cvSteps(m);
+      if constexpr(std::is_same_v<std::remove_cv_t<DataT>, PixelRGB8>)
+        return detail::rgbToCvMat(addressOfMin(m), m.range(0).size(), m.range(1).size(), steps[0]);
+      else
+        return detail::rgbaToCvMat(addressOfMin(m), m.range(0).size(), m.range(1).size(), steps[0]);
+    } else {
+      Index<N> sizes = m.range().size();
+      const auto steps = detail::cvSteps(m);
+      return cv::Mat(int(N), sizes.data(), cv::DataType<DataT>::type, addressOfMin(m), steps.data());
+    }
   }
 
   //! Create a Ravl2::Array from a cv::Mat
@@ -77,6 +93,20 @@ namespace Ravl2
   //! Make to cv::Mat for  Array<PixelBGR8, N>
   template <>
   cv::Mat toCvMat(const Array<PixelBGR8, 2> &m);
+
+  // toCvMat() of an RGB (PixelRGB8) or RGBA (PixelRGBA8) array or view gives a BGR (CV_8UC3) or BGRA (CV_8UC4)
+  // copy with the channels swapped; see the template above.
+
+  //! @brief OpenCV BGR image (CV_8UC3) to an RGB image, swapping channels. Copies, so the result doesn't refer to
+  //! 'm'. Grey images (CV_8UC1) are expanded to RGB.
+  //! @throws std::runtime_error for other types.
+  template <>
+  Array<PixelRGB8, 2> toArray(const cv::Mat &m);
+
+  //! @brief OpenCV BGRA image (CV_8UC4) to an RGBA image, swapping channels. Copies.
+  //! @throws std::runtime_error for other types.
+  template <>
+  Array<PixelRGBA8, 2> toArray(const cv::Mat &m);
 
   //! Create a Ravl2::ArrayView from a cv::Mat
   //! The type of the array must be the same as the cv::Mat

@@ -3,6 +3,9 @@
 //
 
 #include "Ravl2/OpenCV/Image.hh"
+#include <cassert>
+#include <fmt/format.h>
+#include <opencv2/imgproc.hpp>
 
 namespace Ravl2
 {
@@ -72,6 +75,64 @@ namespace Ravl2
     const auto steps = detail::cvSteps(m);
     cv::Mat img(m.range(0).size(), m.range(1).size(), CV_8UC3, addressOfMin(m), steps[0]);
     return img;
+  }
+
+  namespace detail
+  {
+    cv::Mat rgbToCvMat(const PixelRGB8 *data, int rows, int cols, size_t step)
+    {
+      // cv::Mat has no const constructor; the source is only read.
+      const cv::Mat rgb(rows, cols, CV_8UC3, const_cast<void *>(static_cast<const void *>(data)), step);
+      cv::Mat bgr;
+      cv::cvtColor(rgb, bgr, cv::COLOR_RGB2BGR);
+      return bgr;
+    }
+
+    cv::Mat rgbaToCvMat(const PixelRGBA8 *data, int rows, int cols, size_t step)
+    {
+      const cv::Mat rgba(rows, cols, CV_8UC4, const_cast<void *>(static_cast<const void *>(data)), step);
+      cv::Mat bgra;
+      cv::cvtColor(rgba, bgra, cv::COLOR_RGBA2BGRA);
+      return bgra;
+    }
+  }// namespace detail
+
+  namespace
+  {
+    //! Convert 'm' with cvtColor into a new array of PixelT (whose layout matches 'cvType').
+    template <typename PixelT>
+    Array<PixelT, 2> convertedCopy(const cv::Mat &m, int cvType, int code)
+    {
+      if(m.dims != 2)
+        throw std::runtime_error("toArray: cv::Mat must be 2-dimensional");
+      Array<PixelT, 2> result({m.rows, m.cols});
+      if(m.empty())
+        return result;
+      cv::Mat out(m.rows, m.cols, cvType, addressOfMin(result), detail::cvSteps(result)[0]);
+      cv::cvtColor(m, out, code);
+      // cvtColor writes into 'out' in place when its size and type already match.
+      assert(out.data == reinterpret_cast<uchar *>(addressOfMin(result)));
+      return result;
+    }
+  }// namespace
+
+  template <>
+  Array<PixelRGB8, 2> toArray(const cv::Mat &m)
+  {
+    switch(m.type()) {
+      case CV_8UC3: return convertedCopy<PixelRGB8>(m, CV_8UC3, cv::COLOR_BGR2RGB);
+      case CV_8UC1: return convertedCopy<PixelRGB8>(m, CV_8UC3, cv::COLOR_GRAY2RGB);
+      default:
+        throw std::runtime_error(fmt::format("toArray<PixelRGB8>: expected a BGR (CV_8UC3) or grey (CV_8UC1) cv::Mat, got type {}", m.type()));
+    }
+  }
+
+  template <>
+  Array<PixelRGBA8, 2> toArray(const cv::Mat &m)
+  {
+    if(m.type() != CV_8UC4)
+      throw std::runtime_error(fmt::format("toArray<PixelRGBA8>: expected a BGRA (CV_8UC4) cv::Mat, got type {}", m.type()));
+    return convertedCopy<PixelRGBA8>(m, CV_8UC4, cv::COLOR_BGRA2RGBA);
   }
 
 }// namespace Ravl2

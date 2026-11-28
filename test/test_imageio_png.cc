@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 
 namespace Ravl2
@@ -119,6 +120,47 @@ namespace Ravl2
     REQUIRE(ioLoad(rgba, filename, hints));
     CHECK(rgba[1][2] == PixelRGBA8(12, 12, 12, 253));
     std::filesystem::remove(filename);
+  }
+
+  TEST_CASE("PNG records a resolution when asked")
+  {
+    initPngImageIO();
+    // Reads the pHYs chunk: x and y pixels per unit (big-endian), then the unit (1 = metre).
+    auto readPhys = [](const std::string &filename) -> std::optional<std::array<uint32_t, 3>> {
+      std::ifstream in(filename, std::ios::binary);
+      const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      const auto at = bytes.find("pHYs");
+      if(at == std::string::npos || at + 13 > bytes.size())
+        return std::nullopt;
+      auto u32 = [&](size_t i) {
+        return uint32_t(uint8_t(bytes[i])) << 24 | uint32_t(uint8_t(bytes[i + 1])) << 16 | uint32_t(uint8_t(bytes[i + 2])) << 8 | uint32_t(uint8_t(bytes[i + 3]));
+      };
+      return std::array<uint32_t, 3> {u32(at + 4), u32(at + 8), uint32_t(uint8_t(bytes[at + 12]))};
+    };
+    Array<uint8_t, 2> img({4, 4}, 128);
+
+    const auto withDpi = tempPngPath("dpi");
+    REQUIRE(ioSave(withDpi, img, nlohmann::json {{"dpi", 254}}));
+    auto phys = readPhys(withDpi);
+    REQUIRE(phys);
+    CHECK((*phys)[0] == 10000);// 254 dpi = 10000 pixels per metre
+    CHECK((*phys)[1] == 10000);
+    CHECK((*phys)[2] == 1);
+    Array<uint8_t, 2> back;
+    REQUIRE(ioLoad(back, withDpi, defaultLoadFormatHint(false)));
+    CHECK(back[3][3] == 128);
+
+    const auto withPpm = tempPngPath("ppm");
+    REQUIRE(ioSave(withPpm, img, nlohmann::json {{"pixelsPerMetre", 2835}}));
+    CHECK((*readPhys(withPpm))[0] == 2835);
+
+    // No resolution unless asked; a bad value is an error, not a file without one.
+    const auto plain = tempPngPath("plain");
+    REQUIRE(ioSave(plain, img));
+    CHECK_FALSE(readPhys(plain));
+    CHECK_FALSE(ioSave(tempPngPath("bad"), img, nlohmann::json {{"dpi", "high"}}));
+    for(const auto &f : {withDpi, withPpm, plain})
+      std::filesystem::remove(f);
   }
 
   TEST_CASE("PNG 16-bit grey, interlaced and offset-origin round trips")

@@ -48,7 +48,9 @@ namespace Ravl2
         auto *output = dynamic_cast<StreamOutput<ObjectT> *>(thePlan->mStream.get());
         // Can we write directly to the stream?
         if(output != nullptr) {
-          return output->write(object, output->beginOffset());
+          // A position >= 0 is success, as below. (This returned the position as a bool, so a format writing
+          // directly at position 0 reported failure.)
+          return output->write(object, output->beginOffset()) >= 0;
         }
       }
       return thePlan.value().mStream->anyWrite(thePlan.value().mConversion(std::any(object)), thePlan->mStream->beginOffset()) >= 0;

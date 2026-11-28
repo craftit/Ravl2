@@ -5,6 +5,7 @@
 #include "Ravl2/IO/Cereal.hh"
 #include "Ravl2/3D/PinholeCamera0.hh"
 #include "Ravl2/3D/PinholeCamera3.hh"
+#include "Ravl2/3D/PinholeCamera4.hh"
 #include "Ravl2/3D/TriMesh.hh"
 #include "Ravl2/3D/PinholeCamera1.hh"
 #include "Ravl2/3D/MeshShapes.hh"
@@ -512,5 +513,61 @@ namespace Ravl2
       // Points behind the camera don't project.
       CHECK_FALSE(cam.projectCheck(z, toVector<double>(0.1, 0.1, -2.0)));
     }
+  }
+
+  namespace
+  {
+    //! Checks shared by the distorting camera models: unprojection inverts projection, undistort() inverts
+    //! distort(), and projectJacobian() matches finite differences.
+    template <typename CameraT>
+    void checkDistortingCamera(const CameraT &cam)
+    {
+      for(const auto &x : {toVector<double>(0.3, -0.2, 2.0), toVector<double>(-0.5, 0.6, 1.5), toVector<double>(0.0, 0.0, 3.0)}) {
+        Vector<double, 2> z;
+        cam.project(z, x);
+        Vector<double, 3> dir;
+        cam.projectInverseDirection(dir, z);
+        CHECK((dir * (x[2] / dir[2]) - x).norm() < 1e-9);
+        CHECK((cam.unprojectZ(z, x[2]) - x).norm() < 1e-9);
+
+        Matrix<double, 2, 3> jac;
+        cam.projectJacobian(jac, x);
+        const double h = 1e-6;
+        for(int j = 0; j < 3; ++j) {
+          Vector<double, 3> xp = x;
+          Vector<double, 3> xm = x;
+          xp[j] += h;
+          xm[j] -= h;
+          Vector<double, 2> zp, zm;
+          cam.project(zp, xp);
+          cam.project(zm, xm);
+          const Vector<double, 2> fd = (zp - zm) / (2 * h);
+          CHECK(std::abs(fd[0] - jac(0, j)) < 1e-4);
+          CHECK(std::abs(fd[1] - jac(1, j)) < 1e-4);
+        }
+      }
+      const Vector<double, 2> p = toVector<double>(420.0, 170.0);
+      CHECK((cam.undistort(cam.distort(p)) - p).norm() < 1e-9);
+      Vector<double, 2> z;
+      CHECK_FALSE(cam.projectCheck(z, toVector<double>(0.1, 0.1, -2.0)));
+    }
+  }// namespace
+
+  TEST_CASE("PinholeCamera4 (OpenCV distortion) inverts and differentiates correctly")
+  {
+    const PinholeCamera0<double> base(240, 320, 500, 520, Matrix<double, 3, 3>::Identity(), Vector<double, 3>::Zero(), IndexRange<2>({480, 640}));
+    // Barrel with tangential terms, pincushion, and none.
+    for(const auto &coefficients : {PinholeCamera4<double>::CoefficientsT {-0.28, 0.09, 0.001, -0.0015, -0.012},
+                                    PinholeCamera4<double>::CoefficientsT {0.12, 0.02, -0.002, 0.001, 0.0},
+                                    PinholeCamera4<double>::CoefficientsT {}}) {
+      const PinholeCamera4<double> cam(base, coefficients);
+      checkDistortingCamera(cam);
+    }
+  }
+
+  TEST_CASE("PinholeCamera3 projectJacobian includes its distortion")
+  {
+    const PinholeCamera0<double> base(240, 320, 500, 500, Matrix<double, 3, 3>::Identity(), Vector<double, 3>::Zero(), IndexRange<2>({480, 640}));
+    checkDistortingCamera(PinholeCamera3<double>(base, -0.2, 0.05));
   }
 }

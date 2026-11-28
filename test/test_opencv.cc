@@ -9,9 +9,86 @@
 #include "Ravl2/Array.hh"
 #include "Ravl2/OpenCV/Image.hh"
 #include "Ravl2/OpenCV/Geometry.hh"
+#include "Ravl2/3D/PinholeCamera4.hh"
+#include <opencv2/calib3d.hpp>
 
 namespace Ravl2
 {
+  TEST_CASE("RGB and RGBA images convert to and from OpenCV with the channels swapped")
+  {
+    // OpenCV is BGR; RAVL2 video and display images are RGB. These conversions copy and swap.
+    Array<PixelRGB8, 2> rgb({2, 3});
+    for(int r = 0; r < 2; ++r)
+      for(int c = 0; c < 3; ++c)
+        rgb[r][c] = PixelRGB8(uint8_t(10 * r + c), 100, 200);
+    cv::Mat bgr = toCvMat(rgb);
+    REQUIRE(bgr.type() == CV_8UC3);
+    CHECK(bgr.rows == 2);
+    CHECK(bgr.cols == 3);
+    CHECK(bgr.at<cv::Vec3b>(1, 2)[0] == 200);// blue first
+    CHECK(bgr.at<cv::Vec3b>(1, 2)[2] == 12);
+    // A sub-array keeps its own pixels.
+    auto window = clip(rgb, IndexRange<2>({{1, 1}, {1, 2}}));
+    cv::Mat part = toCvMat(window);
+    CHECK(part.cols == 2);
+    CHECK(part.at<cv::Vec3b>(0, 0)[2] == 11);
+
+    Array<PixelRGB8, 2> back = toArray<PixelRGB8, 2>(bgr);
+    CHECK(back.range() == rgb.range());
+    CHECK(back[1][2] == rgb[1][2]);
+    bgr.at<cv::Vec3b>(0, 0) = cv::Vec3b(0, 0, 0);
+    CHECK(back[0][0] == rgb[0][0]);// a copy, not a view
+
+    cv::Mat grey(2, 2, CV_8UC1, cv::Scalar(42));
+    CHECK(toArray<PixelRGB8, 2>(grey)[1][1] == PixelRGB8(42, 42, 42));
+    CHECK_THROWS_AS((toArray<PixelRGB8, 2>(cv::Mat(2, 2, CV_32FC1))), std::runtime_error);
+
+    Array<PixelRGBA8, 2> rgba({1, 1}, PixelRGBA8(1, 2, 3, 4));
+    cv::Mat bgra = toCvMat(rgba);
+    REQUIRE(bgra.type() == CV_8UC4);
+    CHECK(bgra.at<cv::Vec4b>(0, 0) == cv::Vec4b(3, 2, 1, 4));
+    CHECK(toArray<PixelRGBA8, 2>(bgra)[0][0] == rgba[0][0]);
+  }
+
+  TEST_CASE("PinholeCamera4 matches OpenCV's distortion model")
+  {
+    // OpenCV intrinsics, extrinsics and distortion (k1, k2, p1, p2, k3), as cv::calibrateCamera returns them.
+    const double fx = 610, fy = 605, cx = 330, cy = 236;
+    const std::array<double, 5> dist {-0.31, 0.11, 0.0012, -0.0009, -0.018};
+    cv::Mat K = (cv::Mat_<double>(3, 3) << fx, 0, cx, 0, fy, cy, 0, 0, 1);
+    cv::Mat distMat(1, 5, CV_64F, const_cast<double *>(dist.data()));
+    const cv::Vec3d rvec(0.05, -0.1, 0.02);
+    const cv::Vec3d tvec(0.1, -0.05, 0.4);
+    cv::Matx33d Rcv;
+    cv::Rodrigues(rvec, Rcv);
+    const auto cam = PinholeCamera4<double>::fromParameters<CameraCoordinateSystemT::OpenCV>(
+      cx, cy, fx, fy, toMatrix<double, 3, 3>(Rcv), Vector<double, 3>(tvec[0], tvec[1], tvec[2]), IndexRange<2>({480, 640}), dist);
+
+    std::vector<cv::Point3d> world;
+    for(double x : {-0.2, 0.0, 0.15})
+      for(double y : {-0.15, 0.05, 0.2})
+        world.emplace_back(x, y, 1.0 + 0.3 * x);
+    std::vector<cv::Point2d> projected;
+    cv::projectPoints(world, rvec, tvec, K, distMat, projected);
+    for(size_t i = 0; i < world.size(); ++i) {
+      Vector<double, 2> z;
+      cam.project(z, Vector<double, 3>(world[i].x, world[i].y, world[i].z));
+      // RAVL2 gives (row, col) = OpenCV's (y, x).
+      CHECK(std::abs(z[0] - projected[i].y) < 1e-6);
+      CHECK(std::abs(z[1] - projected[i].x) < 1e-6);
+    }
+
+    // Undistortion agrees with OpenCV's to its iteration tolerance (OpenCV iterates a fixed number of times).
+    std::vector<cv::Point2d> undistorted;
+    cv::undistortPoints(projected, undistorted, K, distMat, cv::noArray(), K,
+                        cv::TermCriteria(cv::TermCriteria::COUNT | cv::TermCriteria::EPS, 100, 1e-14));
+    for(size_t i = 0; i < projected.size(); ++i) {
+      const auto u = cam.undistort(Vector<double, 2>(projected[i].y, projected[i].x));
+      CHECK(std::abs(u[0] - undistorted[i].y) < 1e-6);
+      CHECK(std::abs(u[1] - undistorted[i].x) < 1e-6);
+    }
+  }
+
   TEST_CASE("Affine converts to and from cv::Affine3")
   {
     // toAffine read nonexistent members and toCvAffine called nonexistent rotation(): neither compiled.

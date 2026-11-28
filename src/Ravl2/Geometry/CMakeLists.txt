@@ -40,6 +40,7 @@ add_library (Ravl2Geometry
         Quad.cc Quad.hh
         NSphere.cc NSphere.hh
         GPSCoordinate.cc GPSCoordinate.hh
+        VectorDocument.cc VectorDocument.hh
 )
 
 add_library(ravl2::Ravl2Geometry ALIAS Ravl2Geometry)

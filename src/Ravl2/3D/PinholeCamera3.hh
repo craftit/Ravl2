@@ -127,6 +127,28 @@ namespace Ravl2
       return this->m_frame.contains(toIndex(pix));
     }
 
+    //! Jacobian of project() with respect to the 3-D point, distortion included. (This model used to inherit
+    //! PinholeCamera0's, which ignores the distortion, so e.g. Triangulate refined against the wrong slope.)
+    void projectJacobian(Matrix<RealT, 2, 3> &Jz, const Vector<RealT, 3> &x) const
+    {
+      const Vector<RealT, 3> Rx = this->m_R * x + this->m_t;
+      const RealT invZ = RealT(1) / Rx[2];
+      const Vector<RealT, 2> n = toVector<RealT>(Rx[0] * invZ, Rx[1] * invZ);
+      Matrix<RealT, 2, 3> Jn;
+      for(int j = 0; j < 3; ++j) {
+        Jn(0, j) = (this->m_R(0, j) - n[0] * this->m_R(2, j)) * invZ;
+        Jn(1, j) = (this->m_R(1, j) - n[1] * this->m_R(2, j)) * invZ;
+      }
+      // distort0 scales n by s = 1 + k1 r^2 + k2 r^4, so d/dn = s I + 2 (ds/dr^2) n n^T.
+      const RealT r2 = n.squaredNorm();
+      const RealT s = 1 + this->m_k1 * r2 + this->m_k2 * r2 * r2;
+      const RealT ds = this->m_k1 + 2 * this->m_k2 * r2;
+      const Matrix<RealT, 2, 2> Jd = s * Matrix<RealT, 2, 2>::Identity() + 2 * ds * n * n.transpose();
+      Matrix<RealT, 2, 2> F;
+      F << this->m_fx, 0, 0, this->m_fy;
+      Jz = F * Jd * Jn;
+    }
+
     //! Inverse projection up to a scale factor.
     //! origin + lambda*projectInverseDirection is the camera ray
     //! corresponding to image point z.

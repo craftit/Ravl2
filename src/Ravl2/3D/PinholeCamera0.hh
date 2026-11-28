@@ -131,10 +131,11 @@ namespace Ravl2
       auto fx = config.getNumber<RealT>("fx","Focal length",1.0,0.0,1e4);
       auto fy = config.getNumber<RealT>("fy","Focal length",1.0,0.0,1e4);
       auto t = config.getPoint<RealT,3>("t","Translation",0.0,-1e5,1e5);
-      Vector<float,3> angle = config.getPoint<RealT,3>("rotation","Rotation",0,-360,+360);
+      // (Was hard-wired to float, so this didn't compile for PinholeCamera0<double>.)
+      Vector<RealT,3> angle = config.getPoint<RealT,3>("rotation","Rotation",0,-360,+360);
       for(unsigned i = 0; i < 3; i++)
         angle[i] = deg2rad(angle[i]);
-      auto R = Quaternion<float>::fromEulerAnglesXYZ(angle).toMatrix();
+      Matrix<RealT, 3, 3> R = Quaternion<RealT>::fromEulerAnglesXYZ(angle).toMatrix();
       auto frame = config.template get<Ravl2::IndexRange<2>>("frame","Image frame",IndexRange<2>({{0,0},{0,0}}));
 
       auto coordSysStr = config.getString("coordinateSystem","Coordinate system","OpenCV");

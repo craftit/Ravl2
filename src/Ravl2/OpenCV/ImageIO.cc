@@ -317,10 +317,7 @@ namespace Ravl2
     // greyscale (PixelRGB8 -> uint8 -> cv::Mat) and every saved colour image silently loses
     // its chroma (found via all-grey surface textures whose in-memory data was colour).
     [[maybe_unused]] bool g_reg8 = registerConversion([](Array<PixelRGB8, 2> img) -> cv::Mat {
-      const cv::Mat rgb(img.range(0).size(), img.range(1).size(), CV_8UC3, addressOfMin(img), detail::cvSteps(img)[0]);
-      cv::Mat bgr;
-      cv::cvtColor(rgb, bgr, cv::COLOR_RGB2BGR);// deep copy: safe past img's lifetime
-      return bgr;
+      return toCvMat(img);// BGR deep copy: safe past img's lifetime
     }, 0.98f);
     //[[maybe_unused]] bool g_reg8 = registerConversion([](Array<PixelBGR32F, 2> img) -> cv::Mat { return toCvMat(img).clone(); }, 0.95f);
 

@@ -123,6 +123,10 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- `ioSave()` reported failure for formats that write the object directly (no type conversion) at stream position 0.
+- `PinholeCamera3::projectJacobian()` ignored the distortion (it was inherited from `PinholeCamera0`), so e.g.
+  `Triangulate` refined with the wrong slope. `PinholeCamera0<double>` and `Quaternion<double>::toMatrix()`
+  didn't compile from a `Configuration` / with strict warnings.
 - Capture: `format=mjpeg` (or any compressed format) was ignored on Linux (it was passed as FFmpeg's raw
   `pixel_format`, not `input_format`); a device that substituted another size was used silently; OpenCV camera
   capture couldn't deliver colour frames ("Don't know how to convert OpenCV image type: 16") and reused one
@@ -198,6 +202,15 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `VectorDocument` (`Geometry/VectorDocument.hh`): a page of vector graphics in millimetres (rectangles, lines,
+  polylines, filled polygons, Helvetica text, and two-level images as merged rectangles), written as PDF 1.4 or
+  SVG with `ioSave("board.pdf", doc)`; prints at the stated size. For calibration targets and test charts.
+- PNG save option `dpi` (or `pixelsPerMetre`) records the resolution in a `pHYs` chunk.
+- OpenCV `toCvMat()` of `PixelRGB8`/`PixelRGBA8` arrays and views, and `toArray<PixelRGB8, 2>()` /
+  `toArray<PixelRGBA8, 2>()`, swapping to and from OpenCV's BGR(A) (these copy). Grey `cv::Mat`s convert to RGB.
+- `PinholeCamera4`: OpenCV's standard distortion model (k1, k2, p1, p2, k3, in OpenCV's order and meaning), so
+  `cv::calibrateCamera` results can be used directly; matches `cv::projectPoints`/`cv::undistortPoints`, with
+  an analytic Jacobian. Float and double.
 - Capture options on the URL: `camera:///dev/video8?size=1280x720&fps=60&format=mjpeg&latest=1` (also
   `camera://8`). `latest=1` delivers only the newest frame via `Video::LatestFrameReader`, which can also be used
   directly. `Video/CaptureDevice.hh` parses capture URLs, lists a V4L2 device's formats, sizes and frame rates
