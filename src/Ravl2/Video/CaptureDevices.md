@@ -20,6 +20,11 @@ while(true) {
 | `/dev/video8` | A V4L2 device path (Linux). |
 | `8` | An index. On Linux it means `/dev/video8`. On macOS it is the AVFoundation device index. |
 | *(empty)* | The platform default (`/dev/video0` on Linux, device 0 on macOS). |
+| `/dev/v4l/by-id/usb-046d_Logitech_StreamCam_7FA2D1D5-video-index0` | A udev alias. It is stable across replugging; symlinks are followed. |
+| `serial=7FA2D1D5` | The camera with this USB serial (see [Choosing a camera](#choosing-a-camera)). |
+| `usb=046d:0893` | The camera with this USB vendor:product (`usb=046d` for the vendor alone). |
+| `port=3-1` | The camera on this USB port: bus 3, port 1. Use this for cameras whose serial isn't unique. |
+| `name=streamcam` | The camera whose driver name contains this text, in any case. |
 
 | Option | Example | Meaning |
 |---|---|---|
@@ -31,6 +36,34 @@ while(true) {
 The device part never includes the query, so `/dev/video8?size=...` opens `/dev/video8`.
 
 An option that is left out uses the device's default. That is usually its first mode, often 640x480.
+
+### Choosing a camera
+
+`/dev/videoN` numbers change when cameras are replugged and when the machine reboots, so a calibration or a
+fixed setup should name the camera by identity. Criteria are separated by commas, and all of them must match:
+`camera://usb=048e:0880,port=1-3?size=640x480`. Exactly one camera must match. If none or several do, opening
+throws `std::invalid_argument` with a list of the attached cameras and their identities:
+
+```
+  /dev/video0  USB Webcam  usb=048e:0880 serial=SN0001 port=1-2
+  /dev/video8  Logitech StreamCam  usb=046d:0893 serial=7FA2D1D5 port=3-1
+```
+
+A serial identifies a unit only if the maker gives each one a different serial. Some cheap webcams give every
+unit the same placeholder (`SN0001` above). For those, the USB port is the only stable handle, so plug the camera
+into the same port each time.
+
+Getting identities without opening a camera for capture (`Ravl2/Video/CaptureDevice.hh`):
+- `listCaptureDevices()` lists every attached camera. Metadata-only nodes, such as a UVC camera's second node,
+  are left out.
+- `captureDeviceIdentity(path)` gives one device's identity: driver name, driver, V4L2 `bus_info`, USB vendor
+  and product ids, serial, USB port, sysfs path, the resolved `/dev/videoN`, and its `/dev/v4l` aliases.
+- `captureIdentityForUrl(url)` gives the identity of the camera a URL refers to, for recording which camera a
+  calibration belongs to.
+
+These read V4L2 and sysfs, without streaming, so they work on a camera that is in use. Through the Video API, an
+open device's identity is also in its container's metadata (`capture.serial`, `capture.usb`, `capture.port`,
+`capture.name`, `capture.device`, ...). On platforms other than Linux, only the device path is known.
 
 ### Errors
 

@@ -242,7 +242,11 @@ namespace Ravl2::Video
         }
 
         // Malformed options throw std::invalid_argument naming the option.
-        const CaptureRequest request = parseCaptureUrl(ctx.mFilename);
+        CaptureRequest request = parseCaptureUrl(ctx.mFilename);
+        // camera://serial=...: choose the camera by identity (throws, listing the attached cameras, unless
+        // exactly one matches).
+        if (!request.selector.empty())
+          request.device.devicePath = resolveCaptureDevice(request.selector, listCaptureDevices());
         const DeviceParameters &params = request.device;
         const bool requested = params.width > 0 || params.frameRate > 0 || !params.pixelFormat.empty();
 

@@ -9,6 +9,8 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <stdexcept>
 #include <fmt/format.h>
@@ -72,7 +74,9 @@ namespace Ravl2::Video
     std::string_view device = url.substr(0, queryAt);
     std::string_view query = queryAt == std::string_view::npos ? std::string_view() : url.substr(queryAt + 1);
 
-    if(isIndex(device)) {
+    if(device.find('=') != std::string_view::npos) {
+      request.selector = parseCaptureSelector(device);
+    } else if(isIndex(device)) {
       request.fromIndex = true;
 #ifdef __linux__
       request.device.devicePath = fmt::format("/dev/video{}", device);
@@ -252,6 +256,233 @@ namespace Ravl2::Video
       text += "\n";
     }
     return text;
+  }
+
+  namespace
+  {
+    namespace fs = std::filesystem;
+
+    //! First line of a small sysfs attribute file, trimmed; empty if it can't be read.
+    std::string readAttribute(const fs::path &path)
+    {
+      std::ifstream in(path);
+      std::string line;
+      std::getline(in, line);
+      while(!line.empty() && std::isspace(static_cast<unsigned char>(line.back())))
+        line.pop_back();
+      return line;
+    }
+
+    fs::path canonicalOrSelf(const fs::path &path)
+    {
+      std::error_code ec;
+      auto result = fs::canonical(path, ec);
+      return ec ? path : result;
+    }
+
+    //! Number in "videoN", for ordering; -1 if not of that form.
+    int videoNumber(const std::string &node)
+    {
+      if(node.rfind("video", 0) != 0 || node.size() == 5)
+        return -1;
+      int n = 0;
+      for(size_t i = 5; i < node.size(); ++i) {
+        if(!std::isdigit(static_cast<unsigned char>(node[i])))
+          return -1;
+        n = n * 10 + (node[i] - '0');
+      }
+      return n;
+    }
+  }// namespace
+
+  std::optional<CaptureDeviceIdentity> captureDeviceIdentity(const std::string &devicePath, const std::string &sysRoot, const std::string &devRoot)
+  {
+    CaptureDeviceIdentity id;
+    const fs::path node = canonicalOrSelf(devicePath);// follows /dev/v4l/by-id/... links
+    id.devicePath = node.string();
+    bool known = false;
+#ifdef __linux__
+    const fs::path sysNode = fs::path(sysRoot) / "class" / "video4linux" / node.filename();
+    std::error_code ec;
+    if(fs::exists(sysNode, ec)) {
+      known = true;
+      id.name = readAttribute(sysNode / "name");
+      // A capture node has index 0; uvcvideo's metadata node for the same camera has index 1.
+      id.capture = readAttribute(sysNode / "index") == "0";
+      // Walk up from the node's device to the USB device, the first directory with an idVendor.
+      fs::path dir = canonicalOrSelf(sysNode / "device");
+      const fs::path root = canonicalOrSelf(sysRoot);
+      for(int depth = 0; depth < 8 && !dir.empty() && dir != dir.root_path() && dir.string().rfind(root.string(), 0) == 0; ++depth) {
+        if(fs::exists(dir / "idVendor", ec)) {
+          id.vendorId = readAttribute(dir / "idVendor");
+          id.productId = readAttribute(dir / "idProduct");
+          id.serial = readAttribute(dir / "serial");
+          id.usbPort = dir.filename().string();
+          id.sysfsPath = dir.string();
+          break;
+        }
+        dir = dir.parent_path();
+      }
+    }
+    // The driver's own view, if the node can be opened (it can while another process streams from it).
+    const int fd = ::open(node.c_str(), O_RDONLY | O_NONBLOCK);
+    if(fd >= 0) {
+      v4l2_capability cap {};
+      if(::ioctl(fd, VIDIOC_QUERYCAP, &cap) == 0) {
+        known = true;
+        id.name = reinterpret_cast<const char *>(cap.card);
+        id.driver = reinterpret_cast<const char *>(cap.driver);
+        id.busInfo = reinterpret_cast<const char *>(cap.bus_info);
+        const unsigned caps = (cap.capabilities & V4L2_CAP_DEVICE_CAPS) ? cap.device_caps : cap.capabilities;
+        id.capture = (caps & (V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_VIDEO_CAPTURE_MPLANE)) != 0;
+      }
+      ::close(fd);
+    }
+    // Stable aliases udev made for the node.
+    for(const char *kind : {"by-id", "by-path"}) {
+      const fs::path dirPath = fs::path(devRoot) / "v4l" / kind;
+      if(!fs::is_directory(dirPath, ec))
+        continue;
+      std::vector<std::string> found;
+      for(const auto &entry : fs::directory_iterator(dirPath, ec))
+        if(canonicalOrSelf(entry.path()) == node)
+          found.push_back(entry.path().string());
+      std::sort(found.begin(), found.end());
+      id.aliases.insert(id.aliases.end(), found.begin(), found.end());
+    }
+#else
+    (void)sysRoot;
+    (void)devRoot;
+    known = !devicePath.empty();
+    id.capture = known;
+#endif
+    if(!known)
+      return std::nullopt;
+    return id;
+  }
+
+  std::vector<CaptureDeviceIdentity> listCaptureDevices(const std::string &sysRoot, const std::string &devRoot)
+  {
+    std::vector<CaptureDeviceIdentity> devices;
+    const fs::path classDir = fs::path(sysRoot) / "class" / "video4linux";
+    std::error_code ec;
+    if(!fs::is_directory(classDir, ec))
+      return devices;
+    std::vector<std::pair<int, std::string>> nodes;
+    for(const auto &entry : fs::directory_iterator(classDir, ec)) {
+      const std::string name = entry.path().filename().string();
+      if(const int n = videoNumber(name); n >= 0)
+        nodes.emplace_back(n, name);
+    }
+    std::sort(nodes.begin(), nodes.end());
+    for(const auto &[n, name] : nodes) {
+      auto id = captureDeviceIdentity((fs::path(devRoot) / name).string(), sysRoot, devRoot);
+      if(id && id->capture)
+        devices.push_back(std::move(*id));
+    }
+    return devices;
+  }
+
+  std::string describeCaptureDevices(const std::vector<CaptureDeviceIdentity> &devices)
+  {
+    if(devices.empty())
+      return "  (no capture devices)\n";
+    std::string text;
+    for(const auto &d : devices) {
+      text += fmt::format("  {}  {}", d.devicePath, d.name.empty() ? "?" : d.name);
+      if(!d.vendorId.empty())
+        text += fmt::format("  usb={}:{}", d.vendorId, d.productId);
+      if(!d.serial.empty())
+        text += fmt::format(" serial={}", d.serial);
+      if(!d.usbPort.empty())
+        text += fmt::format(" port={}", d.usbPort);
+      text += "\n";
+    }
+    return text;
+  }
+
+  bool CaptureSelector::matches(const CaptureDeviceIdentity &device) const
+  {
+    if(!serial.empty() && device.serial != serial)
+      return false;
+    if(!vendorId.empty() && device.vendorId != vendorId)
+      return false;
+    if(!productId.empty() && device.productId != productId)
+      return false;
+    if(!port.empty() && device.usbPort != port)
+      return false;
+    if(!name.empty() && lowerCase(device.name).find(lowerCase(name)) == std::string::npos)
+      return false;
+    return true;
+  }
+
+  CaptureSelector parseCaptureSelector(std::string_view text)
+  {
+    CaptureSelector selector;
+    auto isHexId = [](std::string_view id) {
+      return id.size() == 4 && std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
+    };
+    while(!text.empty()) {
+      const auto commaAt = text.find(',');
+      std::string_view item = text.substr(0, commaAt);
+      text = commaAt == std::string_view::npos ? std::string_view() : text.substr(commaAt + 1);
+      if(item.empty())
+        continue;
+      const auto eqAt = item.find('=');
+      if(eqAt == std::string_view::npos)
+        throw std::invalid_argument(fmt::format("Camera selector '{}' should be key=value (serial, usb, port or name)", item));
+      const std::string key = lowerCase(item.substr(0, eqAt));
+      const std::string_view value = item.substr(eqAt + 1);
+      if(value.empty())
+        throw std::invalid_argument(fmt::format("Camera selector '{}' needs a value", key));
+      if(key == "serial") {
+        selector.serial = std::string(value);
+      } else if(key == "usb") {
+        const auto colonAt = value.find(':');
+        const std::string_view vendor = value.substr(0, colonAt);
+        const std::string_view product = colonAt == std::string_view::npos ? std::string_view() : value.substr(colonAt + 1);
+        if(!isHexId(vendor) || (colonAt != std::string_view::npos && !isHexId(product)))
+          throw std::invalid_argument(fmt::format("Camera selector 'usb={}' should be VVVV:PPPP in hex, e.g. usb=046d:0893", value));
+        selector.vendorId = lowerCase(vendor);
+        selector.productId = lowerCase(product);
+      } else if(key == "port") {
+        selector.port = std::string(value);
+      } else if(key == "name") {
+        selector.name = std::string(value);
+      } else {
+        throw std::invalid_argument(fmt::format("Unknown camera selector '{}' (expected serial, usb, port or name)", key));
+      }
+    }
+    if(selector.empty())
+      throw std::invalid_argument("Empty camera selector");
+    return selector;
+  }
+
+  std::string resolveCaptureDevice(const CaptureSelector &selector, const std::vector<CaptureDeviceIdentity> &devices)
+  {
+    std::vector<const CaptureDeviceIdentity *> matches;
+    for(const auto &d : devices)
+      if(selector.matches(d))
+        matches.push_back(&d);
+    if(matches.size() == 1)
+      return matches.front()->devicePath;
+    if(matches.empty())
+      throw std::invalid_argument(fmt::format("No camera matches the selector. Attached cameras:\n{}", describeCaptureDevices(devices)));
+    std::vector<CaptureDeviceIdentity> several;
+    for(const auto *m : matches)
+      several.push_back(*m);
+    throw std::invalid_argument(fmt::format("{} cameras match the selector; add serial= or port= to choose one:\n{}", matches.size(),
+                                            describeCaptureDevices(several)));
+  }
+
+  std::optional<CaptureDeviceIdentity> captureIdentityForUrl(std::string_view url)
+  {
+    CaptureRequest request = parseCaptureUrl(url);
+    if(!request.selector.empty())
+      request.device.devicePath = resolveCaptureDevice(request.selector, listCaptureDevices());
+    if(request.device.devicePath.empty())
+      request.device.devicePath = "/dev/video0";
+    return captureDeviceIdentity(request.device.devicePath);
   }
 
 }// namespace Ravl2::Video

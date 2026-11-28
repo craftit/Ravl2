@@ -4,6 +4,7 @@
 
 #include "Ravl2/Video/FfmpegMediaContainer.hh"
 #include "Ravl2/Video/FfmpegMultiStreamIterator.hh"
+#include "Ravl2/Video/CaptureDevice.hh"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -388,6 +389,18 @@ namespace Ravl2::Video
 
     // Extract metadata from the format context
     container->extractMetadata();
+
+    // Which physical camera this is (see CaptureDeviceIdentity), as "capture.*" metadata.
+    if (auto identity = captureDeviceIdentity(devicePath))
+    {
+      container->m_metadata["capture.device"] = identity->devicePath;
+      container->m_metadata["capture.name"] = identity->name;
+      container->m_metadata["capture.driver"] = identity->driver;
+      container->m_metadata["capture.busInfo"] = identity->busInfo;
+      container->m_metadata["capture.usb"] = identity->vendorId.empty() ? std::string() : identity->vendorId + ":" + identity->productId;
+      container->m_metadata["capture.serial"] = identity->serial;
+      container->m_metadata["capture.port"] = identity->usbPort;
+    }
 
     return VideoResult<std::shared_ptr<MediaContainer>>(std::static_pointer_cast<MediaContainer>(container));
   }

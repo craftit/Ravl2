@@ -217,6 +217,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Capture device identity (`Video/CaptureDevice.hh`): `listCaptureDevices()`, `captureDeviceIdentity(path)` and
+  `captureIdentityForUrl(url)` give each camera's name, USB vendor/product, serial, USB port and `/dev/v4l`
+  aliases from V4L2 and sysfs, without streaming. URLs can choose a camera by identity, e.g.
+  `camera://serial=7FA2D1D5?size=1280x720` or `camera://usb=048e:0880,port=1-3`, failing with a list of the
+  attached cameras unless exactly one matches. Opened devices carry their identity as `capture.*` metadata.
 - `Video::TimedImage<ImageT>`: read video or cameras through RavlIO with each frame's timestamp and id,
   `openInputStream<Video::TimedImage<Array<PixelRGB8, 2>>>(url)`. Common image types are registered;
   `Video::registerTimedImageType<ImageT>()` adds others.

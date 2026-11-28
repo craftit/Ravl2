@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <thread>
 
@@ -193,6 +194,137 @@ namespace Ravl2::Video
 
     // A size no mode has is refused with the modes listed.
     CHECK_THROWS_AS(openRgb("camera://" + *device + "?size=7x7"), std::invalid_argument);
+  }
+
+  namespace
+  {
+    //! A fake sysfs and /dev tree: a StreamCam (capture node video8, metadata node video9, a by-id alias) and two
+    //! generic webcams sharing the placeholder serial "SN0001" on ports 1-2 and 1-3.
+    struct FakeDevices {
+      std::filesystem::path root;
+      std::string sys() const { return (root / "sys").string(); }
+      std::string dev() const { return (root / "dev").string(); }
+
+      FakeDevices()
+          : root(std::filesystem::temp_directory_path() / ("ravl2-fakedev-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())))
+      {
+        namespace fs = std::filesystem;
+        auto write = [](const fs::path &path, const std::string &text) {
+          fs::create_directories(path.parent_path());
+          std::ofstream(path) << text << "\n";
+        };
+        auto usbDevice = [&](const std::string &port, const std::string &vendor, const std::string &product, const std::string &serial) {
+          const fs::path dir = root / "sys/devices/pci0000:00/0000:05:00.0" / ("usb" + port.substr(0, 1)) / port;
+          write(dir / "idVendor", vendor);
+          write(dir / "idProduct", product);
+          write(dir / "serial", serial);
+          fs::create_directories(dir / (port + ":1.0"));
+          return dir / (port + ":1.0");
+        };
+        auto node = [&](const std::string &video, const std::string &name, const std::string &index, const fs::path &interface) {
+          const fs::path dir = root / "sys/class/video4linux" / video;
+          write(dir / "name", name);
+          write(dir / "index", index);
+          fs::create_directory_symlink(interface, dir / "device");
+          write(root / "dev" / video, "");
+        };
+        const auto streamCam = usbDevice("3-1", "046d", "0893", "7FA2D1D5");
+        node("video8", "Logitech StreamCam", "0", streamCam);
+        node("video9", "Logitech StreamCam", "1", streamCam);// metadata node
+        node("video0", "USB Webcam", "0", usbDevice("1-2", "048e", "0880", "SN0001"));
+        node("video2", "USB Webcam", "0", usbDevice("1-3", "048e", "0880", "SN0001"));
+        fs::create_directories(root / "dev/v4l/by-id");
+        fs::create_symlink("../../video8", root / "dev/v4l/by-id/usb-046d_Logitech_StreamCam_7FA2D1D5-video-index0");
+      }
+      ~FakeDevices() { std::filesystem::remove_all(root); }
+    };
+  }// namespace
+
+  TEST_CASE("Capture device identities come from sysfs", "[Video][Capture]")
+  {
+    FakeDevices fake;
+    const auto devices = listCaptureDevices(fake.sys(), fake.dev());
+    // Capture nodes only, in /dev/videoN order: the StreamCam's metadata node (video9) is left out.
+    REQUIRE(devices.size() == 3);
+    CHECK(std::filesystem::path(devices[0].devicePath).filename() == "video0");
+    CHECK(std::filesystem::path(devices[1].devicePath).filename() == "video2");
+    const auto &cam = devices[2];
+    CHECK(std::filesystem::path(cam.devicePath).filename() == "video8");
+    CHECK(cam.name == "Logitech StreamCam");
+    CHECK(cam.vendorId == "046d");
+    CHECK(cam.productId == "0893");
+    CHECK(cam.serial == "7FA2D1D5");
+    CHECK(cam.usbPort == "3-1");
+    REQUIRE(cam.aliases.size() == 1);
+    CHECK(cam.aliases[0].find("by-id/usb-046d_Logitech_StreamCam_7FA2D1D5") != std::string::npos);
+
+    // Through the stable alias: the same camera, resolved to its node.
+    auto viaAlias = captureDeviceIdentity(cam.aliases[0], fake.sys(), fake.dev());
+    REQUIRE(viaAlias);
+    CHECK(viaAlias->devicePath == cam.devicePath);
+    CHECK(viaAlias->serial == "7FA2D1D5");
+    CHECK_FALSE(captureDeviceIdentity((fake.root / "dev/video77").string(), fake.sys(), fake.dev()));
+
+    const std::string listing = describeCaptureDevices(devices);
+    CHECK(listing.find("Logitech StreamCam  usb=046d:0893 serial=7FA2D1D5 port=3-1") != std::string::npos);
+  }
+
+  TEST_CASE("Cameras are selected by identity", "[Video][Capture]")
+  {
+    FakeDevices fake;
+    const auto devices = listCaptureDevices(fake.sys(), fake.dev());
+    auto pick = [&](const std::string &text) { return std::filesystem::path(resolveCaptureDevice(parseCaptureSelector(text), devices)).filename().string(); };
+    CHECK(pick("serial=7FA2D1D5") == "video8");
+    CHECK(pick("usb=046d:0893") == "video8");
+    CHECK(pick("usb=046D") == "video8");// hex in any case
+    CHECK(pick("name=streamcam") == "video8");
+    // The generic webcams share a serial: only the port tells them apart.
+    CHECK(pick("usb=048e:0880,port=1-3") == "video2");
+    try {
+      (void)pick("serial=SN0001");
+      FAIL("two cameras matched without an error");
+    } catch(const std::invalid_argument &e) {
+      const std::string message = e.what();
+      CHECK(message.find("2 cameras match") != std::string::npos);
+      CHECK(message.find("port=1-2") != std::string::npos);
+      CHECK(message.find("port=1-3") != std::string::npos);
+    }
+    try {
+      (void)pick("serial=NOPE");
+      FAIL("no camera matched without an error");
+    } catch(const std::invalid_argument &e) {
+      // Lists every attached camera with its identity.
+      CHECK(std::string(e.what()).find("serial=7FA2D1D5") != std::string::npos);
+    }
+    CHECK_THROWS_AS(parseCaptureSelector("colour=red"), std::invalid_argument);
+    CHECK_THROWS_AS(parseCaptureSelector("usb=46d:893"), std::invalid_argument);
+    CHECK_THROWS_AS(parseCaptureSelector("serial="), std::invalid_argument);
+
+    // In a URL: the selector replaces the path; options still apply.
+    auto request = parseCaptureUrl("serial=7FA2D1D5?size=1280x720&fps=30");
+    CHECK(request.selector.serial == "7FA2D1D5");
+    CHECK(request.device.devicePath.empty());
+    CHECK(request.device.width == 1280);
+  }
+
+  TEST_CASE("Live camera identity", "[Video][Capture][Device]")
+  {
+    initIO();
+    const auto devices = listCaptureDevices();
+    if(devices.empty())
+      SKIP("No V4L2 capture device on this machine");
+    INFO("Attached:\n" << describeCaptureDevices(devices));
+    const auto &first = devices.front();
+    CHECK_FALSE(first.name.empty());
+    CHECK(first.capture);
+    if(first.usbPort.empty())
+      SKIP("First camera isn't USB");
+    // Open it by its port, and the opened device is the same node.
+    auto identity = captureIdentityForUrl("port=" + first.usbPort);
+    REQUIRE(identity);
+    CHECK(identity->devicePath == first.devicePath);
+    auto stream = openRgb("camera://port=" + first.usbPort + "?latest=1");
+    CHECK(stream.valid());
   }
 
 }// namespace Ravl2::Video
