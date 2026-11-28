@@ -562,6 +562,21 @@ namespace Ravl2::Video
     return "?";
   }
 
+  bool looksLikePlaceholderSerial(std::string_view serial)
+  {
+    if(serial.size() <= 6)// "SN0001", "0001", "123456"
+      return true;
+    if(std::all_of(serial.begin(), serial.end(), [&](char c) { return c == serial.front(); }))
+      return true;// "00000000", "FFFFFFFF"
+    bool ascending = true;
+    bool descending = true;
+    for(size_t i = 1; i < serial.size(); ++i) {
+      ascending &= serial[i] == char(serial[i - 1] + 1) || (serial[i - 1] == '9' && serial[i] == '0');
+      descending &= serial[i] == char(serial[i - 1] - 1);
+    }
+    return ascending || descending;// "123456789", "0123456789", "987654321"
+  }
+
   std::vector<MediaDevice> groupMediaDevices(const std::vector<CaptureDeviceIdentity> &videoNodes, const std::vector<AudioInputIdentity> &audioInputs)
   {
     std::vector<MediaDevice> devices;
@@ -614,10 +629,12 @@ namespace Ravl2::Video
       const bool serialUnique = !device.serial.empty() && std::count_if(devices.begin(), devices.end(), [&](const MediaDevice &other) {
         return other.serial == device.serial;
       }) == 1;
-      if(serialUnique)
+      // A unique, real-looking serial names the unit wherever it's plugged in. Otherwise the USB ids and port
+      // (the ids keep a different device later plugged into that port from matching).
+      if(serialUnique && !looksLikePlaceholderSerial(device.serial))
         device.selector = "serial=" + device.serial;
       else if(!device.usbPort.empty())
-        device.selector = "port=" + device.usbPort;
+        device.selector = (device.vendorId.empty() ? std::string() : "usb=" + device.vendorId + ":" + device.productId + ",") + "port=" + device.usbPort;
       const auto imageParts = std::count_if(device.parts.begin(), device.parts.end(), [](const MediaDevicePart &p) {
         return p.kind == MediaDevicePart::Kind::Video || p.kind == MediaDevicePart::Kind::Depth || p.kind == MediaDevicePart::Kind::Infrared;
       });
@@ -634,6 +651,9 @@ namespace Ravl2::Video
           part.url = "camera://" + device.selector + ",role=" + std::string(part.kind == MediaDevicePart::Kind::Video ? "video" : "infrared");
         else
           part.url = "camera://" + device.selector;
+        // An infrared node may also offer other formats (the D455's lists uyvy422); ask for the grey image.
+        if(part.kind == MediaDevicePart::Kind::Infrared && part.formats.size() > 1)
+          part.url += "?format=gray";
       }
     }
     return devices;

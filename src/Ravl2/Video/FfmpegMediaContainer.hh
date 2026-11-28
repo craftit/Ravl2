@@ -152,6 +152,7 @@ namespace Ravl2::Video
 
     bool m_isLiveDevice = false;  //!< Opened with openDevice(): no read-ahead, non-blocking reads
     float m_readTimeout = 5.0f;   //!< Live devices: seconds without a frame before a read fails
+    bool m_deviceStalled = false; //!< A read timed out: later reads fail at once rather than wait again
 
   public:
     //! True for a container opened from a capture device (openDevice()).

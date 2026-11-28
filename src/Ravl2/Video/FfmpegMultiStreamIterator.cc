@@ -407,6 +407,10 @@ namespace Ravl2::Video
     }
     m_ffmpegContainer->m_demuxerUsed = true;
 
+    // Live devices read no frames ahead, from the start (see calculateQueueSize()).
+    if (m_ffmpegContainer->isLiveDevice())
+      m_minQueueSize = 1;
+
     // Pre-fill the packet queue before reading the first frame
     auto queueResult = fillPacketQueue();
     if (!queueResult.isSuccess() && queueResult.error() != VideoErrorCode::EndOfStream)
@@ -1666,6 +1670,8 @@ namespace Ravl2::Video
       int result = av_read_frame(container.m_formatContext, m_packet.get());
       if (result == AVERROR(EAGAIN) && container.isLiveDevice())
       {
+        if (container.m_deviceStalled)
+          return VideoResult<void>(VideoErrorCode::ResourceUnavailable);
         // Non-blocking capture device with no frame ready: wait for one, up to its read timeout, so a camera that
         // stops delivering (e.g. after corrupted buffers) ends the stream with an error instead of stalling.
         const auto start = std::chrono::steady_clock::now();
@@ -1675,6 +1681,7 @@ namespace Ravl2::Video
           if (container.readTimeout() > 0 && std::chrono::steady_clock::now() - start > timeout)
           {
             SPDLOG_ERROR("Capture device delivered no frame for {} s; giving up", container.readTimeout());
+            container.m_deviceStalled = true;
             return VideoResult<void>(VideoErrorCode::ResourceUnavailable);
           }
           std::this_thread::sleep_for(std::chrono::microseconds(500));

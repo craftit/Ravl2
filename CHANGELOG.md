@@ -229,7 +229,10 @@ may have relied on or worked around: check code that uses them.
   audio inputs on the same USB device), each openable part with its URL; depth cameras such as the RealSense
   D455 are recognised from their formats. Selector `role=video|depth|infrared` picks one node of a multi-stream
   camera; `name=` also matches the full USB product name (V4L2 truncates names to 31 characters).
-- Capture URL option `timeout=` (seconds, default 5): a read with no frame in that time fails instead of waiting.
+- Capture URL option `timeout=` (seconds, default 5): opening, or a read, with no frame in that time fails
+  instead of waiting; after one timeout, later reads fail at once.
+- Discovery names devices with placeholder serials (`SN0001`, `123456789`, ...) by USB ids and port, and asks for
+  `format=gray` on infrared nodes that also offer other formats.
 - Capture device identity (`Video/CaptureDevice.hh`): `listCaptureDevices()`, `captureDeviceIdentity(path)` and
   `captureIdentityForUrl(url)` give each camera's name, USB vendor/product, serial, USB port and `/dev/v4l`
   aliases from V4L2 and sysfs, without streaming. URLs can choose a camera by identity, e.g.

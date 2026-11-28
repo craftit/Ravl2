@@ -6,6 +6,7 @@
 #include "Ravl2/Video/FfmpegMultiStreamIterator.hh"
 #include "Ravl2/Video/CaptureDevice.hh"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <fmt/format.h>
@@ -298,6 +299,25 @@ namespace Ravl2::Video
     }
     formatContext->flags |= AVFMT_FLAG_NONBLOCK;
 #endif
+    // Bound opening and probing by the read timeout too: with no frames, probing a non-blocking device retries
+    // until interrupted. (A camera giving nothing took 35 s to fail.)
+    struct OpenDeadline {
+      std::chrono::steady_clock::time_point at;
+    };
+    OpenDeadline deadline {std::chrono::steady_clock::now()
+                           + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>(params.readTimeout))};
+    if (params.readTimeout > 0)
+    {
+      if (formatContext == nullptr)
+        formatContext = avformat_alloc_context();
+      if (formatContext != nullptr)
+      {
+        formatContext->interrupt_callback.callback = [](void *opaque) -> int {
+          return std::chrono::steady_clock::now() > static_cast<OpenDeadline *>(opaque)->at ? 1 : 0;
+        };
+        formatContext->interrupt_callback.opaque = &deadline;
+      }
+    }
     int result = avformat_open_input(&formatContext, devicePath.c_str(), inputFormat, &options);
 
     // Free the option dictionary
@@ -316,8 +336,12 @@ namespace Ravl2::Video
 
     // Read stream information
     result = avformat_find_stream_info(formatContext, nullptr);
+    // The deadline only covers opening; reads have their own timeout.
+    formatContext->interrupt_callback = AVIOInterruptCB {nullptr, nullptr};
     if (result < 0)
     {
+      if (result == AVERROR_EXIT)
+        SPDLOG_ERROR("Capture device '{}' delivered nothing to identify its stream within {} s", devicePath, params.readTimeout);
       container->close();
       return VideoResult<std::shared_ptr<MediaContainer>>(convertFfmpegError(result));
     }

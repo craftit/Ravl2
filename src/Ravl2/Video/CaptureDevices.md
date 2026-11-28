@@ -65,13 +65,18 @@ microphone). Each part RAVL2 can open comes with its URL. `describeMediaDevices(
   Intel(R) RealSense(TM) Depth Camera 455 (depth camera)  usb=8086:0b5c serial=224223133394 port=4-6
     depth       /dev/video2 [z16]
     metadata    /dev/video3
-    infrared    /dev/video4 [gray y8i]  camera://serial=224223133394,role=infrared
+    infrared    /dev/video4 [gray uyvy422 y8i y12i]  camera://serial=224223133394,role=infrared?format=gray
     video       /dev/video6 [yuyv422 rgb24]  camera://serial=224223133394,role=video
   Logitech StreamCam  usb=046d:0893 serial=7FA2D1D5 port=3-9
     video       /dev/video8 [mjpeg yuyv422]  camera://serial=7FA2D1D5
     metadata    /dev/video9
     audio input hw:CARD=StreamCam
 ```
+
+Each device's URL names it by serial when the serial is unique among the attached devices and doesn't look like
+a placeholder. Otherwise it uses the USB ids and port, e.g. `camera://usb=048e:0880,port=5-1`. A serial counts as
+a placeholder if it has six characters or fewer (`SN0001`), one repeated character, or consecutive digits
+(`123456789`); see `looksLikePlaceholderSerial()`.
 
 A node's role comes from the formats it offers: `z16` means depth, and grey or `y8i` on an Intel RealSense means
 infrared. RAVL2 can't decode depth (Z16) or the interleaved stereo infrared formats yet, and audio capture isn't
@@ -155,9 +160,9 @@ The clock depends on the source:
 
 ## Buffering
 
-Capture devices are read with no read-ahead, so frames are delivered as soon as they are decoded. A read
-waits up to `timeout` seconds (default 5) for a frame, then fails with an error rather than stalling, for
-example after a camera starts sending corrupted buffers.
+Capture devices are read with no read-ahead, so frames are delivered as soon as they are decoded. Opening, and each read, waits up to `timeout` seconds (default 5) for the device, then fails with an error
+rather than stalling, for example when a camera starts sending corrupted buffers. Once a read has timed out,
+later reads fail at once.
 
 **Default.** Reads are in order and block until the next frame arrives. If you read more slowly than the camera
 delivers, frames queue up. FFmpeg's V4L2 input asks the driver for up to 256 buffers, so latency can grow to

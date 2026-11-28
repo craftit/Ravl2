@@ -129,8 +129,8 @@ namespace Ravl2::Video
     std::string serial;    //!< USB serial; may be empty or a placeholder shared by every unit
     std::string usbPort;   //!< USB bus and port chain
     std::string sysfsPath; //!< sysfs directory of the USB device
-    std::string selector;  //!< Selector naming this device in a URL: serial=S if no other attached device shares
-                           //!< its serial, else port=P (camera://<selector>,role=...)
+    std::string selector;  //!< Selector naming this device in a URL: serial=S if the serial is unique among the
+                           //!< attached devices and doesn't look like a placeholder, else usb=VVVV:PPPP,port=P
     bool depthCamera = false;//!< Has a depth part (e.g. Intel RealSense D4xx)
     std::vector<MediaDevicePart> parts;
   };
@@ -157,6 +157,11 @@ namespace Ravl2::Video
   //! is this applied to what sysfs reports; exposed for testing and for other sources of identities.
   [[nodiscard]] std::vector<MediaDevice> groupMediaDevices(const std::vector<CaptureDeviceIdentity> &videoNodes,
                                                            const std::vector<AudioInputIdentity> &audioInputs);
+
+  //! True for a serial that probably isn't unique to the unit: six characters or fewer (e.g. "SN0001"), one
+  //! repeated character, or a run of consecutive digits ("123456789"). Discovery names such devices by USB ids
+  //! and port instead.
+  [[nodiscard]] bool looksLikePlaceholderSerial(std::string_view serial);
 
   //! A readable list, one device per line followed by its parts.
   [[nodiscard]] std::string describeMediaDevices(const std::vector<MediaDevice> &devices);

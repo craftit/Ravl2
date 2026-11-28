@@ -403,7 +403,7 @@ namespace Ravl2::Video
     CHECK(d455.parts[0].kind == MediaDevicePart::Kind::Depth);
     CHECK(d455.parts[0].url.empty());// z16 can't be decoded yet
     CHECK(d455.parts[2].kind == MediaDevicePart::Kind::Infrared);
-    CHECK(d455.parts[2].url == "camera://serial=224223133394,role=infrared");
+    CHECK(d455.parts[2].url == "camera://serial=224223133394,role=infrared?format=gray");
     CHECK(d455.parts[4].kind == MediaDevicePart::Kind::Video);
     CHECK(d455.parts[4].url == "camera://serial=224223133394,role=video");
     CHECK(d455.parts[1].kind == MediaDevicePart::Kind::Metadata);
@@ -415,10 +415,18 @@ namespace Ravl2::Video
     CHECK(cam.parts[2].kind == MediaDevicePart::Kind::AudioInput);
     CHECK(cam.parts[2].node == "hw:CARD=StreamCam");
 
-    // Webcams sharing a serial are named by port.
-    CHECK(devices[2].selector == "port=1-2");
-    CHECK(devices[3].selector == "port=1-3");
-    CHECK(devices[3].parts[0].url == "camera://port=1-3");
+    // Webcams with a placeholder serial are named by USB ids and port.
+    CHECK(devices[2].selector == "usb=048e:0880,port=1-2");
+    CHECK(devices[3].selector == "usb=048e:0880,port=1-3");
+    CHECK(devices[3].parts[0].url == "camera://usb=048e:0880,port=1-3");
+    // ... even when only one is attached: another of the model would make serial=SN0001 ambiguous.
+    std::vector<CaptureDeviceIdentity> oneWebcam {attachedNodes()[8]};
+    CHECK(groupMediaDevices(oneWebcam, {})[0].selector == "usb=048e:0880,port=1-2");
+    CHECK(looksLikePlaceholderSerial("SN0001"));
+    CHECK(looksLikePlaceholderSerial("123456789"));
+    CHECK(looksLikePlaceholderSerial("00000000"));
+    CHECK_FALSE(looksLikePlaceholderSerial("7FA2D1D5"));
+    CHECK_FALSE(looksLikePlaceholderSerial("224223133394"));
 
     // The D455's nodes share a serial; role picks one.
     std::vector<CaptureDeviceIdentity> captureNodes;
