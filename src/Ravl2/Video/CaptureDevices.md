@@ -24,7 +24,8 @@ while(true) {
 | `serial=7FA2D1D5` | The camera with this USB serial (see [Choosing a camera](#choosing-a-camera)). |
 | `usb=046d:0893` | The camera with this USB vendor:product (`usb=046d` for the vendor alone). |
 | `port=3-1` | The camera on this USB port: bus 3, port 1. Use this for cameras whose serial isn't unique. |
-| `name=streamcam` | The camera whose driver name contains this text, in any case. |
+| `name=streamcam` | The camera whose name contains this text, in any case. The name can be the driver's (cut at 31 characters) or the full USB product name. |
+| `serial=224223133394,role=depth` | One part of a multi-stream camera, such as an Intel RealSense's `video`, `depth` or `infrared` node. |
 
 | Option | Example | Meaning |
 |---|---|---|
@@ -32,6 +33,7 @@ while(true) {
 | `fps` | `fps=60` | Frame rate. |
 | `format` | `format=mjpeg` | Capture format, as FFmpeg/V4L2 names it: `mjpeg`, `yuyv422`, `nv12`, `h264`, and so on. `yuyv`, `yuy2`, `mjpg` and `jpeg` are accepted too. |
 | `latest` | `latest=1` | Deliver only the newest frame (see [Buffering](#buffering)). |
+| `timeout` | `timeout=2` | Seconds a read waits for a frame before failing (default 5; `0` waits forever). |
 
 The device part never includes the query, so `/dev/video8?size=...` opens `/dev/video8`.
 
@@ -52,6 +54,31 @@ throws `std::invalid_argument` with a list of the attached cameras and their ide
 A serial identifies a unit only if the maker gives each one a different serial. Some cheap webcams give every
 unit the same placeholder (`SN0001` above). For those, the USB port is the only stable handle, so plug the camera
 into the same port each time.
+
+### Discovering devices
+
+`listMediaDevices()` lists physical devices rather than device nodes. Each device carries its identity and its
+parts: colour, depth, infrared and metadata nodes, plus any audio input on the same USB device (a webcam's
+microphone). Each part RAVL2 can open comes with its URL. `describeMediaDevices()` prints the list:
+
+```
+  Intel(R) RealSense(TM) Depth Camera 455 (depth camera)  usb=8086:0b5c serial=224223133394 port=4-6
+    depth       /dev/video2 [z16]
+    metadata    /dev/video3
+    infrared    /dev/video4 [gray y8i]  camera://serial=224223133394,role=infrared
+    video       /dev/video6 [yuyv422 rgb24]  camera://serial=224223133394,role=video
+  Logitech StreamCam  usb=046d:0893 serial=7FA2D1D5 port=3-9
+    video       /dev/video8 [mjpeg yuyv422]  camera://serial=7FA2D1D5
+    metadata    /dev/video9
+    audio input hw:CARD=StreamCam
+```
+
+A node's role comes from the formats it offers: `z16` means depth, and grey or `y8i` on an Intel RealSense means
+infrared. RAVL2 can't decode depth (Z16) or the interleaved stereo infrared formats yet, and audio capture isn't
+implemented, so those parts have no URL. The list is Linux only for now; on macOS and Windows use
+`FfmpegMediaContainer::enumerateDevices()`.
+
+### Identities
 
 Getting identities without opening a camera for capture (`Ravl2/Video/CaptureDevice.hh`):
 - `listCaptureDevices()` lists every attached camera. Metadata-only nodes, such as a UVC camera's second node,
@@ -116,13 +143,21 @@ auto frame = camera.get();
 process(frame.image, frame.timestamp);   // microseconds
 ```
 
-For V4L2 the timestamp is the kernel's buffer timestamp, which FFmpeg converts to wall-clock time in its
-default timestamp mode. It is taken when the frame was captured, not when your code received it. For files it is
-the frame's presentation time. The common image types are registered (RGB, RGBA, BGR, grey, YUV 4:2:0); call
+The clock depends on the source:
+- **V4L2 cameras (Linux):** the kernel's capture timestamp on `CLOCK_MONOTONIC`, in microseconds, which FFmpeg
+  passes through unconverted. It is the same clock as `std::chrono::steady_clock` on Linux, so
+  `steady_clock::now().time_since_epoch()` minus the timestamp is the delay since capture. It records when the
+  frame was captured, not when your code received it.
+- **Files:** the frame's presentation time from the start of the stream.
+- **Other platforms:** whatever FFmpeg's device input gives; not yet checked. The common image types are registered (RGB, RGBA, BGR, grey, YUV 4:2:0); call
 `Video::registerTimedImageType<ImageT>()` once for others. The Video API (`FfmpegMediaContainer`,
 `StreamIterator`) gives the same times through `Frame::timestamp()`.
 
 ## Buffering
+
+Capture devices are read with no read-ahead, so frames are delivered as soon as they are decoded. A read
+waits up to `timeout` seconds (default 5) for a frame, then fails with an error rather than stalling, for
+example after a camera starts sending corrupted buffers.
 
 **Default.** Reads are in order and block until the next frame arrives. If you read more slowly than the camera
 delivers, frames queue up. FFmpeg's V4L2 input asks the driver for up to 256 buffers, so latency can grow to

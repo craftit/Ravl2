@@ -131,6 +131,14 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- Capture latency: the iterator read 32 frames ahead even for live devices, so frames arrived about 1.1 s after
+  capture at 30 fps, even with `latest=1`. Capture devices now read no frames ahead and decode with low delay.
+- A capture device that stopped delivering frames (e.g. after "corrupted data" buffers) stalled the read forever;
+  reads are non-blocking on Linux and fail after `timeout`.
+- `CaptureDevices.md` said V4L2 timestamps were wall-clock; they are the kernel's `CLOCK_MONOTONIC` (the same
+  clock as `std::chrono::steady_clock` on Linux).
+- Tests read files with `istreambuf_iterator`, which GCC 13 flags with a false `-Wnull-dereference` (fatal with
+  warnings as errors).
 - `FfmpegMediaContainer::createIterator()` held its shared lock while the iterator's constructor took it again on
   the same thread (undefined; deadlocks if a writer waits in between).
 - `PinholeCamera0::isInView()` and `PinholeCamera3::isInView()` didn't compile for `double` cameras.
@@ -217,6 +225,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `listMediaDevices()`: physical devices with their parts grouped (colour, depth, infrared and metadata nodes, and
+  audio inputs on the same USB device), each openable part with its URL; depth cameras such as the RealSense
+  D455 are recognised from their formats. Selector `role=video|depth|infrared` picks one node of a multi-stream
+  camera; `name=` also matches the full USB product name (V4L2 truncates names to 31 characters).
+- Capture URL option `timeout=` (seconds, default 5): a read with no frame in that time fails instead of waiting.
 - Capture device identity (`Video/CaptureDevice.hh`): `listCaptureDevices()`, `captureDeviceIdentity(path)` and
   `captureIdentityForUrl(url)` give each camera's name, USB vendor/product, serial, USB port and `/dev/v4l`
   aliases from V4L2 and sysfs, without streaming. URLs can choose a camera by identity, e.g.

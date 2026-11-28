@@ -150,6 +150,17 @@ namespace Ravl2::Video
     //! Metadata dictionary
     std::map<std::string, std::string> m_metadata;
 
+    bool m_isLiveDevice = false;  //!< Opened with openDevice(): no read-ahead, non-blocking reads
+    float m_readTimeout = 5.0f;   //!< Live devices: seconds without a frame before a read fails
+
+  public:
+    //! True for a container opened from a capture device (openDevice()).
+    [[nodiscard]] bool isLiveDevice() const { return m_isLiveDevice; }
+    //! Live devices: seconds a read waits for a frame before failing (0 = forever).
+    [[nodiscard]] float readTimeout() const { return m_readTimeout; }
+
+  private:
+
     //! Flag indicating if FFmpeg has been initialised
     static bool s_ffmpegInitialized;
 

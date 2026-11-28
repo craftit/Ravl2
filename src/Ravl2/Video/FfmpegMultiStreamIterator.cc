@@ -8,6 +8,8 @@
 #include "Ravl2/Pixel/Colour.hh"
 #include <iostream>
 #include <algorithm>
+#include <thread>
+#include <chrono>
 #include <stdexcept>
 #include <spdlog/spdlog.h>
 extern "C" {
@@ -426,6 +428,15 @@ namespace Ravl2::Video
 
   void FfmpegMultiStreamIterator::calculateQueueSize()
   {
+    // Live capture: deliver each frame as soon as it's decoded. Reading ahead here put every frame 32 behind
+    // the camera (about 1.1 s at 30 fps), even through LatestFrameReader. Capture streams have no B-frames.
+    if (ffmpegContainer().isLiveDevice())
+    {
+      m_minQueueSize = 1;
+      SPDLOG_DEBUG("Live capture device: packet queue size 1 on iter {}", static_cast<void *>(this));
+      return;
+    }
+
     // Start with a reasonable minimum
     m_minQueueSize = 32;
 
@@ -1653,6 +1664,24 @@ namespace Ravl2::Video
       // Read a packet
       auto&container = ffmpegContainer();
       int result = av_read_frame(container.m_formatContext, m_packet.get());
+      if (result == AVERROR(EAGAIN) && container.isLiveDevice())
+      {
+        // Non-blocking capture device with no frame ready: wait for one, up to its read timeout, so a camera that
+        // stops delivering (e.g. after corrupted buffers) ends the stream with an error instead of stalling.
+        const auto start = std::chrono::steady_clock::now();
+        const auto timeout = std::chrono::duration<float>(container.readTimeout());
+        while (result == AVERROR(EAGAIN))
+        {
+          if (container.readTimeout() > 0 && std::chrono::steady_clock::now() - start > timeout)
+          {
+            SPDLOG_ERROR("Capture device delivered no frame for {} s; giving up", container.readTimeout());
+            return VideoResult<void>(VideoErrorCode::ResourceUnavailable);
+          }
+          std::this_thread::sleep_for(std::chrono::microseconds(500));
+          av_packet_unref(m_packet.get());
+          result = av_read_frame(container.m_formatContext, m_packet.get());
+        }
+      }
 
       if (result < 0)
       {

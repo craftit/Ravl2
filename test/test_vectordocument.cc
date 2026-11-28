@@ -6,6 +6,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <regex>
 #include <string>
 
@@ -18,8 +19,11 @@ namespace Ravl2
   {
     std::string readFile(const std::filesystem::path &path)
     {
+      // (Not istreambuf_iterator: GCC 13 gives a false -Wnull-dereference inside it, failing -Werror builds.)
       std::ifstream in(path, std::ios::binary);
-      return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+      std::ostringstream buffer;
+      buffer << in.rdbuf();
+      return buffer.str();
     }
 
     std::filesystem::path tempPath(const std::string &extension)

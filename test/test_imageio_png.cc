@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <optional>
 #include <string>
 
@@ -127,8 +128,11 @@ namespace Ravl2
     initPngImageIO();
     // Reads the pHYs chunk: x and y pixels per unit (big-endian), then the unit (1 = metre).
     auto readPhys = [](const std::string &filename) -> std::optional<std::array<uint32_t, 3>> {
+      // (Not istreambuf_iterator: GCC 13 gives a false -Wnull-dereference inside it, failing -Werror builds.)
       std::ifstream in(filename, std::ios::binary);
-      const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      std::ostringstream buffer;
+      buffer << in.rdbuf();
+      const std::string bytes = buffer.str();
       const auto at = bytes.find("pHYs");
       if(at == std::string::npos || at + 13 > bytes.size())
         return std::nullopt;

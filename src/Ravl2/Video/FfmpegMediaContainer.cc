@@ -287,6 +287,17 @@ namespace Ravl2::Video
 
     // Open the device
     AVFormatContext* formatContext = nullptr;
+#ifdef __linux__
+    // Non-blocking reads, so a device that stops delivering frames is reported after readTimeout instead of
+    // blocking forever (V4L2 opens the device O_NONBLOCK when the flag is set before opening).
+    formatContext = avformat_alloc_context();
+    if (formatContext == nullptr)
+    {
+      av_dict_free(&options);
+      return VideoResult<std::shared_ptr<MediaContainer>>(VideoErrorCode::MemoryError);
+    }
+    formatContext->flags |= AVFMT_FLAG_NONBLOCK;
+#endif
     int result = avformat_open_input(&formatContext, devicePath.c_str(), inputFormat, &options);
 
     // Free the option dictionary
@@ -377,6 +388,8 @@ namespace Ravl2::Video
       }
 
       // Open the codec
+      // Live capture: output each frame as soon as it's decoded.
+      codecContext->flags |= AV_CODEC_FLAG_LOW_DELAY;
       if (avcodec_open2(codecContext, codec, nullptr) < 0)
       {
         avcodec_free_context(&codecContext);
@@ -389,6 +402,9 @@ namespace Ravl2::Video
 
     // Extract metadata from the format context
     container->extractMetadata();
+
+    container->m_isLiveDevice = true;
+    container->m_readTimeout = params.readTimeout;
 
     // Which physical camera this is (see CaptureDeviceIdentity), as "capture.*" metadata.
     if (auto identity = captureDeviceIdentity(devicePath))

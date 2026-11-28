@@ -113,6 +113,7 @@ namespace Ravl2::Video
     float frameRate = 0.0f; //!< Requested frame rate (0 for device default)
     std::string pixelFormat; //!< Requested pixel format (empty for device default, e.g., "mjpeg", "yuyv422")
     int bufferCount = 4; //!< Number of capture buffers
+    float readTimeout = 5.0f; //!< Seconds to wait for a frame before reporting the device stalled (0 = forever)
   };
 
   //! Seeking behavior flags

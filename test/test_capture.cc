@@ -80,6 +80,9 @@ namespace Ravl2::Video
     CHECK_THROWS_AS(parseCaptureUrl("/dev/video0?size=640x0"), std::invalid_argument);
     CHECK_THROWS_AS(parseCaptureUrl("/dev/video0?fps=fast"), std::invalid_argument);
     CHECK_THROWS_AS(parseCaptureUrl("/dev/video0?latest=maybe"), std::invalid_argument);
+    CHECK(parseCaptureUrl("/dev/video0").device.readTimeout == 5.0f);
+    CHECK(parseCaptureUrl("/dev/video0?timeout=0.5").device.readTimeout == 0.5f);
+    CHECK_THROWS_AS(parseCaptureUrl("/dev/video0?timeout=-1"), std::invalid_argument);
   }
 
   TEST_CASE("Capture requests are checked against device modes", "[Video][Capture]")
@@ -229,7 +232,17 @@ namespace Ravl2::Video
           write(root / "dev" / video, "");
         };
         const auto streamCam = usbDevice("3-1", "046d", "0893", "7FA2D1D5");
+        write(streamCam.parent_path() / "product", "Logitech StreamCam");
         node("video8", "Logitech StreamCam", "0", streamCam);
+        // Its microphone: an ALSA card on another interface of the same USB device.
+        const fs::path audioInterface = streamCam.parent_path() / "3-1:1.2";
+        fs::create_directories(audioInterface);
+        write(root / "sys/class/sound/card1/id", "StreamCam");
+        write(root / "sys/class/sound/card1/pcmC1D0c/dev", "116:4");
+        fs::create_directory_symlink(audioInterface, root / "sys/class/sound/card1/device");
+        // A playback-only card (HDMI), which isn't an input.
+        write(root / "sys/class/sound/card0/id", "HDMI");
+        write(root / "sys/class/sound/card0/pcmC0D3p/dev", "116:3");
         node("video9", "Logitech StreamCam", "1", streamCam);// metadata node
         node("video0", "USB Webcam", "0", usbDevice("1-2", "048e", "0880", "SN0001"));
         node("video2", "USB Webcam", "0", usbDevice("1-3", "048e", "0880", "SN0001"));
@@ -325,6 +338,124 @@ namespace Ravl2::Video
     CHECK(identity->devicePath == first.devicePath);
     auto stream = openRgb("camera://port=" + first.usbPort + "?latest=1");
     CHECK(stream.valid());
+  }
+
+  TEST_CASE("Capture node roles come from their formats", "[Video][Capture]")
+  {
+    CHECK(classifyCaptureRole({"z16"}, "8086") == CaptureRole::Depth);
+    CHECK(classifyCaptureRole({"gray", "y8i"}, "8086") == CaptureRole::Infrared);
+    CHECK(classifyCaptureRole({"gray"}, "8086") == CaptureRole::Infrared);
+    CHECK(classifyCaptureRole({"yuyv422", "rgb24"}, "8086") == CaptureRole::Video);// RealSense colour
+    CHECK(classifyCaptureRole({"gray"}, "046d") == CaptureRole::Video);            // a grey webcam
+    CHECK(classifyCaptureRole({"mjpeg", "yuyv422"}, "046d") == CaptureRole::Video);
+    CHECK(captureFormatName("Z16 ") == "z16");
+    CHECK(captureFormatName("Y8I ") == "y8i");
+  }
+
+  namespace
+  {
+    CaptureDeviceIdentity nodeIdentity(std::string node, std::string name, std::string vendor, std::string product, std::string serial,
+                                       std::string port, bool capture, std::vector<std::string> formats)
+    {
+      CaptureDeviceIdentity id;
+      id.devicePath = std::move(node);
+      id.name = std::move(name);
+      id.vendorId = std::move(vendor);
+      id.productId = std::move(product);
+      id.serial = std::move(serial);
+      id.usbPort = port;
+      id.sysfsPath = "/sys/devices/usb/" + port;
+      id.capture = capture;
+      id.formats = std::move(formats);
+      id.role = capture ? classifyCaptureRole(id.formats, id.vendorId) : CaptureRole::Metadata;
+      return id;
+    }
+
+    //! A D455 (depth, infrared, colour, each with a metadata node), a StreamCam with its microphone, and two
+    //! generic webcams sharing a placeholder serial.
+    std::vector<CaptureDeviceIdentity> attachedNodes()
+    {
+      const std::string d455 = "Intel(R) RealSense(TM) Depth Camera 455";
+      return {nodeIdentity("/dev/video0", d455, "8086", "0b5c", "224223133394", "2-3", true, {"z16"}),
+              nodeIdentity("/dev/video1", d455, "8086", "0b5c", "224223133394", "2-3", false, {}),
+              nodeIdentity("/dev/video2", d455, "8086", "0b5c", "224223133394", "2-3", true, {"gray", "y8i"}),
+              nodeIdentity("/dev/video3", d455, "8086", "0b5c", "224223133394", "2-3", false, {}),
+              nodeIdentity("/dev/video4", d455, "8086", "0b5c", "224223133394", "2-3", true, {"yuyv422", "rgb24"}),
+              nodeIdentity("/dev/video5", d455, "8086", "0b5c", "224223133394", "2-3", false, {}),
+              nodeIdentity("/dev/video8", "Logitech StreamCam", "046d", "0893", "7FA2D1D5", "3-1", true, {"mjpeg", "yuyv422"}),
+              nodeIdentity("/dev/video9", "Logitech StreamCam", "046d", "0893", "7FA2D1D5", "3-1", false, {}),
+              nodeIdentity("/dev/video10", "USB Webcam", "048e", "0880", "SN0001", "1-2", true, {"mjpeg"}),
+              nodeIdentity("/dev/video12", "USB Webcam", "048e", "0880", "SN0001", "1-3", true, {"mjpeg"})};
+    }
+  }// namespace
+
+  TEST_CASE("Media devices group a depth camera's nodes and a webcam's microphone", "[Video][Capture]")
+  {
+    const std::vector<AudioInputIdentity> audio {{"hw:CARD=StreamCam", "Logitech StreamCam", "046d", "0893", "7FA2D1D5", "3-1", "/sys/devices/usb/3-1"}};
+    const auto devices = groupMediaDevices(attachedNodes(), audio);
+    INFO(describeMediaDevices(devices));
+    REQUIRE(devices.size() == 4);
+
+    const auto &d455 = devices[0];
+    CHECK(d455.depthCamera);
+    CHECK(d455.selector == "serial=224223133394");
+    REQUIRE(d455.parts.size() == 6);
+    CHECK(d455.parts[0].kind == MediaDevicePart::Kind::Depth);
+    CHECK(d455.parts[0].url.empty());// z16 can't be decoded yet
+    CHECK(d455.parts[2].kind == MediaDevicePart::Kind::Infrared);
+    CHECK(d455.parts[2].url == "camera://serial=224223133394,role=infrared");
+    CHECK(d455.parts[4].kind == MediaDevicePart::Kind::Video);
+    CHECK(d455.parts[4].url == "camera://serial=224223133394,role=video");
+    CHECK(d455.parts[1].kind == MediaDevicePart::Kind::Metadata);
+
+    const auto &cam = devices[1];
+    CHECK_FALSE(cam.depthCamera);
+    REQUIRE(cam.parts.size() == 3);
+    CHECK(cam.parts[0].url == "camera://serial=7FA2D1D5");// one image part: no role needed
+    CHECK(cam.parts[2].kind == MediaDevicePart::Kind::AudioInput);
+    CHECK(cam.parts[2].node == "hw:CARD=StreamCam");
+
+    // Webcams sharing a serial are named by port.
+    CHECK(devices[2].selector == "port=1-2");
+    CHECK(devices[3].selector == "port=1-3");
+    CHECK(devices[3].parts[0].url == "camera://port=1-3");
+
+    // The D455's nodes share a serial; role picks one.
+    std::vector<CaptureDeviceIdentity> captureNodes;
+    for(const auto &n : attachedNodes())
+      if(n.capture)
+        captureNodes.push_back(n);
+    CHECK(resolveCaptureDevice(parseCaptureSelector("serial=224223133394,role=depth"), captureNodes) == "/dev/video0");
+    CHECK(resolveCaptureDevice(parseCaptureSelector("serial=224223133394,role=color"), captureNodes) == "/dev/video4");
+    // V4L2 cuts the D455's name at 31 characters; the USB product string has all of it.
+    for(auto &n : captureNodes)
+      if(n.vendorId == "8086") {
+        n.name = "Intel(R) RealSense(TM) Depth Ca";
+        n.product = "Intel(R) RealSense(TM) Depth Camera 455";
+      }
+    CHECK(resolveCaptureDevice(parseCaptureSelector("name=camera 455,role=depth"), captureNodes) == "/dev/video0");
+    try {
+      (void)resolveCaptureDevice(parseCaptureSelector("serial=224223133394"), captureNodes);
+      FAIL("three nodes matched without an error");
+    } catch(const std::invalid_argument &e) {
+      CHECK(std::string(e.what()).find("role=video, role=depth or role=infrared") != std::string::npos);
+    }
+  }
+
+  TEST_CASE("Media devices are discovered from sysfs", "[Video][Capture]")
+  {
+    FakeDevices fake;
+    const auto devices = listMediaDevices(fake.sys(), fake.dev());
+    INFO(describeMediaDevices(devices));
+    // video0, video2, and the StreamCam with its metadata node and microphone; the HDMI card isn't an input.
+    REQUIRE(devices.size() == 3);
+    const auto cam = std::find_if(devices.begin(), devices.end(), [](const MediaDevice &d) { return d.serial == "7FA2D1D5"; });
+    REQUIRE(cam != devices.end());
+    CHECK(cam->name == "Logitech StreamCam");
+    REQUIRE(cam->parts.size() == 3);
+    CHECK(cam->parts[1].kind == MediaDevicePart::Kind::Metadata);
+    CHECK(cam->parts[2].kind == MediaDevicePart::Kind::AudioInput);
+    CHECK(cam->parts[2].node == "hw:CARD=StreamCam");
   }
 
 }// namespace Ravl2::Video

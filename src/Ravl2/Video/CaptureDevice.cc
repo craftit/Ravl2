@@ -114,8 +114,12 @@ namespace Ravl2::Video
         request.device.pixelFormat = normaliseCaptureFormat(value);
       } else if(key == "latest") {
         request.latestOnly = parseFlag(value, "latest");
+      } else if(key == "timeout") {
+        request.device.readTimeout = parseNumber<float>(value, "timeout");
+        if(request.device.readTimeout < 0)
+          throw std::invalid_argument(fmt::format("Capture URL option 'timeout': '{}' must be 0 (wait forever) or more", value));
       } else {
-        throw std::invalid_argument(fmt::format("Unknown capture URL option '{}' (expected size, fps, format or latest)", key));
+        throw std::invalid_argument(fmt::format("Unknown capture URL option '{}' (expected size, fps, format, latest or timeout)", key));
       }
     }
     return request;
@@ -126,7 +130,7 @@ namespace Ravl2::Video
     static const std::map<std::string, std::string, std::less<>> names = {
       {"MJPG", "mjpeg"}, {"JPEG", "mjpeg"}, {"YUYV", "yuyv422"}, {"UYVY", "uyvy422"}, {"NV12", "nv12"},
       {"YU12", "yuv420p"}, {"H264", "h264"}, {"HEVC", "hevc"}, {"GREY", "gray"}, {"RGB3", "rgb24"},
-      {"BGR3", "bgr24"}};
+      {"BGR3", "bgr24"}, {"Z16", "z16"}, {"Y8I", "y8i"}, {"Y12I", "y12i"}, {"Y16", "gray16le"}};
     std::string key(fourcc);
     while(!key.empty() && key.back() == ' ')
       key.pop_back();
@@ -280,6 +284,20 @@ namespace Ravl2::Video
       return ec ? path : result;
     }
 
+    //! The USB device directory above a sysfs device path (the first with an idVendor), or empty.
+    fs::path usbDeviceDir(const fs::path &start, const std::string &sysRoot)
+    {
+      std::error_code ec;
+      fs::path dir = canonicalOrSelf(start);
+      const fs::path root = canonicalOrSelf(sysRoot);
+      for(int depth = 0; depth < 8 && !dir.empty() && dir != dir.root_path() && dir.string().rfind(root.string(), 0) == 0; ++depth) {
+        if(fs::exists(dir / "idVendor", ec))
+          return dir;
+        dir = dir.parent_path();
+      }
+      return {};
+    }
+
     //! Number in "videoN", for ordering; -1 if not of that form.
     int videoNumber(const std::string &node)
     {
@@ -309,19 +327,14 @@ namespace Ravl2::Video
       id.name = readAttribute(sysNode / "name");
       // A capture node has index 0; uvcvideo's metadata node for the same camera has index 1.
       id.capture = readAttribute(sysNode / "index") == "0";
-      // Walk up from the node's device to the USB device, the first directory with an idVendor.
-      fs::path dir = canonicalOrSelf(sysNode / "device");
-      const fs::path root = canonicalOrSelf(sysRoot);
-      for(int depth = 0; depth < 8 && !dir.empty() && dir != dir.root_path() && dir.string().rfind(root.string(), 0) == 0; ++depth) {
-        if(fs::exists(dir / "idVendor", ec)) {
-          id.vendorId = readAttribute(dir / "idVendor");
-          id.productId = readAttribute(dir / "idProduct");
-          id.serial = readAttribute(dir / "serial");
-          id.usbPort = dir.filename().string();
-          id.sysfsPath = dir.string();
-          break;
-        }
-        dir = dir.parent_path();
+      // The USB device above the node's device.
+      if(const fs::path dir = usbDeviceDir(sysNode / "device", sysRoot); !dir.empty()) {
+        id.vendorId = readAttribute(dir / "idVendor");
+        id.productId = readAttribute(dir / "idProduct");
+        id.serial = readAttribute(dir / "serial");
+        id.product = readAttribute(dir / "product");
+        id.usbPort = dir.filename().string();
+        id.sysfsPath = dir.string();
       }
     }
     // The driver's own view, if the node can be opened (it can while another process streams from it).
@@ -350,6 +363,12 @@ namespace Ravl2::Video
       std::sort(found.begin(), found.end());
       id.aliases.insert(id.aliases.end(), found.begin(), found.end());
     }
+    // Formats, and from them the role (depth, infrared, ...).
+    if(id.capture) {
+      for(const auto &mode : listCaptureModes(id.devicePath))
+        if(std::find(id.formats.begin(), id.formats.end(), mode.format) == id.formats.end())
+          id.formats.push_back(mode.format);
+    }
 #else
     (void)sysRoot;
     (void)devRoot;
@@ -358,6 +377,7 @@ namespace Ravl2::Video
 #endif
     if(!known)
       return std::nullopt;
+    id.role = id.capture ? classifyCaptureRole(id.formats, id.vendorId) : CaptureRole::Metadata;
     return id;
   }
 
@@ -396,6 +416,8 @@ namespace Ravl2::Video
         text += fmt::format(" serial={}", d.serial);
       if(!d.usbPort.empty())
         text += fmt::format(" port={}", d.usbPort);
+      if(d.role != CaptureRole::Video)
+        text += fmt::format(" role={}", toString(d.role));
       text += "\n";
     }
     return text;
@@ -411,7 +433,11 @@ namespace Ravl2::Video
       return false;
     if(!port.empty() && device.usbPort != port)
       return false;
-    if(!name.empty() && lowerCase(device.name).find(lowerCase(name)) == std::string::npos)
+    // The card name is cut at 31 characters by V4L2; the USB product string has the whole name.
+    if(!name.empty() && lowerCase(device.name).find(lowerCase(name)) == std::string::npos
+       && lowerCase(device.product).find(lowerCase(name)) == std::string::npos)
+      return false;
+    if(role && device.role != *role)
       return false;
     return true;
   }
@@ -449,8 +475,18 @@ namespace Ravl2::Video
         selector.port = std::string(value);
       } else if(key == "name") {
         selector.name = std::string(value);
+      } else if(key == "role") {
+        const std::string role = lowerCase(value);
+        if(role == "video" || role == "color" || role == "colour")
+          selector.role = CaptureRole::Video;
+        else if(role == "depth")
+          selector.role = CaptureRole::Depth;
+        else if(role == "infrared" || role == "ir")
+          selector.role = CaptureRole::Infrared;
+        else
+          throw std::invalid_argument(fmt::format("Camera selector 'role={}' should be video, color, depth or infrared", value));
       } else {
-        throw std::invalid_argument(fmt::format("Unknown camera selector '{}' (expected serial, usb, port or name)", key));
+        throw std::invalid_argument(fmt::format("Unknown camera selector '{}' (expected serial, usb, port, name or role)", key));
       }
     }
     if(selector.empty())
@@ -471,7 +507,12 @@ namespace Ravl2::Video
     std::vector<CaptureDeviceIdentity> several;
     for(const auto *m : matches)
       several.push_back(*m);
-    throw std::invalid_argument(fmt::format("{} cameras match the selector; add serial= or port= to choose one:\n{}", matches.size(),
+    // Several nodes of one physical device (e.g. a RealSense's colour, depth and infrared): ask for a role.
+    const bool sameDevice = std::all_of(matches.begin(), matches.end(), [&](const CaptureDeviceIdentity *m) {
+      return !m->sysfsPath.empty() && m->sysfsPath == matches.front()->sysfsPath;
+    });
+    throw std::invalid_argument(fmt::format("{} cameras match the selector; add {} to choose one:\n{}", matches.size(),
+                                            sameDevice ? "role=video, role=depth or role=infrared" : "serial= or port=",
                                             describeCaptureDevices(several)));
   }
 
@@ -483,6 +524,203 @@ namespace Ravl2::Video
     if(request.device.devicePath.empty())
       request.device.devicePath = "/dev/video0";
     return captureDeviceIdentity(request.device.devicePath);
+  }
+
+  std::string_view toString(CaptureRole role)
+  {
+    switch(role) {
+      case CaptureRole::Video: return "video";
+      case CaptureRole::Depth: return "depth";
+      case CaptureRole::Infrared: return "infrared";
+      case CaptureRole::Metadata: return "metadata";
+    }
+    return "?";
+  }
+
+  CaptureRole classifyCaptureRole(const std::vector<std::string> &formats, std::string_view vendorId)
+  {
+    auto has = [&](std::string_view f) { return std::find(formats.begin(), formats.end(), f) != formats.end(); };
+    if(has("z16"))
+      return CaptureRole::Depth;
+    // RealSense infrared: interleaved stereo (y8i, y12i), or plain grey on an Intel camera with no colour format.
+    if(has("y8i") || has("y12i"))
+      return CaptureRole::Infrared;
+    if(vendorId == "8086" && has("gray") && !has("yuyv422") && !has("mjpeg"))
+      return CaptureRole::Infrared;
+    return CaptureRole::Video;
+  }
+
+  std::string_view toString(MediaDevicePart::Kind kind)
+  {
+    switch(kind) {
+      case MediaDevicePart::Kind::Video: return "video";
+      case MediaDevicePart::Kind::Depth: return "depth";
+      case MediaDevicePart::Kind::Infrared: return "infrared";
+      case MediaDevicePart::Kind::Metadata: return "metadata";
+      case MediaDevicePart::Kind::AudioInput: return "audio input";
+    }
+    return "?";
+  }
+
+  std::vector<MediaDevice> groupMediaDevices(const std::vector<CaptureDeviceIdentity> &videoNodes, const std::vector<AudioInputIdentity> &audioInputs)
+  {
+    std::vector<MediaDevice> devices;
+    // Devices are keyed by their USB sysfs path; anything not on USB is a device of its own.
+    auto deviceFor = [&](const std::string &sysfsPath) -> MediaDevice & {
+      if(!sysfsPath.empty())
+        for(auto &d : devices)
+          if(d.sysfsPath == sysfsPath)
+            return d;
+      MediaDevice d;
+      d.sysfsPath = sysfsPath;
+      devices.push_back(std::move(d));
+      return devices.back();
+    };
+
+    for(const auto &id : videoNodes) {
+      MediaDevice &device = deviceFor(id.sysfsPath);
+      if(device.name.empty())
+        device.name = !id.product.empty() ? id.product : !id.name.empty() ? id.name : id.devicePath;
+      device.vendorId = id.vendorId;
+      device.productId = id.productId;
+      device.serial = id.serial;
+      device.usbPort = id.usbPort;
+      MediaDevicePart part;
+      part.node = id.devicePath;
+      part.formats = id.formats;
+      switch(id.capture ? id.role : CaptureRole::Metadata) {
+        case CaptureRole::Video: part.kind = MediaDevicePart::Kind::Video; break;
+        case CaptureRole::Depth: part.kind = MediaDevicePart::Kind::Depth; device.depthCamera = true; break;
+        case CaptureRole::Infrared: part.kind = MediaDevicePart::Kind::Infrared; break;
+        case CaptureRole::Metadata: part.kind = MediaDevicePart::Kind::Metadata; break;
+      }
+      device.parts.push_back(std::move(part));
+    }
+
+    for(const auto &audio : audioInputs) {
+      MediaDevice &device = deviceFor(audio.sysfsPath);
+      if(device.name.empty()) {
+        device.name = audio.name;
+        device.vendorId = audio.vendorId;
+        device.productId = audio.productId;
+        device.serial = audio.serial;
+        device.usbPort = audio.usbPort;
+      }
+      device.parts.push_back(MediaDevicePart {MediaDevicePart::Kind::AudioInput, audio.alsaDevice, {}, {}});
+    }
+
+    // How each device is named in a URL, and the URL of each part RAVL2 can open.
+    for(auto &device : devices) {
+      const bool serialUnique = !device.serial.empty() && std::count_if(devices.begin(), devices.end(), [&](const MediaDevice &other) {
+        return other.serial == device.serial;
+      }) == 1;
+      if(serialUnique)
+        device.selector = "serial=" + device.serial;
+      else if(!device.usbPort.empty())
+        device.selector = "port=" + device.usbPort;
+      const auto imageParts = std::count_if(device.parts.begin(), device.parts.end(), [](const MediaDevicePart &p) {
+        return p.kind == MediaDevicePart::Kind::Video || p.kind == MediaDevicePart::Kind::Depth || p.kind == MediaDevicePart::Kind::Infrared;
+      });
+      for(auto &part : device.parts) {
+        // Depth (z16) and interleaved infrared (y8i) can't be decoded yet; metadata and audio aren't streams yet.
+        const bool openable = part.kind == MediaDevicePart::Kind::Video
+                              || (part.kind == MediaDevicePart::Kind::Infrared
+                                  && std::find(part.formats.begin(), part.formats.end(), "gray") != part.formats.end());
+        if(!openable)
+          continue;
+        if(device.selector.empty())
+          part.url = "camera://" + part.node;
+        else if(imageParts > 1)
+          part.url = "camera://" + device.selector + ",role=" + std::string(part.kind == MediaDevicePart::Kind::Video ? "video" : "infrared");
+        else
+          part.url = "camera://" + device.selector;
+      }
+    }
+    return devices;
+  }
+
+  std::vector<MediaDevice> listMediaDevices([[maybe_unused]] const std::string &sysRoot, [[maybe_unused]] const std::string &devRoot)
+  {
+    std::vector<CaptureDeviceIdentity> videoNodes;
+    std::vector<AudioInputIdentity> audioInputs;
+#ifdef __linux__
+    std::error_code ec;
+    // Every video node (metadata included), in /dev/videoN order.
+    const fs::path classDir = fs::path(sysRoot) / "class" / "video4linux";
+    std::vector<std::pair<int, std::string>> nodes;
+    if(fs::is_directory(classDir, ec))
+      for(const auto &entry : fs::directory_iterator(classDir, ec))
+        if(const int n = videoNumber(entry.path().filename().string()); n >= 0)
+          nodes.emplace_back(n, entry.path().filename().string());
+    std::sort(nodes.begin(), nodes.end());
+    for(const auto &[n, nodeName] : nodes)
+      if(auto id = captureDeviceIdentity((fs::path(devRoot) / nodeName).string(), sysRoot, devRoot))
+        videoNodes.push_back(std::move(*id));
+
+    // ALSA cards with a capture PCM.
+    const fs::path soundDir = fs::path(sysRoot) / "class" / "sound";
+    std::vector<fs::path> cards;
+    if(fs::is_directory(soundDir, ec))
+      for(const auto &entry : fs::directory_iterator(soundDir, ec))
+        if(entry.path().filename().string().rfind("card", 0) == 0)
+          cards.push_back(entry.path());
+    std::sort(cards.begin(), cards.end());
+    for(const auto &card : cards) {
+      bool captures = false;
+      for(const auto &entry : fs::directory_iterator(card, ec)) {
+        const std::string name = entry.path().filename().string();
+        if(name.rfind("pcmC", 0) == 0 && name.back() == 'c')
+          captures = true;
+      }
+      if(!captures)
+        continue;
+      AudioInputIdentity audio;
+      const std::string cardId = readAttribute(card / "id");
+      audio.alsaDevice = "hw:CARD=" + cardId;
+      audio.name = cardId;
+      if(const fs::path usb = usbDeviceDir(card / "device", sysRoot); !usb.empty()) {
+        audio.vendorId = readAttribute(usb / "idVendor");
+        audio.productId = readAttribute(usb / "idProduct");
+        audio.serial = readAttribute(usb / "serial");
+        audio.usbPort = usb.filename().string();
+        audio.sysfsPath = usb.string();
+        if(auto product = readAttribute(usb / "product"); !product.empty())
+          audio.name = product;
+      }
+      audioInputs.push_back(std::move(audio));
+    }
+#endif
+    return groupMediaDevices(videoNodes, audioInputs);
+  }
+
+  std::string describeMediaDevices(const std::vector<MediaDevice> &devices)
+  {
+    if(devices.empty())
+      return "  (no media devices)\n";
+    std::string text;
+    for(const auto &d : devices) {
+      text += fmt::format("  {}{}", d.name.empty() ? "?" : d.name, d.depthCamera ? " (depth camera)" : "");
+      if(!d.vendorId.empty())
+        text += fmt::format("  usb={}:{}", d.vendorId, d.productId);
+      if(!d.serial.empty())
+        text += fmt::format(" serial={}", d.serial);
+      if(!d.usbPort.empty())
+        text += fmt::format(" port={}", d.usbPort);
+      text += "\n";
+      for(const auto &p : d.parts) {
+        text += fmt::format("    {:<11} {}", toString(p.kind), p.node);
+        if(!p.formats.empty()) {
+          text += " [";
+          for(size_t i = 0; i < p.formats.size(); ++i)
+            text += (i ? " " : "") + p.formats[i];
+          text += "]";
+        }
+        if(!p.url.empty())
+          text += "  " + p.url;
+        text += "\n";
+      }
+    }
+    return text;
   }
 
 }// namespace Ravl2::Video

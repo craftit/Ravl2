@@ -15,6 +15,23 @@
 
 namespace Ravl2::Video
 {
+  //! What a capture node delivers. Depth cameras such as Intel RealSense expose colour, depth and infrared as
+  //! separate nodes of one USB device.
+  enum class CaptureRole
+  {
+    Video,   //!< Ordinary colour or grey video
+    Depth,   //!< Depth (16-bit Z16), e.g. RealSense
+    Infrared,//!< Infrared (grey, or RealSense's interleaved stereo formats)
+    Metadata //!< Per-frame metadata only; not an image stream
+  };
+
+  //! "video", "depth", "infrared" or "metadata".
+  [[nodiscard]] std::string_view toString(CaptureRole role);
+
+  //! The role of a capture node from the formats it offers (FFmpeg names, see captureFormatName()): z16 is depth;
+  //! grey and RealSense's y8i/y12i on an Intel RealSense (USB vendor 8086) are infrared; otherwise video.
+  [[nodiscard]] CaptureRole classifyCaptureRole(const std::vector<std::string> &formats, std::string_view vendorId);
+
   //! @brief Which physical camera a capture device node is.
   //!
   //! /dev/videoN changes with replugging and reboots; the USB ids, serial and port don't. Read on Linux from
@@ -26,7 +43,8 @@ namespace Ravl2::Video
   struct CaptureDeviceIdentity
   {
     std::string devicePath;          //!< Resolved device node, e.g. "/dev/video8" (symlinks followed)
-    std::string name;                //!< Driver's card name, e.g. "Logitech StreamCam"
+    std::string name;                //!< Driver's card name, e.g. "Logitech StreamCam" (V4L2 cuts it at 31 characters)
+    std::string product;             //!< USB product string, the full name, e.g. "Intel(R) RealSense(TM) Depth Camera 455"
     std::string driver;              //!< Kernel driver, e.g. "uvcvideo"
     std::string busInfo;             //!< V4L2 bus_info, e.g. "usb-0000:05:00.0-1"
     std::string vendorId;            //!< USB vendor id, 4 lower-case hex digits, e.g. "046d"
@@ -36,6 +54,8 @@ namespace Ravl2::Video
     std::string sysfsPath;           //!< sysfs directory of the USB device
     std::vector<std::string> aliases;//!< Stable symlinks to the node: /dev/v4l/by-id/..., /dev/v4l/by-path/...
     bool capture = false;            //!< The node captures video (cameras also have metadata-only nodes)
+    std::vector<std::string> formats;//!< Formats offered (FFmpeg names), from V4L2; empty if not queried
+    CaptureRole role = CaptureRole::Video;//!< What the node delivers (see classifyCaptureRole())
   };
 
   //! Identity of the device at 'devicePath' (a /dev/videoN node or a symlink to one, e.g. under /dev/v4l/by-id).
@@ -53,7 +73,8 @@ namespace Ravl2::Video
 
   //! @brief Choose a camera by identity, for URLs like camera://serial=7FA2D1D5?size=1280x720.
   //! Criteria, comma separated, all of which must match: serial=S, usb=VVVV:PPPP (or usb=VVVV), port=P,
-  //! name=TEXT (part of the card name, any case).
+  //! name=TEXT (part of the card name or USB product name, any case), role=video|color|depth|infrared (which node of a multi-node
+  //! camera such as a RealSense).
   struct CaptureSelector
   {
     std::string serial;
@@ -61,7 +82,8 @@ namespace Ravl2::Video
     std::string productId;
     std::string port;
     std::string name;
-    [[nodiscard]] bool empty() const { return serial.empty() && vendorId.empty() && productId.empty() && port.empty() && name.empty(); }
+    std::optional<CaptureRole> role;
+    [[nodiscard]] bool empty() const { return serial.empty() && vendorId.empty() && productId.empty() && port.empty() && name.empty() && !role; }
     [[nodiscard]] bool matches(const CaptureDeviceIdentity &device) const;
   };
 
@@ -76,6 +98,68 @@ namespace Ravl2::Video
   //! for recording which camera a calibration belongs to, or checking a camera before using it.
   //! @throws std::invalid_argument for a malformed URL or a selector that matches no single camera.
   [[nodiscard]] std::optional<CaptureDeviceIdentity> captureIdentityForUrl(std::string_view url);
+
+  //! One part of a physical media device: a video node, or (on the same USB device) an audio input.
+  struct MediaDevicePart
+  {
+    enum class Kind
+    {
+      Video,
+      Depth,
+      Infrared,
+      Metadata,
+      AudioInput
+    };
+    Kind kind = Kind::Video;
+    std::string node;                //!< "/dev/video8", or for audio the ALSA device, e.g. "hw:CARD=StreamCam"
+    std::string url;                 //!< URL that opens this part, e.g. "camera://serial=7FA2D1D5,role=video"; empty
+                                     //!< if RAVL2 can't open it yet (metadata, audio, depth)
+    std::vector<std::string> formats;//!< Capture formats (video parts)
+  };
+
+  //! "video", "depth", "infrared", "metadata" or "audio input".
+  [[nodiscard]] std::string_view toString(MediaDevicePart::Kind kind);
+
+  //! @brief A physical device (one USB device, e.g. a webcam or a RealSense) and its parts.
+  struct MediaDevice
+  {
+    std::string name;      //!< Driver's card name
+    std::string vendorId;  //!< USB vendor id
+    std::string productId; //!< USB product id
+    std::string serial;    //!< USB serial; may be empty or a placeholder shared by every unit
+    std::string usbPort;   //!< USB bus and port chain
+    std::string sysfsPath; //!< sysfs directory of the USB device
+    std::string selector;  //!< Selector naming this device in a URL: serial=S if no other attached device shares
+                           //!< its serial, else port=P (camera://<selector>,role=...)
+    bool depthCamera = false;//!< Has a depth part (e.g. Intel RealSense D4xx)
+    std::vector<MediaDevicePart> parts;
+  };
+
+  //! @brief The physical media devices attached: cameras with all their nodes grouped, and audio inputs on the
+  //! same USB devices. For a tool to show "devices attached" and pick one. Linux only (empty elsewhere for now;
+  //! see FfmpegMediaContainer::enumerateDevices()). Doesn't stream. 'sysRoot' and 'devRoot' are for testing.
+  [[nodiscard]] std::vector<MediaDevice> listMediaDevices(const std::string &sysRoot = "/sys", const std::string &devRoot = "/dev");
+
+  //! An ALSA sound card with a capture stream (input to groupMediaDevices()).
+  struct AudioInputIdentity
+  {
+    std::string alsaDevice;//!< e.g. "hw:CARD=StreamCam"
+    std::string name;      //!< USB product name, or the card id
+    std::string vendorId;
+    std::string productId;
+    std::string serial;
+    std::string usbPort;
+    std::string sysfsPath; //!< sysfs directory of the USB device; empty for non-USB cards
+  };
+
+  //! Group video nodes (from captureDeviceIdentity(), metadata nodes included) and audio inputs into physical
+  //! devices by USB device, choose each device's URL selector and each openable part's URL. listMediaDevices()
+  //! is this applied to what sysfs reports; exposed for testing and for other sources of identities.
+  [[nodiscard]] std::vector<MediaDevice> groupMediaDevices(const std::vector<CaptureDeviceIdentity> &videoNodes,
+                                                           const std::vector<AudioInputIdentity> &audioInputs);
+
+  //! A readable list, one device per line followed by its parts.
+  [[nodiscard]] std::string describeMediaDevices(const std::vector<MediaDevice> &devices);
 
   //! A capture request parsed from a RavlIO 'camera://' URL.
   struct CaptureRequest
@@ -94,7 +178,8 @@ namespace Ravl2::Video
 
   //! Parse what follows "camera://": "<device>[?key=value&...]". <device> is a path, an index, or a selector
   //! (anything containing '=', see CaptureSelector).
-  //! Keys: size=WxH, fps=N, format=NAME (FFmpeg/V4L2 name, e.g. mjpeg, yuyv422, nv12, h264), latest=0|1.
+  //! Keys: size=WxH, fps=N, format=NAME (FFmpeg/V4L2 name, e.g. mjpeg, yuyv422, nv12, h264), latest=0|1,
+  //! timeout=SECONDS (how long a read waits for a frame before failing; default 5, 0 waits forever).
   //! @throws std::invalid_argument for an unknown key or a malformed value, naming it.
   [[nodiscard]] CaptureRequest parseCaptureUrl(std::string_view url);
 
