@@ -52,35 +52,36 @@ namespace Ravl2::Video
   using MediaTime = std::chrono::microseconds;
 
   //! Structure to represent codec information
+  // Members have default values: copying a partly filled struct read uninitialised bools (UBSan).
   struct CodecInfo
   {
     std::string name; //!< Codec name
     std::string longName; //!< Long/descriptive name
-    bool isLossless; //!< Whether the codec is lossless
+    bool isLossless = false; //!< Whether the codec is lossless
   };
 
   //! Structure to represent video stream properties
   struct VideoProperties
   {
-    int width; //!< Frame width in pixels
-    int height; //!< Frame height in pixels
-    float frameRate; //!< Frames per second (can be variable)
-    bool isVariableFrameRate; //!< Whether the frame rate is variable
+    int width = 0; //!< Frame width in pixels
+    int height = 0; //!< Frame height in pixels
+    float frameRate = 0; //!< Frames per second (can be variable)
+    bool isVariableFrameRate = false; //!< Whether the frame rate is variable
     CodecInfo codec; //!< Codec information
-    MediaTime duration; //!< Total duration
-    int64_t totalFrames; //!< Total number of frames (may be estimated)
+    MediaTime duration {0}; //!< Total duration
+    int64_t totalFrames = 0; //!< Total number of frames (may be estimated)
     std::string pixelFormat; //!< Pixel format string
   };
 
   //! Structure to represent audio stream properties
   struct AudioProperties
   {
-    int sampleRate; //!< Samples per second
-    int channels; //!< Number of audio channels
-    int bitsPerSample; //!< Bits per sample
+    int sampleRate = 0; //!< Samples per second
+    int channels = 0; //!< Number of audio channels
+    int bitsPerSample = 0; //!< Bits per sample
     CodecInfo codec; //!< Codec information
-    MediaTime duration; //!< Total duration
-    int64_t totalSamples; //!< Total number of samples
+    MediaTime duration {0}; //!< Total duration
+    int64_t totalSamples = 0; //!< Total number of samples
   };
 
   //! Structure to represent metadata stream properties
@@ -88,9 +89,9 @@ namespace Ravl2::Video
   {
     std::string format; //!< Format identifier (e.g., "GPS", "ACCELEROMETER")
     std::string dataTypeName; //!< Name of the data type for this metadata stream
-    MediaTime duration; //!< Total duration
-    int64_t totalItems; //!< Total number of metadata items (may be estimated)
-    float sampleRate; //!< Items per second (if applicable)
+    MediaTime duration {0}; //!< Total duration
+    int64_t totalItems = 0; //!< Total number of metadata items (may be estimated)
+    float sampleRate = 0; //!< Items per second (if applicable)
   };
 
   //! Structure to represent information about a capture device

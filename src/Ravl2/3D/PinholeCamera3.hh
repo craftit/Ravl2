@@ -120,7 +120,7 @@ namespace Ravl2
     //! Test if a point is in frame
     [[nodiscard]] bool isInView(const Vector<RealT, 3> &pnt) const
     {
-      Point<float,2> pix;
+      Vector<RealT, 2> pix;
       if(!projectCheck(pix,pnt)) {
         return false;
       }

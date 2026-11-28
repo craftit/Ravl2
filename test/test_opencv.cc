@@ -10,6 +10,7 @@
 #include "Ravl2/OpenCV/Image.hh"
 #include "Ravl2/OpenCV/Geometry.hh"
 #include "Ravl2/3D/PinholeCamera4.hh"
+#include "Ravl2/3D/PinholeCameraFisheye.hh"
 #include <opencv2/calib3d.hpp>
 
 namespace Ravl2
@@ -82,6 +83,44 @@ namespace Ravl2
     std::vector<cv::Point2d> undistorted;
     cv::undistortPoints(projected, undistorted, K, distMat, cv::noArray(), K,
                         cv::TermCriteria(cv::TermCriteria::COUNT | cv::TermCriteria::EPS, 100, 1e-14));
+    for(size_t i = 0; i < projected.size(); ++i) {
+      const auto u = cam.undistort(Vector<double, 2>(projected[i].y, projected[i].x));
+      CHECK(std::abs(u[0] - undistorted[i].y) < 1e-6);
+      CHECK(std::abs(u[1] - undistorted[i].x) < 1e-6);
+    }
+  }
+
+  TEST_CASE("PinholeCameraFisheye matches OpenCV's fisheye model")
+  {
+    // A GoPro-like calibration: K and D as cv::fisheye::calibrate returns them (skew fixed at 0).
+    const double fx = 870, fy = 868, cx = 960, cy = 540;
+    const std::array<double, 4> D {0.052, -0.021, 0.0068, -0.0012};
+    cv::Mat K = (cv::Mat_<double>(3, 3) << fx, 0, cx, 0, fy, cy, 0, 0, 1);
+    cv::Mat Dmat(1, 4, CV_64F, const_cast<double *>(D.data()));
+    const cv::Vec3d rvec(0.03, 0.08, -0.01);
+    const cv::Vec3d tvec(0.05, 0.02, 0.1);
+    cv::Matx33d Rcv;
+    cv::Rodrigues(rvec, Rcv);
+    const auto cam = PinholeCameraFisheye<double>::fromParameters<CameraCoordinateSystemT::OpenCV>(
+      cx, cy, fx, fy, toMatrix<double, 3, 3>(Rcv), Vector<double, 3>(tvec[0], tvec[1], tvec[2]), IndexRange<2>({1080, 1920}), D);
+
+    // Points out to about 70 degrees from the axis, where a GoPro's wide modes reach.
+    std::vector<cv::Point3d> world;
+    for(double x : {-2.5, -0.8, 0.0, 0.6, 2.2})
+      for(double y : {-1.2, 0.0, 1.4})
+        world.emplace_back(x, y, 1.0);
+    std::vector<cv::Point2d> projected;
+    cv::fisheye::projectPoints(world, projected, rvec, tvec, K, Dmat);
+    for(size_t i = 0; i < world.size(); ++i) {
+      Vector<double, 2> z;
+      cam.project(z, Vector<double, 3>(world[i].x, world[i].y, world[i].z));
+      CHECK(std::abs(z[0] - projected[i].y) < 1e-6);// RAVL2 (row, col) = OpenCV (y, x)
+      CHECK(std::abs(z[1] - projected[i].x) < 1e-6);
+    }
+
+    std::vector<cv::Point2d> undistorted;
+    cv::fisheye::undistortPoints(projected, undistorted, K, Dmat, cv::noArray(), K,
+                                 cv::TermCriteria(cv::TermCriteria::MAX_ITER + cv::TermCriteria::EPS, 100, 1e-14));
     for(size_t i = 0; i < projected.size(); ++i) {
       const auto u = cam.undistort(Vector<double, 2>(projected[i].y, projected[i].x));
       CHECK(std::abs(u[0] - undistorted[i].y) < 1e-6);

@@ -123,6 +123,9 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- `PinholeCamera0::isInView()` and `PinholeCamera3::isInView()` didn't compile for `double` cameras.
+- Video stream property structs (`VideoProperties`, `AudioProperties`, `DataProperties`, `CodecInfo`) left members
+  uninitialised; copying a partly filled one read an indeterminate `bool` (found by UBSan).
 - The FFmpeg writer stored full-range yuvj* (MJPEG) output as limited range, so it read back with reduced contrast.
   swscale no longer warns "deprecated pixel format used" for webcam MJPEG frames.
 - `ioSave()` reported failure for formats that write the object directly (no type conversion) at stream position 0.
@@ -204,6 +207,10 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `PinholeCameraFisheye`: OpenCV's fisheye (Kannala-Brandt) model, D = (k1, k2, k3, k4) as `cv::fisheye::calibrate`
+  gives them, for GoPro-type lenses. Matches `cv::fisheye::projectPoints`/`undistortPoints`; handles rays more
+  than 90 degrees from the axis up to `maxTheta()`, where the polynomial stops increasing. Skew isn't supported
+  (calibrate with `cv::fisheye::CALIB_FIX_SKEW`). Float and double.
 - `VectorDocument` (`Geometry/VectorDocument.hh`): a page of vector graphics in millimetres (rectangles, lines,
   polylines, filled polygons, Helvetica text, and two-level images as merged rectangles), written as PDF 1.4 or
   SVG with `ioSave("board.pdf", doc)`; prints at the stated size. For calibration targets and test charts.

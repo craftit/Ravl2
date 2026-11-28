@@ -8,6 +8,7 @@ add_library (Ravl2x3D
   PinholeCamera2.cc PinholeCamera2.hh
   PinholeCamera3.cc PinholeCamera3.hh
   PinholeCamera4.cc PinholeCamera4.hh
+  PinholeCameraFisheye.cc PinholeCameraFisheye.hh
   PinholeCameraArray.cc PinholeCameraArray.hh
   Vertex.cc Vertex.hh
   Tri.cc Tri.hh

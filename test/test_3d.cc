@@ -1,3 +1,4 @@
+#include <numbers>
 
 #include "Ravl2/Catch2checks.hh"
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -6,6 +7,7 @@
 #include "Ravl2/3D/PinholeCamera0.hh"
 #include "Ravl2/3D/PinholeCamera3.hh"
 #include "Ravl2/3D/PinholeCamera4.hh"
+#include "Ravl2/3D/PinholeCameraFisheye.hh"
 #include "Ravl2/3D/TriMesh.hh"
 #include "Ravl2/3D/PinholeCamera1.hh"
 #include "Ravl2/3D/MeshShapes.hh"
@@ -519,8 +521,10 @@ namespace Ravl2
   {
     //! Checks shared by the distorting camera models: unprojection inverts projection, undistort() inverts
     //! distort(), and projectJacobian() matches finite differences.
+    //! 'pinholeFieldOfView': the model rejects points behind the camera (a fisheye accepts any ray up to its
+    //! maxTheta(), which is checked separately).
     template <typename CameraT>
-    void checkDistortingCamera(const CameraT &cam)
+    void checkDistortingCamera(const CameraT &cam, bool pinholeFieldOfView = true)
     {
       for(const auto &x : {toVector<double>(0.3, -0.2, 2.0), toVector<double>(-0.5, 0.6, 1.5), toVector<double>(0.0, 0.0, 3.0)}) {
         Vector<double, 2> z;
@@ -549,7 +553,10 @@ namespace Ravl2
       const Vector<double, 2> p = toVector<double>(420.0, 170.0);
       CHECK((cam.undistort(cam.distort(p)) - p).norm() < 1e-9);
       Vector<double, 2> z;
-      CHECK_FALSE(cam.projectCheck(z, toVector<double>(0.1, 0.1, -2.0)));
+      if(pinholeFieldOfView)
+        CHECK_FALSE(cam.projectCheck(z, toVector<double>(0.1, 0.1, -2.0)));
+      else
+        CHECK_FALSE(cam.isInView(toVector<double>(0.1, 0.1, -2.0)));// projects, but far outside the image
     }
   }// namespace
 
@@ -569,5 +576,34 @@ namespace Ravl2
   {
     const PinholeCamera0<double> base(240, 320, 500, 500, Matrix<double, 3, 3>::Identity(), Vector<double, 3>::Zero(), IndexRange<2>({480, 640}));
     checkDistortingCamera(PinholeCamera3<double>(base, -0.2, 0.05));
+  }
+
+  TEST_CASE("PinholeCameraFisheye inverts, differentiates and handles wide rays")
+  {
+    // A wide lens (f = 300 px on a 640x480 frame) with GoPro-like coefficients, and the equidistant model.
+    const PinholeCamera0<double> base(240, 320, 300, 300, Matrix<double, 3, 3>::Identity(), Vector<double, 3>::Zero(), IndexRange<2>({480, 640}));
+    for(const auto &coefficients : {PinholeCameraFisheye<double>::CoefficientsT {0.03, -0.01, 0.004, -0.001},
+                                    PinholeCameraFisheye<double>::CoefficientsT {}}) {
+      const PinholeCameraFisheye<double> cam(base, coefficients);
+      checkDistortingCamera(cam, false);
+
+      // A ray 100 degrees from the axis (behind the image plane) still projects and unprojects.
+      const double angle = 100.0 * std::numbers::pi / 180.0;
+      const Vector<double, 3> wide = toVector<double>(std::sin(angle) * 0.6, std::sin(angle) * 0.8, std::cos(angle));
+      REQUIRE(cam.maxTheta() > angle);
+      Vector<double, 2> z;
+      REQUIRE(cam.projectCheck(z, wide * 2.0));
+      Vector<double, 3> dir;
+      cam.projectInverseDirection(dir, z);
+      CHECK((dir - wide).norm() < 1e-9);
+    }
+
+    // Coefficients whose polynomial turns over: rays beyond the turning point are rejected.
+    const PinholeCameraFisheye<double> folded(base, {-0.3, 0.0, 0.0, 0.0});
+    // theta_d = theta - 0.3 theta^3 peaks where 1 - 0.9 theta^2 = 0.
+    CHECK(std::abs(folded.maxTheta() - std::sqrt(1 / 0.9)) < 1e-6);
+    Vector<double, 2> z;
+    CHECK(folded.projectCheck(z, toVector<double>(0.5, 0.0, 1.0)));
+    CHECK_FALSE(folded.projectCheck(z, toVector<double>(3.0, 0.0, 1.0)));// 71.6 degrees > 60.9
   }
 }
