@@ -131,6 +131,10 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- Display (bgfx): a crash at exit in `bx::free` via ImGui's `memFree`, after the ImGui bridge shut down:
+  ImGuizmo's static context holds an `ImVector` whose destructor runs at exit, when the bridge had already
+  cleared its allocator. ImGui memory freed after shutdown now goes back to a default allocator that is never
+  destroyed (patch to the vendored `Display/ThirdParty/bgfx_imgui/ImGUI/imgui.cpp`).
 - Capture latency: the iterator read 32 frames ahead even for live devices, so frames arrived about 1.1 s after
   capture at 30 fps, even with `latest=1`. Capture devices now read no frames ahead and decode with low delay.
 - A capture device that stopped delivering frames (e.g. after "corrupted data" buffers) stalled the read forever;

@@ -65,6 +65,14 @@ static FontRangeMerge s_fontRangeMerge[] =
 static void* memAlloc(size_t _size, void* _userData);
 static void memFree(void* _ptr, void* _userData);
 
+// RAVL2: the default allocator, created on first use and deliberately never destroyed, so ImGui memory freed by
+// static destructors at exit (after imguiDestroy()) still has an allocator to go back to.
+static bx::AllocatorI* defaultAllocator()
+{
+	static bx::DefaultAllocator* allocator = new bx::DefaultAllocator();
+	return allocator;
+}
+
 struct OcornutImguiContext
 {
 	void render(ImDrawData* _drawData)
@@ -269,8 +277,7 @@ struct OcornutImguiContext
 
 		if (NULL == _allocator)
 		{
-			static bx::DefaultAllocator allocator;
-			m_allocator = &allocator;
+			m_allocator = defaultAllocator();
 		}
 
 		m_viewId = 255;
@@ -583,16 +590,20 @@ struct OcornutImguiContext
 
 static OcornutImguiContext s_ctx;
 
+// RAVL2: ImGui keeps calling these after imguiDestroy() clears m_allocator. ImGuizmo's static context holds an
+// ImVector, freed by its destructor at program exit, which crashed in bx::free with a null allocator. Fall back
+// to the default allocator, which is never destroyed so it outlives every static destructor (it allocates
+// ImGui's naturally aligned blocks with malloc, so freeing through it is consistent).
 static void* memAlloc(size_t _size, void* _userData)
 {
 	BX_UNUSED(_userData);
-	return bx::alloc(s_ctx.m_allocator, _size);
+	return bx::alloc(NULL != s_ctx.m_allocator ? s_ctx.m_allocator : defaultAllocator(), _size);
 }
 
 static void memFree(void* _ptr, void* _userData)
 {
 	BX_UNUSED(_userData);
-	bx::free(s_ctx.m_allocator, _ptr);
+	bx::free(NULL != s_ctx.m_allocator ? s_ctx.m_allocator : defaultAllocator(), _ptr);
 }
 
 void imguiCreate(float _fontSize, bx::AllocatorI* _allocator)
