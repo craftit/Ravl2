@@ -51,6 +51,20 @@ namespace Ravl2::Video
                                         bool sourceFullRange, bool targetFullRange,
                                         const int *sourceCoefficients, const int *targetCoefficients)
   {
+    // The yuvj* formats are just full-range yuv*; swscale warns ("deprecated pixel format used") when given
+    // them, and the range is set explicitly here anyway.
+    auto plainFormat = [](AVPixelFormat format) {
+      switch(format) {
+        case AV_PIX_FMT_YUVJ420P: return AV_PIX_FMT_YUV420P;
+        case AV_PIX_FMT_YUVJ422P: return AV_PIX_FMT_YUV422P;
+        case AV_PIX_FMT_YUVJ444P: return AV_PIX_FMT_YUV444P;
+        case AV_PIX_FMT_YUVJ440P: return AV_PIX_FMT_YUV440P;
+        case AV_PIX_FMT_YUVJ411P: return AV_PIX_FMT_YUV411P;
+        default: return format;
+      }
+    };
+    source = plainFormat(source);
+    target = plainFormat(target);
     SwsContextPtr context(sws_alloc_context());
     SwsContext *ctx = context.get();
     if(ctx == nullptr

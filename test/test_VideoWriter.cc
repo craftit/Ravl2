@@ -225,6 +225,7 @@ namespace Ravl2::Video
       {"png", "rgb24", typeid(Array<PixelRGB8, 2>)},
       {"png", "rgba", typeid(Array<PixelRGBA8, 2>)},
       {"ffv1", "yuv420p", typeid(YUV420Image<uint8_t>)},
+      {"mjpeg", "yuvj420p", typeid(YUV420Image<uint8_t>)},// webcam MJPEG: full-range yuvj
       {"ffv1", "yuv444p", typeid(YUV444Image<uint8_t>)},
       {"ffv1", "gray16le", typeid(Array<PixelI8, 2>)},
       {"ffv1", "gbrp10le", typeid(Array<PixelRGB8, 2>)},

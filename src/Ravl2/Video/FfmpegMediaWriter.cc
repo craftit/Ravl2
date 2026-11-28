@@ -50,6 +50,20 @@ namespace Ravl2::Video
       return desc != nullptr && (desc->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL)) == 0 && desc->nb_components >= 3;
     }
 
+    //! True for YUV output stored in the limited (16-235) range: every YUV format except the full-range yuvj* ones
+    //! (MJPEG/JPEG).
+    bool outputIsLimitedRange(AVPixelFormat format)
+    {
+      switch(format) {
+        case AV_PIX_FMT_YUVJ420P:
+        case AV_PIX_FMT_YUVJ422P:
+        case AV_PIX_FMT_YUVJ444P:
+        case AV_PIX_FMT_YUVJ440P:
+        case AV_PIX_FMT_YUVJ411P: return false;
+        default: return outputIsYuv(format);
+      }
+    }
+
     //! Make the writer's converter from 'source' to the encoder's format, reusing it while neither changes.
     //! RAVL2 images are full range (RGB, and YUV by RAVL2's convention); YUV output is the standard limited range
     //! BT.601. (The range used to be left to swscale, so RAVL2 YUV was written as if already limited range.)
@@ -59,7 +73,7 @@ namespace Ravl2::Video
       const AVPixelFormat output = impl.videoCodec->pix_fmt;
       if(!impl.videoScaler || impl.videoScalerSource != source) {
         const int *bt601 = sws_getCoefficients(SWS_CS_DEFAULT);
-        impl.videoScaler = makeSwsConverter(width, height, source, output, true, !outputIsYuv(output), bt601, bt601);
+        impl.videoScaler = makeSwsConverter(width, height, source, output, true, !outputIsLimitedRange(output), bt601, bt601);
         impl.videoScalerSource = impl.videoScaler ? source : AV_PIX_FMT_NONE;
       }
       return impl.videoScaler.get();
@@ -429,8 +443,9 @@ namespace Ravl2::Video
                                    ? requested
                                    : firstSupportedPixelFormat(impl.videoEncoder, impl.videoCodec.get());
       if(outputIsYuv(impl.videoCodec->pix_fmt)) {
-        // Standard limited range BT.601, as videoConverter() produces, tagged so players don't guess.
-        impl.videoCodec->color_range = AVCOL_RANGE_MPEG;
+        // BT.601, limited range (or full for yuvj*/MJPEG, which used to be written limited and read back as full),
+        // as videoConverter() produces, tagged so players don't guess.
+        impl.videoCodec->color_range = outputIsLimitedRange(impl.videoCodec->pix_fmt) ? AVCOL_RANGE_MPEG : AVCOL_RANGE_JPEG;
         impl.videoCodec->colorspace = AVCOL_SPC_SMPTE170M;
       }
       if(impl.videoCodec->pix_fmt == AV_PIX_FMT_YUV420P && ((width & 1) != 0 || (height & 1) != 0)) {

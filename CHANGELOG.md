@@ -123,6 +123,8 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- The FFmpeg writer stored full-range yuvj* (MJPEG) output as limited range, so it read back with reduced contrast.
+  swscale no longer warns "deprecated pixel format used" for webcam MJPEG frames.
 - `ioSave()` reported failure for formats that write the object directly (no type conversion) at stream position 0.
 - `PinholeCamera3::projectJacobian()` ignored the distortion (it was inherited from `PinholeCamera0`), so e.g.
   `Triangulate` refined with the wrong slope. `PinholeCamera0<double>` and `Quaternion<double>::toMatrix()`

@@ -34,7 +34,19 @@ An option that is left out uses the device's default. That is usually its first 
 
 ### Errors
 
-Capture fails with `std::invalid_argument` and a message, instead of quietly doing something else, when:
+`openInputStream` **throws** `std::invalid_argument` for these, with a message, instead of quietly doing something
+else or returning a stream that isn't `valid()`. Catch it where a camera URL comes from a user:
+
+```cpp
+try {
+  auto camera = Ravl2::openInputStream<Ravl2::Array<Ravl2::PixelRGB8, 2>>(url);
+  ...
+} catch(const std::invalid_argument &e) {
+  SPDLOG_ERROR("Camera: {}", e.what());   // names the option and lists the device's modes
+}
+```
+
+It throws when:
 - an option is unknown or malformed (`Unknown capture URL option 'colour'`);
 - the device doesn't offer a requested setting. The message names the setting and lists every mode the device
   has, for example `Capture device '/dev/video8' doesn't support size=800x600. It offers:` followed by lines such
