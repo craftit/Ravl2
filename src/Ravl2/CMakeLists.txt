@@ -46,6 +46,17 @@ if(TARGET Qt${QT_VERSION_MAJOR}::Core AND NOT RAVL2_MIN_DEPS)
     add_subdirectory(Qt)
 endif()
 
+# Intel RealSense depth cameras, through librealsense2 when it's installed.
+option(RAVL2_WITH_REALSENSE "Build RealSense support if librealsense2 is found" ON)
+if(RAVL2_WITH_REALSENSE AND NOT RAVL2_MIN_DEPS)
+    find_package(realsense2 CONFIG QUIET)
+    if(TARGET realsense2::realsense2)
+        add_subdirectory(RealSense)
+    else()
+        message(STATUS "librealsense2 not found, building without RealSense support")
+    endif()
+endif()
+
 include(GenerateExportHeader)
 
 add_library(Ravl2Core

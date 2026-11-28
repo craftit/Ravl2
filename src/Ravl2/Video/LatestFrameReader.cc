@@ -8,8 +8,29 @@
 
 namespace Ravl2::Video
 {
+  LatestFrameReader::FrameSourceT LatestFrameReader::frameSource(std::shared_ptr<StreamIterator> iterator)
+  {
+    return [iterator = std::move(iterator), ended = false]() mutable -> std::shared_ptr<Frame> {
+      if(ended || !iterator || !iterator->currentFrame())
+        return nullptr;
+      std::shared_ptr<Frame> frame = iterator->currentFrame();
+      // Advance for the next call. Failure other than EndOfStream is logged and the stream ends.
+      auto result = iterator->next();
+      if(!result.isSuccess()) {
+        ended = true;
+        if(result.error() != VideoErrorCode::EndOfStream)
+          SPDLOG_WARN("Stream ended with error {}", static_cast<int>(result.error()));
+      }
+      return frame;
+    };
+  }
+
   LatestFrameReader::LatestFrameReader(std::shared_ptr<StreamIterator> iterator)
-      : mIterator(std::move(iterator)),
+      : LatestFrameReader(frameSource(std::move(iterator)))
+  {}
+
+  LatestFrameReader::LatestFrameReader(FrameSourceT source)
+      : mSource(std::move(source)),
         mThread([this](const std::stop_token &stop) { run(stop); })
   {}
 
@@ -22,27 +43,15 @@ namespace Ravl2::Video
 
   void LatestFrameReader::run(const std::stop_token &stop)
   {
-    if(!mIterator) {
-      std::lock_guard lock(mMutex);
-      mEnded = true;
-      mChanged.notify_all();
-      return;
-    }
-    while(!stop.stop_requested()) {
-      std::shared_ptr<Frame> frame = mIterator->currentFrame();
-      if(frame) {
-        std::lock_guard lock(mMutex);
-        if(mNewest)
-          ++mDropped;
-        mNewest = std::move(frame);
-        mChanged.notify_all();
-      }
-      auto result = mIterator->next();
-      if(!result.isSuccess()) {
-        if(result.error() != VideoErrorCode::EndOfStream)
-          SPDLOG_WARN("LatestFrameReader: stream ended with error {}", static_cast<int>(result.error()));
+    while(mSource && !stop.stop_requested()) {
+      std::shared_ptr<Frame> frame = mSource();
+      if(!frame)
         break;
-      }
+      std::lock_guard lock(mMutex);
+      if(mNewest)
+        ++mDropped;
+      mNewest = std::move(frame);
+      mChanged.notify_all();
     }
     std::lock_guard lock(mMutex);
     mEnded = true;

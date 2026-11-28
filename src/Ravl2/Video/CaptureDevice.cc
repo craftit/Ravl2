@@ -639,21 +639,25 @@ namespace Ravl2::Video
         return p.kind == MediaDevicePart::Kind::Video || p.kind == MediaDevicePart::Kind::Depth || p.kind == MediaDevicePart::Kind::Infrared;
       });
       for(auto &part : device.parts) {
-        // Depth (z16) and interleaved infrared (y8i) can't be decoded yet; metadata and audio aren't streams yet.
+        // Depth (z16) and y8i-only infrared are read natively (V4L2RawCapture); metadata and audio aren't streams yet.
+        auto offers = [&](std::string_view f) { return std::find(part.formats.begin(), part.formats.end(), f) != part.formats.end(); };
         const bool openable = part.kind == MediaDevicePart::Kind::Video
-                              || (part.kind == MediaDevicePart::Kind::Infrared
-                                  && std::find(part.formats.begin(), part.formats.end(), "gray") != part.formats.end());
+                              || (part.kind == MediaDevicePart::Kind::Infrared && (offers("gray") || offers("y8i")))
+                              || (part.kind == MediaDevicePart::Kind::Depth && offers("z16"));
         if(!openable)
           continue;
         if(device.selector.empty())
           part.url = "camera://" + part.node;
         else if(imageParts > 1)
-          part.url = "camera://" + device.selector + ",role=" + std::string(part.kind == MediaDevicePart::Kind::Video ? "video" : "infrared");
+          part.url = "camera://" + device.selector + ",role=" + std::string(toString(part.kind));
         else
           part.url = "camera://" + device.selector;
-        // An infrared node may also offer other formats (the D455's lists uyvy422); ask for the grey image.
+        // An infrared node may also offer other formats (the D455's lists uyvy422); ask for the grey image, or the
+        // left image of y8i. Depth is raw Z16 (Array<uint16_t, 2> depth units).
         if(part.kind == MediaDevicePart::Kind::Infrared && part.formats.size() > 1)
-          part.url += "?format=gray";
+          part.url += offers("gray") ? "?format=gray" : "?format=y8i";
+        else if(part.kind == MediaDevicePart::Kind::Depth)
+          part.url += "?format=z16";
       }
     }
     return devices;

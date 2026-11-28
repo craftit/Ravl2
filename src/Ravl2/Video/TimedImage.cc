@@ -52,6 +52,7 @@ namespace Ravl2::Video
     [[maybe_unused]] bool g_timed5 = registerTimedImageType<Array<PixelY8, 2>>();
     [[maybe_unused]] bool g_timed6 = registerTimedImageType<Array<PixelI8, 2>>();
     [[maybe_unused]] bool g_timed7 = registerTimedImageType<YUV420Image<uint8_t>>();
+    [[maybe_unused]] bool g_timed8 = registerTimedImageType<Array<uint16_t, 2>>();// depth (Z16) and 16-bit grey
   }// namespace
 
 }// namespace Ravl2::Video

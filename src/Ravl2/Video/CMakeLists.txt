@@ -39,6 +39,7 @@ set(VIDEO_SOURCES
     CaptureDevice.cc CaptureDevice.hh
     LatestFrameReader.cc LatestFrameReader.hh
     TimedImage.cc TimedImage.hh
+    V4L2RawCapture.cc V4L2RawCapture.hh
 )
 
 # Add FFmpeg components if available

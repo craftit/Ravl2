@@ -20,6 +20,7 @@
 #include "Ravl2/Video/CaptureDevice.hh"
 #include "Ravl2/Video/LatestFrameReader.hh"
 #include "Ravl2/Video/TimedImage.hh"
+#include "Ravl2/Video/V4L2RawCapture.hh"
 #include <fmt/format.h>
 #endif
 
@@ -33,43 +34,12 @@ namespace Ravl2::Video
 
   namespace
   {
-    // Helper: Build a StreamInputPlan for a concrete underlying frame image type.
-    // Mirroring the OpenCV loader pattern we attempt the exact underlying type first,
-    // then optionally attach a conversion chain to the requested target.
+    //! Build a plan delivering ImageT frames from 'makeNextFrame()' (called once, when the plan is certain) as
+    //! the requested target: ImageT itself, an image type ImageT converts to, or TimedImage<X>.
     template <typename ImageT>
-    std::optional<StreamInputPlan> makePlanForType(const ProbeInputContext &ctx,
-                                                   const std::shared_ptr<MediaContainer> &/*container*/, // reserved for future use
-                                                   const std::shared_ptr<StreamIterator> &iterator,
-                                                   bool latestOnly)
+    std::optional<StreamInputPlan> makePlanFromSource(const ProbeInputContext &ctx,
+                                                      const std::function<std::function<std::shared_ptr<Frame>()>()> &makeNextFrame)
     {
-      if (iterator->dataType() != typeid(ImageT)) {
-        return std::nullopt; // Not this underlying type.
-      }
-      SPDLOG_DEBUG("Got type match {} ",Ravl2::typeName(typeid(ImageT)));
-
-      // The source of frames, made only once the plan is certain (latest mode starts a thread).
-      auto makeNextFrame = [&iterator, latestOnly]() -> std::function<std::shared_ptr<Frame>()> {
-        if (latestOnly) {
-          // Live capture: a background thread keeps only the newest frame, so a slow reader gets the latest
-          // image rather than a backlog. The reader (and its thread) lives as long as the stream.
-          auto reader = std::make_shared<LatestFrameReader>(iterator);
-          return [reader]() { return reader->next(); };
-        }
-        return [iterator, ended = false]() mutable -> std::shared_ptr<Frame> {
-          if (ended || !iterator->currentFrame())
-            return nullptr;
-          std::shared_ptr<Frame> frame = iterator->currentFrame();
-          // Advance for next request. Failure other than EndOfStream is logged and the stream ends.
-          auto nextRes = iterator->next();
-          if (!nextRes.isSuccess()) {
-            ended = true;
-            if (nextRes.error() != VideoErrorCode::EndOfStream)
-              SPDLOG_WARN("FFmpeg: iterator->next() error {}, ending stream", static_cast<int>(nextRes.error()));
-          }
-          return frame;
-        };
-      };
-
       // Timestamped target, TimedImage<X>: convert the image to X and keep each frame's time and id.
       if (const auto *timed = findTimedImageType(ctx.mTargetType))
       {
@@ -124,6 +94,33 @@ namespace Ravl2::Video
       if (convChain)
         return StreamInputPlan{stream, *convChain, convChain->conversionLoss()};
       return StreamInputPlan{stream, {}, 1.0f};
+    }
+
+    // Helper: Build a StreamInputPlan for a concrete underlying frame image type.
+    // Mirroring the OpenCV loader pattern we attempt the exact underlying type first,
+    // then optionally attach a conversion chain to the requested target.
+    template <typename ImageT>
+    std::optional<StreamInputPlan> makePlanForType(const ProbeInputContext &ctx,
+                                                   const std::shared_ptr<MediaContainer> &/*container*/, // reserved for future use
+                                                   const std::shared_ptr<StreamIterator> &iterator,
+                                                   bool latestOnly)
+    {
+      if (iterator->dataType() != typeid(ImageT)) {
+        return std::nullopt; // Not this underlying type.
+      }
+      SPDLOG_DEBUG("Got type match {} ",Ravl2::typeName(typeid(ImageT)));
+
+      // The source of frames, made only once the plan is certain (latest mode starts a thread).
+      auto makeNextFrame = [&iterator, latestOnly]() -> std::function<std::shared_ptr<Frame>()> {
+        if (latestOnly) {
+          // Live capture: a background thread keeps only the newest frame, so a slow reader gets the latest
+          // image rather than a backlog. The reader (and its thread) lives as long as the stream.
+          auto reader = std::make_shared<LatestFrameReader>(iterator);
+          return [reader]() { return reader->next(); };
+        }
+        return LatestFrameReader::frameSource(iterator);
+      };
+      return makePlanFromSource<ImageT>(ctx, makeNextFrame);
     }
 
     // Try a list of known planar / packed image representations.
@@ -247,6 +244,9 @@ namespace Ravl2::Video
         // exactly one matches).
         if (!request.selector.empty())
           request.device.devicePath = resolveCaptureDevice(request.selector, listCaptureDevices());
+        // A depth node (role=depth) without a format: its raw depth (Z16).
+        if (request.selector.role == CaptureRole::Depth && request.device.pixelFormat.empty())
+          request.device.pixelFormat = "z16";
         const DeviceParameters &params = request.device;
         const bool requested = params.width > 0 || params.frameRate > 0 || !params.pixelFormat.empty();
 
@@ -255,6 +255,27 @@ namespace Ravl2::Video
         if (requested) {
           if (auto refusal = checkCaptureRequest(modes, params))
             throw std::invalid_argument(*refusal);
+        }
+
+        // Raw formats FFmpeg doesn't decode (RealSense Z16 depth, Y8I infrared): read the device directly.
+        if (isRawCaptureFormat(params.pixelFormat))
+        {
+          auto raw = std::make_shared<V4L2RawCapture>(params);
+          const bool latest = request.latestOnly;
+          auto makeNextFrame = [raw, latest]() -> std::function<std::shared_ptr<Frame>()> {
+            LatestFrameReader::FrameSourceT source = [raw]() { return raw->next(); };
+            if (!latest)
+              return source;
+            auto reader = std::make_shared<LatestFrameReader>(std::move(source));
+            return [reader]() { return reader->next(); };
+          };
+          std::optional<StreamInputPlan> plan = raw->dataType() == typeid(Array<uint16_t, 2>)
+                                                  ? makePlanFromSource<Array<uint16_t, 2>>(ctx, makeNextFrame)
+                                                  : makePlanFromSource<Array<uint8_t, 2>>(ctx, makeNextFrame);
+          if (!plan)
+            throw std::invalid_argument(fmt::format("Capture format {} gives {}, which doesn't convert to {}", params.pixelFormat,
+                                                    typeName(raw->dataType()), typeName(ctx.mTargetType)));
+          return plan;
         }
 
         auto openRes = FfmpegMediaContainer::openDevice(params);

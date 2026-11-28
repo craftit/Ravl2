@@ -229,6 +229,13 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `Ravl2RealSense` (optional, built when librealsense2 is found; `RAVL2_WITH_REALSENSE`): `RealSense::Camera` streams
+  synchronised colour, depth (with the device's depth scale) and infrared from a D4xx or a `.bag` recording,
+  optionally with depth aligned to colour; `colorIntrinsics()`/`depthIntrinsics()` and `toCamera()` give the
+  factory calibration as `PinholeCamera4`, `depthToColor()` the extrinsics; `RealSense::listDevices()`.
+- Native V4L2 reading of raw formats FFmpeg doesn't decode (`Video::V4L2RawCapture`): `camera://...?format=z16`
+  (RealSense depth, as `Array<uint16_t, 2>`; implied by `role=depth`) and `format=y8i` (left infrared image).
+  Discovery gives depth nodes a URL. `LatestFrameReader` accepts any frame source.
 - `listMediaDevices()`: physical devices with their parts grouped (colour, depth, infrared and metadata nodes, and
   audio inputs on the same USB device), each openable part with its URL; depth cameras such as the RealSense
   D455 are recognised from their formats. Selector `role=video|depth|infrared` picks one node of a multi-stream

@@ -79,8 +79,35 @@ a placeholder if it has six characters or fewer (`SN0001`), one repeated charact
 (`123456789`); see `looksLikePlaceholderSerial()`.
 
 A node's role comes from the formats it offers: `z16` means depth, and grey or `y8i` on an Intel RealSense means
-infrared. RAVL2 can't decode depth (Z16) or the interleaved stereo infrared formats yet, and audio capture isn't
-implemented, so those parts have no URL. The list is Linux only for now; on macOS and Windows use
+infrared. Metadata nodes have no URL, and neither do audio inputs, since audio capture isn't implemented.
+
+### Depth cameras
+
+A RealSense's nodes can be read in two ways.
+
+**Through `camera://` (V4L2, no SDK needed).**
+
+| URL | Reader | Delivers |
+|---|---|---|
+| `camera://serial=224223133394,role=depth?format=z16` | RAVL2 (`V4L2RawCapture`) | `Array<uint16_t, 2>` raw depth units, 0 = no depth |
+| `camera://serial=224223133394,role=infrared?format=y8i` | RAVL2 (`V4L2RawCapture`) | `Array<uint8_t, 2>`, the left image |
+| `camera://serial=224223133394,role=infrared?format=gray` | FFmpeg | the left image |
+| `camera://serial=224223133394,role=video` | FFmpeg | colour |
+
+`role=depth` with no format means `format=z16`. This route gives raw depth units only. For metres, use the D4xx
+default of 1 mm per unit, or the RealSense module. There is no calibration, no alignment, and no synchronisation
+between the colour and depth streams. Each stream has its own timestamps, on `CLOCK_MONOTONIC` like other V4L2
+cameras.
+
+**Through `Ravl2/RealSense/RealSenseCamera.hh` (librealsense2).** This is built when the SDK is installed
+(`RAVL2_WITH_REALSENSE`, default on). It gives:
+- synchronised colour, depth and infrared frame sets;
+- depth in metres, using the device's depth scale;
+- the factory calibration as `PinholeCamera4` cameras, and the depth-to-colour transform;
+- depth aligned to colour;
+- playback of `.bag` recordings.
+
+Use it for anything that combines depth with colour. The list is Linux only for now; on macOS and Windows use
 `FfmpegMediaContainer::enumerateDevices()`.
 
 ### Identities
@@ -154,7 +181,8 @@ The clock depends on the source:
   `steady_clock::now().time_since_epoch()` minus the timestamp is the delay since capture. It records when the
   frame was captured, not when your code received it.
 - **Files:** the frame's presentation time from the start of the stream.
-- **Other platforms:** whatever FFmpeg's device input gives; not yet checked. The common image types are registered (RGB, RGBA, BGR, grey, YUV 4:2:0); call
+- **Other platforms:** whatever FFmpeg's device input gives; not yet checked.
+- **RealSense module:** the device's frame time, with its clock named in `FrameSet::timestampDomain`. The common image types are registered (RGB, RGBA, BGR, grey, YUV 4:2:0); call
 `Video::registerTimedImageType<ImageT>()` once for others. The Video API (`FfmpegMediaContainer`,
 `StreamIterator`) gives the same times through `Frame::timestamp()`.
 

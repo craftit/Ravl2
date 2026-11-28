@@ -14,6 +14,7 @@
 #include "Ravl2/Video/FfmpegMediaContainer.hh"
 #include "Ravl2/Video/FfmpegMediaWriter.hh"
 #include "Ravl2/Video/LatestFrameReader.hh"
+#include "Ravl2/Video/V4L2RawCapture.hh"
 #include "Ravl2/Video/VideoIO.hh"
 
 namespace Ravl2::Video
@@ -401,7 +402,7 @@ namespace Ravl2::Video
     CHECK(d455.selector == "serial=224223133394");
     REQUIRE(d455.parts.size() == 6);
     CHECK(d455.parts[0].kind == MediaDevicePart::Kind::Depth);
-    CHECK(d455.parts[0].url.empty());// z16 can't be decoded yet
+    CHECK(d455.parts[0].url == "camera://serial=224223133394,role=depth?format=z16");// read natively
     CHECK(d455.parts[2].kind == MediaDevicePart::Kind::Infrared);
     CHECK(d455.parts[2].url == "camera://serial=224223133394,role=infrared?format=gray");
     CHECK(d455.parts[4].kind == MediaDevicePart::Kind::Video);
@@ -464,6 +465,36 @@ namespace Ravl2::Video
     CHECK(cam->parts[1].kind == MediaDevicePart::Kind::Metadata);
     CHECK(cam->parts[2].kind == MediaDevicePart::Kind::AudioInput);
     CHECK(cam->parts[2].node == "hw:CARD=StreamCam");
+  }
+
+  TEST_CASE("Raw depth and stereo infrared frames unpack", "[Video][Capture]")
+  {
+    // 3x2 Z16 with rows padded to 8 bytes: little-endian depth units.
+    const std::vector<uint8_t> z16 {0x01, 0x00, 0xE8, 0x03, 0xFF, 0xFF, 0, 0, 0x10, 0x27, 0x00, 0x00, 0x34, 0x12, 0, 0};
+    const auto depth = unpackZ16(z16, 3, 2, 8);
+    CHECK(depth[0][0] == 1);
+    CHECK(depth[0][1] == 1000);
+    CHECK(depth[0][2] == 65535);
+    CHECK(depth[1][0] == 10000);
+    CHECK(depth[1][1] == 0);
+    CHECK(depth[1][2] == 0x1234);
+    CHECK_THROWS_AS(unpackZ16(z16, 3, 3, 8), std::invalid_argument);// too short
+
+    // 2x1 Y8I: left then right per pixel.
+    const std::vector<uint8_t> y8i {10, 20, 30, 40};
+    const auto [left, right] = unpackY8I(y8i, 2, 1, 4);
+    CHECK(left[0][0] == 10);
+    CHECK(left[0][1] == 30);
+    CHECK(right[0][0] == 20);
+    CHECK(right[0][1] == 40);
+
+    CHECK(isRawCaptureFormat("z16"));
+    CHECK(isRawCaptureFormat("y8i"));
+    CHECK_FALSE(isRawCaptureFormat("mjpeg"));
+    // A raw format on a device that isn't there fails rather than falling through to another handler.
+    initIO();
+    auto openDepth = []() { return openInputStream<Array<uint16_t, 2>>("camera:///dev/ravl2-no-such-camera?format=z16"); };
+    CHECK_THROWS(openDepth());
   }
 
 }// namespace Ravl2::Video

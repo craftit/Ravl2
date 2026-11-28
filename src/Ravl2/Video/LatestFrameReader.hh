@@ -6,6 +6,7 @@
 
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -28,8 +29,17 @@ namespace Ravl2::Video
   class LatestFrameReader
   {
   public:
+    //! A source of frames: each call blocks for the next and returns it, or null at the end of the stream.
+    using FrameSourceT = std::function<std::shared_ptr<Frame>()>;
+
+    //! Frames from an iterator positioned on its first frame (as createIterator() leaves it), in order.
+    [[nodiscard]] static FrameSourceT frameSource(std::shared_ptr<StreamIterator> iterator);
+
     //! Start reading. 'iterator' should be positioned on its first frame (as createIterator() leaves it).
     explicit LatestFrameReader(std::shared_ptr<StreamIterator> iterator);
+
+    //! Start reading from any frame source (e.g. a native capture device).
+    explicit LatestFrameReader(FrameSourceT source);
 
     //! Stops the background thread. It may wait for the iterator's current read (at most one frame period for
     //! a live device).
@@ -51,7 +61,7 @@ namespace Ravl2::Video
   private:
     void run(const std::stop_token &stop);
 
-    std::shared_ptr<StreamIterator> mIterator;
+    FrameSourceT mSource;
     mutable std::mutex mMutex;
     std::condition_variable_any mChanged;
     std::shared_ptr<Frame> mNewest;//!< Unread frame, if any.
