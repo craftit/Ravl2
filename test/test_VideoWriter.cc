@@ -16,6 +16,7 @@
 #include "Ravl2/Video/FfmpegMediaContainer.hh"
 #include "Ravl2/Video/FfmpegMediaWriter.hh"
 #include "Ravl2/IO/InputSequence.hh"
+#include "Ravl2/Video/TimedImage.hh"
 #include "Ravl2/Video/Frame.hh"
 #include "Ravl2/Video/VideoIO.hh"
 
@@ -297,6 +298,87 @@ namespace Ravl2::Video
     REQUIRE(frame);
     CHECK(std::abs(int(frame->data().plane<0>().data()(5, 5)) - 10) <= 1);
     CHECK(std::abs(int(frame->data().plane<1>().data()(5, 5)) - 128) <= 1);
+    std::filesystem::remove(path);
+  }
+
+  TEST_CASE("FFmpeg iterators follow the end of stream contract", "[Video][IO]")
+  {
+    // StreamIterator::next(): EndOfStream when there's no next frame, then isAtEnd() and no current frame.
+    const auto path = temporaryVideoPath(".mkv");
+    {
+      auto writer = FfmpegMediaWriter::open(path.string(), nlohmann::json {{"fps", 25}, {"codec", "ffv1"}, {"pixelFormat", "yuv420p"}});
+      REQUIRE(writer.isSuccess());
+      for(int i = 0; i < 5; ++i)
+        REQUIRE(writer.value()->writeVideo(makeImage(32, 16, i)));
+      REQUIRE(writer.value()->close());
+    }
+    auto container = FfmpegMediaContainer::openFile(path.string()).value();
+    auto iterator = container->createIterator(std::size_t(0)).value();
+    int frames = 0;
+    REQUIRE(iterator->currentFrame());
+    while(true) {
+      CHECK_FALSE(iterator->isAtEnd());
+      REQUIRE(iterator->currentFrame());
+      ++frames;
+      auto result = iterator->next();
+      if(!result.isSuccess()) {
+        CHECK(result.error() == VideoErrorCode::EndOfStream);
+        break;
+      }
+    }
+    CHECK(frames == 5);
+    CHECK(iterator->isAtEnd());
+    CHECK_FALSE(iterator->currentFrame());
+    auto again = iterator->next();
+    REQUIRE_FALSE(again.isSuccess());
+    CHECK(again.error() == VideoErrorCode::EndOfStream);
+    iterator.reset();
+    std::filesystem::remove(path);
+  }
+
+  TEST_CASE("RavlIO reads video with timestamps as TimedImage", "[Video][IO]")
+  {
+    initIO();
+    const auto path = temporaryVideoPath(".mkv");
+    {
+      auto writer = FfmpegMediaWriter::open(path.string(), nlohmann::json {{"fps", 25}, {"codec", "ffv1"}, {"pixelFormat", "yuv420p"}});
+      REQUIRE(writer.isSuccess());
+      for(int i = 0; i < 5; ++i)
+        REQUIRE(writer.value()->writeVideo(makeImage(32, 16, i)));
+      REQUIRE(writer.value()->close());
+    }
+    // Converted (RGB) and native (YUV 4:2:0) images, each with its frame's time.
+    {
+      auto stream = openInputStream<TimedImage<Array<PixelRGB8, 2>>>(path.string(), defaultLoadFormatHint(false));
+      REQUIRE(stream.valid());
+      std::vector<TimedImage<Array<PixelRGB8, 2>>> frames;
+      for(auto &frame : stream)
+        frames.push_back(frame);
+      REQUIRE(frames.size() == 5);
+      for(size_t i = 0; i < frames.size(); ++i) {
+        CHECK(frames[i].image.range() == IndexRange<2>({16, 32}));
+        if(i > 0) {
+          CHECK(frames[i].timestamp - frames[i - 1].timestamp == MediaTime(40000));// 25 fps
+          CHECK(frames[i].id != frames[i - 1].id);
+        }
+      }
+    }
+    {
+      // Software decoding only, via the load hint; an unknown value is an error.
+      auto stream = openInputStream<Array<PixelRGB8, 2>>(path.string(), nlohmann::json {{"hwDecode", "none"}});
+      REQUIRE(stream.valid());
+      CHECK(stream.get().range() == IndexRange<2>({16, 32}));
+      auto badHint = [&path]() { return openInputStream<Array<PixelRGB8, 2>>(path.string(), nlohmann::json {{"hwDecode", "fast"}}); };
+      CHECK_THROWS_AS(badHint(), std::invalid_argument);
+    }
+    {
+      auto stream = openInputStream<TimedImage<YUV420Image<uint8_t>>>(path.string(), defaultLoadFormatHint(false));
+      REQUIRE(stream.valid());
+      auto first = stream.get();
+      CHECK(first.image.range() == IndexRange<2>({16, 32}));
+      auto second = stream.get();
+      CHECK(second.timestamp - first.timestamp == MediaTime(40000));
+    }
     std::filesystem::remove(path);
   }
 

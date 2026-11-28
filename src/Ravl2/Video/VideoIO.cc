@@ -19,6 +19,7 @@
 #include "Ravl2/Video/FfmpegMediaWriter.hh"
 #include "Ravl2/Video/CaptureDevice.hh"
 #include "Ravl2/Video/LatestFrameReader.hh"
+#include "Ravl2/Video/TimedImage.hh"
 #include <fmt/format.h>
 #endif
 
@@ -44,7 +45,49 @@ namespace Ravl2::Video
       if (iterator->dataType() != typeid(ImageT)) {
         return std::nullopt; // Not this underlying type.
       }
-      SPDLOG_INFO("Got type match {} ",Ravl2::typeName(typeid(ImageT)));
+      SPDLOG_DEBUG("Got type match {} ",Ravl2::typeName(typeid(ImageT)));
+
+      // The source of frames, made only once the plan is certain (latest mode starts a thread).
+      auto makeNextFrame = [&iterator, latestOnly]() -> std::function<std::shared_ptr<Frame>()> {
+        if (latestOnly) {
+          // Live capture: a background thread keeps only the newest frame, so a slow reader gets the latest
+          // image rather than a backlog. The reader (and its thread) lives as long as the stream.
+          auto reader = std::make_shared<LatestFrameReader>(iterator);
+          return [reader]() { return reader->next(); };
+        }
+        return [iterator, ended = false]() mutable -> std::shared_ptr<Frame> {
+          if (ended || !iterator->currentFrame())
+            return nullptr;
+          std::shared_ptr<Frame> frame = iterator->currentFrame();
+          // Advance for next request. Failure other than EndOfStream is logged and the stream ends.
+          auto nextRes = iterator->next();
+          if (!nextRes.isSuccess()) {
+            ended = true;
+            if (nextRes.error() != VideoErrorCode::EndOfStream)
+              SPDLOG_WARN("FFmpeg: iterator->next() error {}, ending stream", static_cast<int>(nextRes.error()));
+          }
+          return frame;
+        };
+      };
+
+      // Timestamped target, TimedImage<X>: convert the image to X and keep each frame's time and id.
+      if (const auto *timed = findTimedImageType(ctx.mTargetType))
+      {
+        std::function<std::any(std::any)> convertImage;
+        float loss = 1.0f;
+        if (*timed->image != typeid(ImageT))
+        {
+          auto chain = typeConverterMap().find(*timed->image, typeid(ImageT));
+          if (!chain) {
+            if (ctx.mVerbose)
+              SPDLOG_INFO("FFmpeg: No conversion from {} for timed target {}", typeName(typeid(ImageT)), typeName(ctx.mTargetType));
+            return std::nullopt;
+          }
+          loss = chain->conversionLoss();
+          convertImage = *chain;
+        }
+        return StreamInputPlan{timed->makeStream(makeNextFrame(), std::move(convertImage)), {}, loss};
+      }
 
       // Find conversion chain only if the caller requested a different target type.
       std::optional<ConversionChain> convChain;
@@ -60,53 +103,16 @@ namespace Ravl2::Video
         }
       }
 
-      if (latestOnly)
-      {
-        // Live capture: a background thread keeps only the newest frame, so a slow reader gets the latest
-        // image rather than a backlog. The reader (and its thread) lives as long as the stream.
-        auto reader = std::make_shared<LatestFrameReader>(iterator);
-        auto stream = std::make_shared<StreamInputCall<ImageT>>(
-          [reader](std::streampos &pos) -> std::optional<ImageT>
-          {
-            (void)pos;
-            auto vf = std::dynamic_pointer_cast<FrameData<ImageT>>(reader->next());
-            if (!vf)
-              return std::nullopt;
-            return vf->data();
-          });
-        if (convChain)
-          return StreamInputPlan{stream, *convChain, convChain->conversionLoss()};
-        return StreamInputPlan{stream, {}, 1.0f};
-      }
-
-      // StreamInputCall simply yields successive frames as ImageT objects.
+      // Yield successive frames' images as ImageT.
       auto stream = std::make_shared<StreamInputCall<ImageT>>(
-        [iterator, ended = false](std::streampos &pos) mutable -> std::optional<ImageT>
+        [nextFrame = makeNextFrame()](std::streampos &pos) -> std::optional<ImageT>
         {
-          (void)pos; // Seeking not supported in this simple streaming adapter.
-          // At end of stream the iterator keeps its last frame, so track the end here.
-          if (ended || !iterator->currentFrame()) {
+          (void)pos; // Seeking not supported in this streaming adapter.
+          auto vf = std::dynamic_pointer_cast<FrameData<ImageT>>(nextFrame());
+          if (!vf)
             return std::nullopt;
-          }
-
-            // Extract image (copy lightweight wrapper / shared planes).
-          auto vf = std::dynamic_pointer_cast<FrameData<ImageT>>(iterator->currentFrame());
-          if (!vf) {
-            return std::nullopt;
-          }
-          ImageT img = vf->data();
-
-          // Advance for next request. Failure other than EndOfStream is logged and stream ends.
-          auto nextRes = iterator->next();
-          if (!nextRes.isSuccess()) {
-            ended = true;
-            if (nextRes.error() != VideoErrorCode::EndOfStream) {
-              SPDLOG_WARN("FFmpeg: iterator->next() error {}, ending stream", static_cast<int>(nextRes.error()));
-            }
-          }
-          return img;
-        }
-      );
+          return vf->data();
+        });
 
       if (ctx.mVerbose)
       {
@@ -161,7 +167,18 @@ namespace Ravl2::Video
         }
 
         // Attempt open.
-        auto openRes = FfmpegMediaContainer::openFile(ctx.mFilename);
+        // Load hint "hwDecode": "auto" (default: NVDEC where available) or "none" (software only).
+        FfmpegMediaContainer::FileOptions fileOptions;
+        if (ctx.mFormatHint.contains("hwDecode")) {
+          const auto &value = ctx.mFormatHint["hwDecode"];
+          if (value.is_boolean())
+            fileOptions.hardwareDecode = value.get<bool>();
+          else if (value.is_string() && (value.get<std::string>() == "auto" || value.get<std::string>() == "none"))
+            fileOptions.hardwareDecode = value.get<std::string>() == "auto";
+          else
+            throw std::invalid_argument("Load hint 'hwDecode' must be \"auto\" or \"none\"");
+        }
+        auto openRes = FfmpegMediaContainer::openFile(ctx.mFilename, fileOptions);
         if (!openRes.isSuccess())
         {
           if (ctx.mVerbose) {

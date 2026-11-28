@@ -22,6 +22,14 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- **Breaking:** one end-of-stream rule for `StreamIterator` (see `next()`): when there is no next frame, `next()`
+  returns `EndOfStream` and the iterator is then at the end, with `isAtEnd()` true and `currentFrame()` null.
+  The in-memory iterator used to return success on stepping past the last frame and report the end on the call
+  after, and the FFmpeg iterator kept its last frame and reported `isAtEnd()` while still on it (so
+  `while(!isAtEnd())` loops, such as the GoPro sampler's, skipped the last frame).
+- FFmpeg frame timestamps use `best_effort_timestamp` (falling back to `pts`), which FFmpeg reconstructs when a
+  stream's own timestamps are missing or out of order.
+- Per-frame and per-open video logging moved from info to debug level.
 - **Breaking:** video read through FFmpeg as YUV is **full range** (0-255), RAVL2's YUV convention, instead of the
   file's usual limited range (16-235). Pixel values of YUV frames change for nearly all video; code that assumed
   limited range (or compensated for it) must be checked. The matrix is left as in the file (BT.709 for most HD).
@@ -123,6 +131,8 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- `FfmpegMediaContainer::createIterator()` held its shared lock while the iterator's constructor took it again on
+  the same thread (undefined; deadlocks if a writer waits in between).
 - `PinholeCamera0::isInView()` and `PinholeCamera3::isInView()` didn't compile for `double` cameras.
 - Video stream property structs (`VideoProperties`, `AudioProperties`, `DataProperties`, `CodecInfo`) left members
   uninitialised; copying a partly filled one read an indeterminate `bool` (found by UBSan).
@@ -207,6 +217,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `Video::TimedImage<ImageT>`: read video or cameras through RavlIO with each frame's timestamp and id,
+  `openInputStream<Video::TimedImage<Array<PixelRGB8, 2>>>(url)`. Common image types are registered;
+  `Video::registerTimedImageType<ImageT>()` adds others.
+- Load hint `"hwDecode": "none"` (or `FfmpegMediaContainer::openFile(path, {.hardwareDecode = false})`) turns off
+  NVDEC hardware decoding; the default (`"auto"`) still tries it for H.264 and HEVC.
 - `PinholeCameraFisheye`: OpenCV's fisheye (Kannala-Brandt) model, D = (k1, k2, k3, k4) as `cv::fisheye::calibrate`
   gives them, for GoPro-type lenses. Matches `cv::fisheye::projectPoints`/`undistortPoints`; handles rays more
   than 90 degrees from the axis up to `maxTheta()`, where the polynomial stops increasing. Skew isn't supported

@@ -231,9 +231,10 @@ namespace Ravl2::Video
       // At last frame, not at end yet
       REQUIRE_FALSE(iterator->isAtEnd());
 
-      // Move past end
+      // Move past end: EndOfStream, as for every StreamIterator
       auto result = iterator->next();
-      REQUIRE(result.isSuccess());
+      REQUIRE_FALSE(result.isSuccess());
+      REQUIRE(result.error() == VideoErrorCode::EndOfStream);
       REQUIRE(iterator->isAtEnd());
 
       // Can't get current frame at end

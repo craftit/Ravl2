@@ -73,18 +73,21 @@ files.
 (YUYV, NV12, ...), so `Array<PixelRGB8, 2>` works whatever the camera's format. YUV is full range, RAVL2's
 convention; video is usually limited range and is expanded on the way in.
 
-**Timestamps.** The RavlIO stream yields bare images, without timestamps. To get capture times, use the Video
-API directly:
+**Timestamps.** Ask for `Video::TimedImage<ImageT>` instead of the bare image, and each element carries its
+frame's time and id:
 
 ```cpp
-auto container = Ravl2::Video::FfmpegMediaContainer::openDevice(params).value();
-auto frames = container->createIterator(0).value();
-frames->currentFrame()->timestamp();   // capture time, microseconds
+auto camera = Ravl2::openInputStream<Ravl2::Video::TimedImage<Ravl2::Array<Ravl2::PixelRGB8, 2>>>(
+    "camera:///dev/video8?size=1280x720&fps=30&format=mjpeg&latest=1");
+auto frame = camera.get();
+process(frame.image, frame.timestamp);   // microseconds
 ```
 
-For V4L2 that is the kernel's buffer timestamp, which FFmpeg converts to wall-clock time in its default
-timestamp mode. It is taken when the frame was captured, not when your code received it. Carrying timestamps
-through RavlIO (a timed-frame target type) is open item GAP-4 in `ReviewFindings.md`.
+For V4L2 the timestamp is the kernel's buffer timestamp, which FFmpeg converts to wall-clock time in its
+default timestamp mode. It is taken when the frame was captured, not when your code received it. For files it is
+the frame's presentation time. The common image types are registered (RGB, RGBA, BGR, grey, YUV 4:2:0); call
+`Video::registerTimedImageType<ImageT>()` once for others. The Video API (`FfmpegMediaContainer`,
+`StreamIterator`) gives the same times through `Frame::timestamp()`.
 
 ## Buffering
 

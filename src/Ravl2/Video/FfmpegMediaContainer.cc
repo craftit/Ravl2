@@ -60,6 +60,11 @@ namespace Ravl2::Video
 
   VideoResult<std::shared_ptr<MediaContainer>> FfmpegMediaContainer::openFile(const std::string&filePath)
   {
+    return openFile(filePath, FileOptions {});
+  }
+
+  VideoResult<std::shared_ptr<MediaContainer>> FfmpegMediaContainer::openFile(const std::string&filePath, const FileOptions &options)
+  {
     // Create a new instance of FfmpegMediaContainer
     auto container = std::make_shared<FfmpegMediaContainer>();
 
@@ -99,7 +104,7 @@ namespace Ravl2::Video
 
       // Find the decoder; try NVDEC hardware path first for HEVC/H.264 video streams
       const AVCodec* codec = nullptr;
-      if (container->m_streamTypes[i] == StreamType::Video) {
+      if (options.hardwareDecode && container->m_streamTypes[i] == StreamType::Video) {
         if (stream->codecpar->codec_id == AV_CODEC_ID_HEVC)
           codec = avcodec_find_decoder_by_name("hevc_cuvid");
         else if (stream->codecpar->codec_id == AV_CODEC_ID_H264)
@@ -824,12 +829,16 @@ namespace Ravl2::Video
 
   VideoResult<std::shared_ptr<StreamIterator>> FfmpegMediaContainer::createIterator(std::size_t streamIndex)
   {
-    std::shared_lock lock(m_mutex);
-
-    if (!m_formatContext || streamIndex >= m_formatContext->nb_streams)
     {
-      return VideoResult<std::shared_ptr<StreamIterator>>(VideoErrorCode::InvalidOperation);
+      std::shared_lock lock(m_mutex);
+      if (!m_formatContext || streamIndex >= m_formatContext->nb_streams)
+      {
+        return VideoResult<std::shared_ptr<StreamIterator>>(VideoErrorCode::InvalidOperation);
+      }
     }
+    // The lock is released before constructing the iterator: its constructor calls back into this container,
+    // which takes m_mutex again, and a second shared lock on the same thread is undefined (it deadlocks if a
+    // writer is waiting between the two).
 
     // Create a new iterator for the specified stream
     try
@@ -854,12 +863,14 @@ namespace Ravl2::Video
   //! Create an iterator for a set of streams.
   [[nodiscard]] VideoResult<std::shared_ptr<StreamIterator>> FfmpegMediaContainer::createIterator(std::vector<std::size_t> streams)
   {
-    std::shared_lock lock(m_mutex);
-
-    if (!m_formatContext)
     {
-      return VideoResult<std::shared_ptr<StreamIterator>>(VideoErrorCode::InvalidOperation);
+      std::shared_lock lock(m_mutex);
+      if (!m_formatContext)
+      {
+        return VideoResult<std::shared_ptr<StreamIterator>>(VideoErrorCode::InvalidOperation);
+      }
     }
+    // Lock released before constructing the iterator; see createIterator(std::size_t).
 
     // Create a new iterator for the specified stream
     try

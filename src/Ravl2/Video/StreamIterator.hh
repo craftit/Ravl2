@@ -48,10 +48,16 @@ namespace Ravl2::Video
     //! Get the current position as a frame/chunk index
     virtual int64_t positionIndex() const;
 
-    //! Check if the iterator is at the end of the stream
+    //! True once the iterator has moved past the last frame (or the stream is empty). currentFrame() is then null.
     virtual bool isAtEnd() const = 0;
 
-    //! Move to the next frame/chunk
+    //! @brief Move to the next frame/chunk.
+    //! End of stream contract, for every iterator:
+    //! - On success, currentFrame() is the new frame.
+    //! - If there is no next frame, returns VideoErrorCode::EndOfStream; isAtEnd() is then true and currentFrame()
+    //!   null (so a reader can't re-deliver the last frame). Further calls keep returning EndOfStream.
+    //! - Other errors are returned as such; the iterator's state is then unspecified.
+    //! A newly created iterator is on its first frame, or already at the end if the stream is empty.
     virtual VideoResult<void> next() = 0;
 
     //! Move to the previous frame/chunk

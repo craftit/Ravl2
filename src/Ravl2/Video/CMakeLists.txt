@@ -38,6 +38,7 @@ set(VIDEO_SOURCES
     VideoIO.cc  VideoIO.hh
     CaptureDevice.cc CaptureDevice.hh
     LatestFrameReader.cc LatestFrameReader.hh
+    TimedImage.cc TimedImage.hh
 )
 
 # Add FFmpeg components if available

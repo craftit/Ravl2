@@ -271,9 +271,10 @@ namespace Ravl2::Video
     ++m_currentPosition;
     if (m_currentPosition >= static_cast<std::ptrdiff_t>(m_frames->size()))
     {
-      // Move to end sentinel
+      // Past the last frame: EndOfStream, as StreamIterator::next() specifies (this returned success, and only
+      // the next call reported the end, unlike the FFmpeg iterator).
       setCurrentFrame(nullptr);
-      return VideoResult<void>();
+      return VideoResult<void>(VideoErrorCode::EndOfStream);
     }
     setCurrentFrame(m_frames->at(static_cast<std::size_t>(m_currentPosition)));
     return VideoResult<void>();

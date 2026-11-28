@@ -183,6 +183,14 @@ namespace Ravl2::Video
       return VideoDelivery::YUV420_8;
     }
 
+    //! A decoded frame's presentation time in its stream's time base: FFmpeg's best_effort_timestamp, which it
+    //! reconstructs from packet times when the frame's pts is missing or out of order (some AVI, raw H.264 and
+    //! capture streams), else pts.
+    int64_t decodedTimestamp(const AVFrame *frame)
+    {
+      return frame->best_effort_timestamp != AV_NOPTS_VALUE ? frame->best_effort_timestamp : frame->pts;
+    }
+
     //! True for YUV formats (luma plus chroma), as opposed to RGB, palette and grey.
     bool isYuvFormat(AVPixelFormat format)
     {
@@ -479,7 +487,7 @@ namespace Ravl2::Video
     // Cap at a reasonable maximum (128 frames = ~4s at 30fps, ~600MB for 4K)
     m_minQueueSize = std::min(m_minQueueSize, static_cast<std::size_t>(128));
 
-    SPDLOG_INFO("Set packet queue size to: {} (based on B-frame reordering, not GOP size) on iter {} ",
+    SPDLOG_DEBUG("Set packet queue size to: {} (based on B-frame reordering, not GOP size) on iter {} ",
                 m_minQueueSize,static_cast<void *>(this));
   }
 
@@ -521,8 +529,10 @@ namespace Ravl2::Video
 
   bool FfmpegMultiStreamIterator::isAtEnd() const
   {
-    // m_isAtEnd means the demuxer has reached end of file; decoded frames may still be queued for delivery.
-    return m_isAtEnd && m_packetQueue.empty();
+    // m_isAtEnd means the demuxer has reached end of file; decoded frames may still be queued for delivery, and
+    // the current frame is still valid until next() moves past it (StreamIterator's end of stream contract). This
+    // was true while still on the last frame, so "while(!isAtEnd())" loops skipped it.
+    return m_isAtEnd && m_packetQueue.empty() && !currentFrame();
   }
 
   VideoResult<void> FfmpegMultiStreamIterator::next()
@@ -548,7 +558,9 @@ namespace Ravl2::Video
       // If the queue is empty, we've reached the end
       if (m_packetQueue.empty())
       {
+        // End of stream contract (StreamIterator::next): no current frame from here on.
         m_isAtEnd = true;
+        setCurrentFrame(nullptr);
         return VideoResult<void>(VideoErrorCode::EndOfStream);
       }
 
@@ -1030,13 +1042,13 @@ namespace Ravl2::Video
         if (stream->codecpar->codec_tag != GPMD_TAG)
         {
           // Not a GPMF stream, skip it (might be timecode or other data)
-          SPDLOG_INFO("Skipping non-GPMF DATA stream at localIndex={}, codec_tag=0x{:08x} '{}'",
+          SPDLOG_DEBUG("Skipping non-GPMF DATA stream at localIndex={}, codec_tag=0x{:08x} '{}'",
                        localIndex, stream->codecpar->codec_tag,fourCC2str(stream->codecpar->codec_tag));
           return VideoResult<std::vector<std::shared_ptr<Frame>>>(VideoErrorCode::NeedMoreData);
         }
 
         if(mVerbose) {
-          SPDLOG_INFO("Processing GPMF stream at localIndex={}, packet size={} bytes", localIndex, packet->size);
+          SPDLOG_DEBUG("Processing GPMF stream at localIndex={}, packet size={} bytes", localIndex, packet->size);
         }
 
         // Ensure parser is initialised
@@ -1069,7 +1081,7 @@ namespace Ravl2::Video
         // Parse GPMF data - this may return multiple frames (GPS, gyro, accel)
         auto frames = m_gpmfParser->parse(packet->data, static_cast<size_t>(packet->size), streamId, timestamp);
         if(mVerbose) {
-          SPDLOG_INFO("Got {} frames from buffer {} bytes ",frames.size(), packet->size);
+          SPDLOG_DEBUG("Got {} frames from buffer {} bytes ",frames.size(), packet->size);
         }
 
         if (frames.empty())
@@ -1148,11 +1160,10 @@ namespace Ravl2::Video
   {
     // Get the pts value
     int64_t pts = 0;
-    if (frame->pts != AV_NOPTS_VALUE)
+    if (const int64_t framePts = decodedTimestamp(frame); framePts != AV_NOPTS_VALUE)
     {
-      // Use the frame's PTS
       auto* stream = m_streams[localIndex];
-      pts = av_rescale_q(frame->pts, stream->time_base, AVRational{1, AV_TIME_BASE});
+      pts = av_rescale_q(framePts, stream->time_base, AVRational{1, AV_TIME_BASE});
     }
     else
     {
@@ -1364,9 +1375,9 @@ namespace Ravl2::Video
 
     // Use int64_t comparison instead of direct AV_NOPTS_VALUE to avoid old-style cast warning
     int64_t nopts = AV_NOPTS_VALUE;
-    if (frameToUse->pts != nopts)
+    if (const int64_t framePts = decodedTimestamp(frameToUse); framePts != nopts)
     {
-      int64_t pts_us = av_rescale_q(frameToUse->pts, stream->time_base, AVRational{1, AV_TIME_BASE});
+      int64_t pts_us = av_rescale_q(framePts, stream->time_base, AVRational{1, AV_TIME_BASE});
       timestamp = MediaTime(pts_us);
     }
 
@@ -1432,9 +1443,9 @@ namespace Ravl2::Video
 
     // Use int64_t comparison instead of direct AV_NOPTS_VALUE to avoid old-style cast warning
     int64_t nopts = AV_NOPTS_VALUE;
-    if (frameToUse->pts != nopts)
+    if (const int64_t framePts = decodedTimestamp(frameToUse); framePts != nopts)
     {
-      int64_t pts_us = av_rescale_q(frameToUse->pts, stream->time_base, AVRational{1, AV_TIME_BASE});
+      int64_t pts_us = av_rescale_q(framePts, stream->time_base, AVRational{1, AV_TIME_BASE});
       timestamp = MediaTime(pts_us);
     }
 
@@ -1474,9 +1485,9 @@ namespace Ravl2::Video
 
     // Use int64_t comparison instead of direct AV_NOPTS_VALUE to avoid old-style cast warning
     int64_t nopts = AV_NOPTS_VALUE;
-    if (frame->pts != nopts)
+    if (const int64_t framePts = decodedTimestamp(frame); framePts != nopts)
     {
-      int64_t pts_us = av_rescale_q(frame->pts, stream->time_base, AVRational{1, AV_TIME_BASE});
+      int64_t pts_us = av_rescale_q(framePts, stream->time_base, AVRational{1, AV_TIME_BASE});
       timestamp = MediaTime(pts_us);
     }
 

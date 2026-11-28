@@ -48,6 +48,17 @@ namespace Ravl2::Video
     //! Factory method to create an FFmpeg-based media container from a file
     [[nodiscard]] static VideoResult<std::shared_ptr<MediaContainer>> openFile(const std::string&filePath);
 
+    //! Options for openFile().
+    struct FileOptions
+    {
+      //! Try NVIDIA hardware decoding (NVDEC) for H.264 and HEVC, falling back to software if it can't open.
+      //! Off gives software decoding only, e.g. to keep GPU decode sessions free or avoid the CUDA driver.
+      bool hardwareDecode = true;
+    };
+
+    //! Open a media file with options. Through RavlIO: the load hint "hwDecode": "auto" (default) or "none".
+    [[nodiscard]] static VideoResult<std::shared_ptr<MediaContainer>> openFile(const std::string&filePath, const FileOptions &options);
+
     //! Factory method to create an FFmpeg-based media container from a capture device
     //!
     //! Platform-specific requirements:
