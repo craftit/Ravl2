@@ -98,6 +98,15 @@ Instead, if you have CMake version 3.21+, you can use one of the configuration p
     cmake . --preset <configure-preset>
     cmake --build
 
+#### Optional components
+
+Optional SDKs are used when CMake finds them, and the configure log says which were found, so check it if a
+module is missing. RealSense support (`Ravl2RealSense`) needs librealsense2. CMake looks for it in the usual
+places, then in ROS installs (`/opt/ros/*/lib/<arch>/cmake/realsense2`). Point it at another copy with
+`-Drealsense2_DIR=<directory containing realsense2Config.cmake>`, or turn it off with
+`-DRAVL2_WITH_REALSENSE=OFF`. `-DRAVL2_MIN_DEPS=ON` turns off all the optional stacks (Qt, dlib, Display,
+RealSense).
+
 #### (2.b) Configuring via ccmake:
 
 With the Cmake Curses Dialog Command Line tool:

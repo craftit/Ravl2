@@ -66,8 +66,11 @@ The library is organized into modules under `src/Ravl2/`:
 - **OpenGL**: OpenGL rendering utilities
 - **Optimise**: Optimization algorithms (Bayesian, particle swarm, random search)
 - **Pixel**: Pixel types and colour space handling
+- **GoPro**: GPMF metadata (GPS, IMU) from GoPro files (optional, needs gpmf-parser)
 - **Qt**: Qt framework interoperability (optional)
-- **Video**: Video I/O using FFmpeg, frame handling, media containers
+- **RealSense**: Intel RealSense depth cameras through librealsense2 (optional, built when the SDK is found)
+- **Video**: Video I/O using FFmpeg, frame handling, media containers, live capture (`camera://` URLs, device
+  identity and discovery, native V4L2 raw formats); see `src/Ravl2/Video/CaptureDevices.md`
 
 Core utilities at `src/Ravl2/`:
 - `Array.hh`, `Array1.hh`: N-dimensional array types (thread-safe reference-counted)
@@ -153,6 +156,7 @@ Optional (controlled by `RAVL2_MIN_DEPS` option):
 - Qt5/Qt6 (for Qt interoperability)
 - DLib (for DLib interoperability)
 - SDL2, bgfx, ImGui (for Display stack - controlled by `RAVL2_ENABLE_DISPLAY_STACK`)
+- librealsense2 (for RealSense; also found in ROS installs under `/opt/ros/*`, or set `realsense2_DIR`)
 
 ## Project Options
 
@@ -162,12 +166,15 @@ Key CMake options in `ProjectOptions.cmake`:
 - `RAVL2_ENABLE_CACHE`: Use ccache (default ON)
 - `RAVL2_MIN_DEPS`: Minimal dependencies build (default OFF)
 - `RAVL2_ENABLE_DISPLAY_STACK`: Enable SDL2+bgfx+ImGui display (default ON)
+- `RAVL2_WITH_REALSENSE`: Build RealSense support if librealsense2 is found (default ON; in `src/Ravl2/CMakeLists.txt`)
 
 ## Key Files
 
 - `Dependencies.cmake`: Full dependency list and configuration
 - `ProjectOptions.cmake`: Build options and compiler settings
 - `.github/copilot-instructions.md`: Additional coding guidelines
+- `CHANGELOG.md`: Client-visible changes, with breaking changes and data compatibility marked
+- `ReviewFindings.md`: The library review checklist (bugs fixed, open gaps and improvements, pending checks)
 - `.clang-format`: Code formatting rules
 - `scripts/autoport_ravl.sh`: Script for porting from original RAVL library
 

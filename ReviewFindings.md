@@ -199,3 +199,26 @@ GL notes: GL-1/GL-2 were checked by build and reading only (no display here).
 - [ ] **IMP-10** Interop: owning conversions to cv::Mat/QImage/dlib, or a documented lifetime contract.
 - [x] **IMP-11** ImageIO: collapse the six PNG writer lambdas; libjpeg/libpng errors via exceptions or status, no objects across `longjmp`.
 - [ ] **IMP-12** Minor: `fromString<bool>` case-insensitivity, `Base64` 0xFF, unlocked global type map with `std::cerr`, `ThreadedQueue::push(const T&&)`, Convolve rounding for integer output, single Sobel implementation, `Sums1d2.hh` missing `#pragma once`.
+
+## Pending checks and follow-ups (2026-11-29)
+
+Work that can't be finished or verified on the development machine (no camera, no display). The hardware checks
+run on frood (the EnkiVision_Frood session: a StreamCam, a D455 and a generic webcam).
+
+- [ ] **D455 checks** for `e8d97cc` (sent to frood, not yet run):
+  - (a) Depth scale and depth values against a tape measure.
+  - (b) The colour stream's distortion model, and whether `toCamera()` converts it.
+  - (c) Depth aligned to colour.
+  - (d) `camera://...,role=depth?format=z16`: frames, timestamps and latency. This is the first run of `V4L2RawCapture` streaming.
+  - (e) Infrared with `y8i` and with `gray`.
+- [ ] **Generic webcam failing open** (`fef9e27`): should now fail after one timeout (about 5 s) instead of about 35 s.
+- [ ] **Fisheye check:** calibrate a GoPro with `cv::fisheye` in EnkiVision, save it as `PinholeCameraFisheye`, and compare projected corners with the detected ones.
+- [ ] **Sanitizer test run:** add a LeakSanitizer suppression for `libcuda`. NVIDIA's `cuInit` leaks 816 bytes when a test opens a second NVDEC decoder, which fails "getFrameById leaves the iterator where it was" every run.
+- [ ] **Audio capture:** designed but not implemented (see `CaptureDevices.md`). Plan: an audio `openDevice` via ALSA/Pulse, a bounded queue that counts overruns, tests with the FFmpeg `lavfi` sine source, then RavlIO audio and a clock shared with video.
+- [ ] **Discovery on macOS/Windows:** `listMediaDevices()` is Linux only; elsewhere use `FfmpegMediaContainer::enumerateDevices()`. Merge the two.
+- [ ] **RealSense:**
+  - not part of `cmake --install`;
+  - no RavlIO `realsense://` URL;
+  - the "Inverse Brown Conrady" colour model has no RAVL2 camera.
+- [ ] **Native V4L2 backend:** camera controls (exposure, focus, white balance) and a small fixed buffer count. The native reader for raw formats is a start.
+
