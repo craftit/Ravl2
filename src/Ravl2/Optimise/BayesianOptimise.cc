@@ -676,7 +676,16 @@ namespace Ravl2
     VectorT<RealT> mean, variance;
     mGP->predict(Xtest, mean, variance);
 
-    // Compute Expected Improvement
+    // Compute Expected Improvement, over a margin xi = explorationWeight * (spread of the values seen): a larger
+    // weight asks for more improvement, which favours uncertain candidates (exploration). The weight used to be
+    // stored and ignored. In the values' own units, so it means the same whatever the function's scale.
+    RealT spread = 0;
+    if(mY.size() > 1) {
+      const auto [lo, hi] = std::minmax_element(mY.begin(), mY.end());
+      spread = *hi - *lo;
+    }
+    const auto xi = static_cast<double>(mExplorationWeight * spread);
+
     std::vector<std::pair<RealT, size_t>> eiScores;
     eiScores.reserve(nCandidates);
 
@@ -685,8 +694,9 @@ namespace Ravl2
       const auto sigma = std::sqrt(std::max(variance[static_cast<Eigen::Index>(i)], static_cast<RealT>(1e-9)));
 
       if(sigma > 0) {
-        const auto z = static_cast<double>((bestY - mu) / sigma);
-        const auto ei = static_cast<double>(bestY - mu) * std::erfc(-z / std::sqrt(2)) / 2 + static_cast<double>(sigma) * std::exp(-0.5 * z * z) / std::sqrt(2 * M_PI);
+        const auto improvement = static_cast<double>(bestY - mu) - xi;
+        const auto z = improvement / static_cast<double>(sigma);
+        const auto ei = improvement * std::erfc(-z / std::sqrt(2)) / 2 + static_cast<double>(sigma) * std::exp(-0.5 * z * z) / std::sqrt(2 * M_PI);
         eiScores.emplace_back(static_cast<RealT>(ei), i);
       } else {
         eiScores.emplace_back(0.0, i);
@@ -698,6 +708,10 @@ namespace Ravl2
 
     return eiScores;
   }
+
+  //! Does nothing: calling it links this file, and so its factory registration, into static builds.
+  void initBayesianOptimise()
+  {}
 
   namespace
   {

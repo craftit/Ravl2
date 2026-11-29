@@ -143,6 +143,15 @@ namespace Ravl2
     [[maybe_unused]] bool g_reg29 = registerConversion(convert<Array<PixelI8, 2>, Array<PixelY8, 2>>, 1.0f);
     [[maybe_unused]] bool g_reg30 = registerConversion(convert<Array<PixelY8, 2>, Array<PixelI8, 2>>, 1.0f);
     [[maybe_unused]] bool g_reg31 = registerConversion(convert<Array<PixelYUV8, 2>, Array<PixelYUV16, 2>>, 0.5f);
+    // 16-bit colour and alpha (e.g. 16-bit PNG/TIFF through OpenCV).
+    [[maybe_unused]] bool g_reg32 = registerConversion(convert<Array<PixelRGB8, 2>, Array<PixelRGB16, 2>>, 0.5f);
+    [[maybe_unused]] bool g_reg33 = registerConversion(convert<Array<PixelRGB16, 2>, Array<PixelRGB8, 2>>, 1.0f);
+    [[maybe_unused]] bool g_reg34 = registerConversion(convert<Array<PixelRGBA8, 2>, Array<PixelRGBA16, 2>>, 0.5f);
+    [[maybe_unused]] bool g_reg35 = registerConversion(convert<Array<PixelRGBA16, 2>, Array<PixelRGBA8, 2>>, 1.0f);
+    [[maybe_unused]] bool g_reg36 = registerConversion(convert<Array<PixelRGBA8, 2>, Array<PixelRGB8, 2>>, 1.0f);
+    [[maybe_unused]] bool g_reg37 = registerConversion(convert<Array<PixelRGB16, 2>, Array<PixelRGBA16, 2>>, 0.9f);
+    // BGRA (OpenCV's 4-channel order) to RGBA; only the other direction was registered, so 4-channel loads lost alpha.
+    [[maybe_unused]] bool g_reg38 = registerConversion(convert<Array<PixelRGBA8, 2>, Array<PixelBGRA8, 2>>, 1.0f);
 
   }// namespace
 

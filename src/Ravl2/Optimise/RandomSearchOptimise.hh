@@ -121,4 +121,7 @@ namespace Ravl2
       const std::function<RealT(const VectorT<RealT> &)> &func) const;
   };
 
+  //! Link this file's factory registration into static builds (see initOptimise()).
+  void initRandomSearchOptimise();
+
 }// namespace Ravl2

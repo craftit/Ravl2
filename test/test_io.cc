@@ -1,5 +1,7 @@
 
 #include <any>
+#include <cstdio>
+#include <filesystem>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -108,20 +110,25 @@ namespace Ravl2
 
     SECTION("JSON Cereal")
     {
-#if 0
-      // Generate a temporary file name
-      std::string filename = "test_cereal.json";
-      IndexRangeSet<2> rng({10, 10});
-      nlohmann::json hints;
-      hints["verbose"] = true;
-      CHECK(save(filename, rng,hints));
+      // Larger than the 256 bytes the format probe used to read: a truncated JSON document doesn't parse.
+      const std::string filename = (std::filesystem::temp_directory_path() / "ravl2_test_cereal.json").string();
+      Array<float, 2> image({12, 12});
+      for(int r = 0; r < 12; ++r)
+        for(int c = 0; c < 12; ++c)
+          image(r, c) = float(r * 12 + c) * 0.5f;
+      REQUIRE(ioSave(filename, image));
+      REQUIRE(std::filesystem::file_size(filename) > 256);
+      Array<float, 2> back;
+      REQUIRE(ioLoad(back, filename));
+      REQUIRE(back.range() == image.range());
+      CHECK(back(11, 7) == image(11, 7));
 
+      IndexRangeSet<2> rng({10, 10});
+      REQUIRE(ioSave(filename, rng));
       IndexRangeSet<2> rng2;
-      CHECK(load(rng2,filename,hints));
+      REQUIRE(ioLoad(rng2, filename));
       CHECK(rng == rng2);
-      // Remove the file
-      //    CHECK(std::remove(filename.c_str()) == 0);
-#endif
+      CHECK(std::remove(filename.c_str()) == 0);
     }
   }
 

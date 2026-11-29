@@ -265,6 +265,10 @@ namespace Ravl2
     return results;
   }
 
+  //! Does nothing: calling it links this file, and so its factory registration, into static builds.
+  void initRandomSearchOptimise()
+  {}
+
   namespace {
     [[maybe_unused]] bool g_register = defaultConfigFactory().registerNamedType<Optimise, RandomSearchOptimise>("RandomSearchOptimise");
   }

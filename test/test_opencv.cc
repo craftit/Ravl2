@@ -9,6 +9,10 @@
 #include "Ravl2/Array.hh"
 #include "Ravl2/OpenCV/Image.hh"
 #include "Ravl2/OpenCV/Geometry.hh"
+#include "Ravl2/OpenCV/ImageIO.hh"
+#include "Ravl2/IO/Load.hh"
+#include "Ravl2/IO/Save.hh"
+#include <filesystem>
 #include "Ravl2/3D/PinholeCamera4.hh"
 #include "Ravl2/3D/PinholeCameraFisheye.hh"
 #include <opencv2/calib3d.hpp>
@@ -175,4 +179,39 @@ namespace Ravl2
     CHECK(arr[2][5] == PixelBGRA8(1, 2, 3, 4));
     CHECK(arr[1][5] == PixelBGRA8(0, 0, 0, 0));
   }
-}// namespace Ravl2
+  TEST_CASE("OpenCV image IO keeps alpha and 16-bit colour")
+  {
+    initOpenCVImageIO();
+    // TIFF: a format only the OpenCV handler reads and writes here.
+    const auto dir = std::filesystem::temp_directory_path();
+    {
+      Array<PixelRGBA8, 2> rgba({4, 5});
+      for(int r = 0; r < 4; ++r)
+        for(int c = 0; c < 5; ++c)
+          rgba(r, c) = PixelRGBA8(uint8_t(10 * r), uint8_t(20 * c), 200, uint8_t(30 + 40 * r));
+      const auto path = (dir / "ravl2_opencv_rgba.tiff").string();
+      REQUIRE(ioSave(path, rgba));
+      Array<PixelRGBA8, 2> back;
+      REQUIRE(ioLoad(back, path));
+      REQUIRE(back.range() == rgba.range());
+      CHECK(back(3, 4) == rgba(3, 4));// alpha 150 survives (it was dropped on load)
+      std::filesystem::remove(path);
+    }
+    {
+      Array<PixelRGB16, 2> rgb16({3, 3});
+      for(int r = 0; r < 3; ++r)
+        for(int c = 0; c < 3; ++c)
+          rgb16(r, c) = PixelRGB16(uint16_t(1000 * r + 7), uint16_t(20000 + c), uint16_t(65535 - r));
+      const auto path = (dir / "ravl2_opencv_rgb16.tiff").string();
+      REQUIRE(ioSave(path, rgb16));
+      Array<PixelRGB16, 2> back;
+      REQUIRE(ioLoad(back, path));
+      REQUIRE(back.range() == rgb16.range());
+      CHECK(back(2, 1) == rgb16(2, 1));// all 16 bits, channels in RAVL2's order
+      Array<PixelRGB8, 2> back8;
+      REQUIRE(ioLoad(back8, path));
+      CHECK(std::abs(int(back8(2, 1)[1]) - 78) <= 1);// 20001 * 255 / 65535
+      std::filesystem::remove(path);
+    }
+  }
+}

@@ -169,6 +169,12 @@ catch_discover_tests(
   ENVIRONMENT
   "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/lsan.supp")
 
+# Optimisers created only by name: a program that references no optimiser class must still find them all after
+# initOptimise() (static builds drop unreferenced files, and their factory registrations with them).
+add_executable(static_registration test_static_registration.cc)
+target_link_libraries(static_registration PRIVATE ravl2::RAVL2_warnings ravl2::RAVL2_options ravl2::Ravl2Optimise)
+add_test(NAME ravl2.static_registration COMMAND static_registration)
+
 # Add a file containing a set of constexpr tests
 add_executable(constexpr_tests constexpr_tests.cpp)
 target_link_libraries(

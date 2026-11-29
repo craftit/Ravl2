@@ -5,6 +5,10 @@
 #include "Ravl2/Optimise/Optimise.hh"
 #include "Ravl2/Optimise/OptimisePowell.hh"
 #include "Ravl2/Optimise/OptimiseBobyqa.hh"
+#include "Ravl2/Optimise/ParticleSwarmOptimise.hh"
+#include "Ravl2/Optimise/BayesianOptimise.hh"
+#include "Ravl2/Optimise/RandomSearchOptimise.hh"
+#include "Ravl2/Optimise/SampleGenerators.hh"
 
 namespace Ravl2
 {
@@ -12,6 +16,10 @@ namespace Ravl2
   {
     initOptimisePowell();
     initOptimiseBobyqa();
+    initParticleSwarmOptimise();
+    initBayesianOptimise();
+    initRandomSearchOptimise();
+    initSampleGenerators();
   }
 
   //! Construct from a configuration

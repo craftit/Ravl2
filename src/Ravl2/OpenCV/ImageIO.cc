@@ -80,6 +80,60 @@ namespace Ravl2
       return StreamInputPlan {std::make_shared<InputStreamContainer<ViaT>>(toArray<ViaPixelT, N>(img)), convChain.value(), convChain.value().conversionLoss()};
     }
 
+    //! 16-bit colour from OpenCV's BGR(A) order. (OpenCV images held 16-bit colour that RAVL2 couldn't load.)
+    template <typename PixelT>
+    Array<PixelT, 2> fromCv16Colour(const cv::Mat &img)
+    {
+      constexpr int channels = int(PixelT::channel_count);
+      assert(img.depth() == CV_16U && img.channels() == channels);
+      Array<PixelT, 2> out({img.rows, img.cols});
+      for(int r = 0; r < img.rows; ++r) {
+        const auto *row = img.ptr<uint16_t>(r);
+        for(int c = 0; c < img.cols; ++c) {
+          const uint16_t *p = row + c * channels;
+          auto &o = out(r, c);
+          o[0] = p[2];// R
+          o[1] = p[1];// G
+          o[2] = p[0];// B
+          if constexpr(channels == 4)
+            o[3] = p[3];
+        }
+      }
+      return out;
+    }
+
+    //! 16-bit colour to OpenCV's BGR(A) order.
+    template <typename PixelT>
+    cv::Mat toCv16Colour(const Array<PixelT, 2> &img)
+    {
+      constexpr int channels = int(PixelT::channel_count);
+      const auto range = img.range();
+      cv::Mat out(range.size(0), range.size(1), CV_MAKETYPE(CV_16U, channels));
+      for(int r = 0; r < out.rows; ++r) {
+        auto *row = out.ptr<uint16_t>(r);
+        for(int c = 0; c < out.cols; ++c) {
+          const PixelT p = img(range.min(0) + r, range.min(1) + c);
+          uint16_t *o = row + c * channels;
+          o[0] = p[2];
+          o[1] = p[1];
+          o[2] = p[0];
+          if constexpr(channels == 4)
+            o[3] = p[3];
+        }
+      }
+      return out;
+    }
+
+    //! A plan from an image already converted to a RAVL2 type.
+    template <typename ViaT>
+    std::optional<StreamInputPlan> makePlanFrom(ViaT image, const ProbeInputContext &ctx)
+    {
+      std::optional<ConversionChain> convChain = typeConverterMap().find(ctx.mTargetType, typeid(ViaT));
+      if(!convChain.has_value())
+        return std::nullopt;
+      return StreamInputPlan {std::make_shared<InputStreamContainer<ViaT>>(std::move(image)), convChain.value(), convChain.value().conversionLoss()};
+    }
+
     //! Loading images.
 
     [[maybe_unused]] bool g_regFmt = inputFormatMap().add(std::make_shared<InputFormatCall>("OpenCV", "png,jpg,jpeg,bmp,tiff", "file", -1, [](const ProbeInputContext &ctx) -> std::optional<StreamInputPlan> {
@@ -110,12 +164,12 @@ namespace Ravl2
          || ctx.mTargetType == typeid(Array<float, 2>) || ctx.mTargetType == typeid(Array<double, 2>)) {
         readMode = cv::IMREAD_GRAYSCALE + cv::IMREAD_ANYDEPTH;
       } else if(ctx.mTargetType == typeid(Array<PixelBGR8, 2>) || ctx.mTargetType == typeid(Array<PixelRGB8, 2>)
-                || ctx.mTargetType == typeid(Array<PixelRGBA8, 2>) || ctx.mTargetType == typeid(Array<PixelBGRA8, 2>)
-                || ctx.mTargetType == typeid(RGBPlanarImage<float>) || ctx.mTargetType == typeid(RGBAPlanarImage<float>)
-                || ctx.mTargetType == typeid(RGBPlanarImage<uint8_t>) || ctx.mTargetType == typeid(RGBPlanarImage<uint16_t>)
-                ) {
+                || ctx.mTargetType == typeid(RGBPlanarImage<float>) || ctx.mTargetType == typeid(RGBPlanarImage<uint8_t>)) {
         readMode = cv::IMREAD_COLOR;
+      } else if(ctx.mTargetType == typeid(Array<PixelRGB16, 2>) || ctx.mTargetType == typeid(RGBPlanarImage<uint16_t>)) {
+        readMode = cv::IMREAD_COLOR | cv::IMREAD_ANYDEPTH;
       }
+      // Targets with alpha (RGBA8/16, BGRA8, RGBAPlanarImage) read the file unchanged: IMREAD_COLOR drops alpha.
 
       // The best we can do is loaded it directly and look for a conversion.
       cv::Mat img = cv::imread(ctx.mFilename, readMode);
@@ -161,6 +215,12 @@ namespace Ravl2
         }
         case CV_8UC4: {
           return makePlan<PixelBGRA8>(img, ctx);
+        }
+        case CV_16UC3: {
+          return makePlanFrom(fromCv16Colour<PixelRGB16>(img), ctx);
+        }
+        case CV_16UC4: {
+          return makePlanFrom(fromCv16Colour<PixelRGBA16>(img), ctx);
         }
         default: break;
       }
@@ -319,7 +379,10 @@ namespace Ravl2
     [[maybe_unused]] bool g_reg8 = registerConversion([](Array<PixelRGB8, 2> img) -> cv::Mat {
       return toCvMat(img);// BGR deep copy: safe past img's lifetime
     }, 0.98f);
-    //[[maybe_unused]] bool g_reg8 = registerConversion([](Array<PixelBGR32F, 2> img) -> cv::Mat { return toCvMat(img).clone(); }, 0.95f);
+    // Alpha and 16-bit colour, so saving them doesn't drop alpha or bits.
+    [[maybe_unused]] bool g_reg9 = registerConversion([](Array<PixelRGBA8, 2> img) -> cv::Mat { return toCvMat(img); }, 0.98f);
+    [[maybe_unused]] bool g_reg11 = registerConversion([](Array<PixelRGB16, 2> img) -> cv::Mat { return toCv16Colour(img); }, 0.98f);
+    [[maybe_unused]] bool g_reg12 = registerConversion([](Array<PixelRGBA16, 2> img) -> cv::Mat { return toCv16Colour(img); }, 0.98f);
 
   }// namespace
 }// namespace Ravl2

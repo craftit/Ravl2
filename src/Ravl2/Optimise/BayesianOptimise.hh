@@ -458,4 +458,7 @@ namespace Ravl2
         State &state) const;
   };
 
+  //! Link this file's factory registration into static builds (see initOptimise()).
+  void initBayesianOptimise();
+
 }// namespace Ravl2

@@ -41,5 +41,11 @@ namespace Ravl2
     [[maybe_unused]] bool regFormat3 = registerCerealFormats<Array<float,2>>();
     [[maybe_unused]] bool regFormat4 = registerCerealFormats<Array<int,2>>();
     [[maybe_unused]] bool regFormat5 = registerCerealFormats<Array<uint32_t,2>>();
+    // And as JSON (".json"), which no type was registered for.
+    [[maybe_unused]] bool regJson1 = registerCerealJSONFormats<IndexRangeSet<2>>();
+    [[maybe_unused]] bool regJson2 = registerCerealJSONFormats<Array<uint8_t,2>>();
+    [[maybe_unused]] bool regJson3 = registerCerealJSONFormats<Array<float,2>>();
+    [[maybe_unused]] bool regJson4 = registerCerealJSONFormats<Array<int,2>>();
+    [[maybe_unused]] bool regJson5 = registerCerealJSONFormats<Array<uint32_t,2>>();
   }// namespace
 }// namespace Ravl2

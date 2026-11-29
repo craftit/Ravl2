@@ -12,6 +12,12 @@
 namespace Ravl2
 {
 
+  //! @brief Make every optimiser and sample generator available by name from configuration files.
+  //! Each registers itself with the config factory when its file is linked. A static link only includes files
+  //! the program references, so a program that creates optimisers only by name (e.g. "BayesianOptimise" in a
+  //! JSON config) must call this once, as it would initIO(). Shared library builds don't need it.
+  void initOptimise();
+
   //! Base class for optimisation algorithms that do not require gradients
 
   class Optimise

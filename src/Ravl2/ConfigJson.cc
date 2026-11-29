@@ -352,6 +352,10 @@ namespace Ravl2
       // Try and use string as a path if string has a dot in it.
       if(tname.find('.') != std::string::npos) {
         jvalue = tname;
+      } else if(!defaultType.empty() && defaultType != "default") {
+        // Not in the file: make the default type with its default settings. (A misspelt field name still fails,
+        // as an unused field.)
+        jvalue = json::object();
       } else {
         SPDLOG_ERROR("Expected an object for {}{} of type '{}' in file '{}' ", rootPathString(), name, typeName(type),filename());
         throw std::runtime_error("Expected a object in field.");

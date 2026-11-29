@@ -205,6 +205,10 @@ namespace Ravl2
     return result;
   }
 
+  //! Does nothing: calling it links this file, and so its factory registrations, into static builds.
+  void initSampleGenerators()
+  {}
+
   // Component registration
   namespace
   {

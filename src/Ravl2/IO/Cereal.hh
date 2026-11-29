@@ -288,16 +288,21 @@ namespace Ravl2
 	m_archive(cereal::make_nvp("header",m_header));
 	m_isFirst = false;
       }
+      ObjectT obj;
       if constexpr(std::is_same_v<ArchiveT, cereal::BinaryInputArchive>) {
 	// End of stream: stop cleanly rather than letting cereal throw on a short read.
 	if(m_stream->peek() == std::char_traits<char>::eof())
 	  return std::nullopt;
+        m_archive(cereal::make_nvp(fmt::format("body{}", m_count), obj));
       } else {
-	if(m_stream->eof())
-	  return std::nullopt;
+        // A JSON archive reads the whole file when it's made, so the stream is always at its end (checking eof()
+        // here returned nothing, ever). The end is the first missing "bodyN".
+        try {
+          m_archive(cereal::make_nvp(fmt::format("body{}", m_count), obj));
+        } catch(const cereal::Exception &) {
+          return std::nullopt;
+        }
       }
-      ObjectT obj;
-      m_archive(cereal::make_nvp(fmt::format("body{}", m_count), obj));
       ++m_count;
       if constexpr(std::is_same_v<ArchiveT, cereal::BinaryInputArchive>) {
 	pos = m_stream->tellg();
@@ -458,13 +463,21 @@ namespace Ravl2
       if(ctx.mData.size() < 4) {
         return std::nullopt;
       }
-      std::string initialData = std::string(ctx.mData.begin(), ctx.mData.end());
-      // Try and read the header.
-      std::istringstream ss(initialData);
-      ArchiveT archive(ss);
       CerealArchiveHeader header;
       try {
-	archive(header);
+        if constexpr(std::is_same_v<ArchiveT, cereal::JSONInputArchive>) {
+          // A JSON archive parses the whole document, so the first bytes the probe has (256) aren't enough: read
+          // the header from the file. (Only files that start like JSON get this far.)
+          if(ctx.mData[0] != '{' || ctx.mFilename.empty())
+            return std::nullopt;
+          std::ifstream file(ctx.mFilename);
+          ArchiveT archive(file);
+          archive(header);
+        } else {
+          std::istringstream ss(std::string(ctx.mData.begin(), ctx.mData.end()));
+          ArchiveT archive(ss);
+          archive(header);
+        }
       } catch (const std::exception &e) {
 	// If we try and read the header and the magic number is
 	// not there, we can't read the stream.

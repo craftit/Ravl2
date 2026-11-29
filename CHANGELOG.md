@@ -26,6 +26,12 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- `BayesianOptimise`'s `explorationWeight` is used: expected improvement is measured over a margin of
+  `explorationWeight` times the spread of the values seen, so a larger weight explores more. It was stored and
+  ignored, so results with the default (0.1) change.
+- A component missing from a JSON configuration is created as its default type with default settings, when
+  `useComponent` names one (it threw "Expected a object in field"). `RandomSearchOptimise` couldn't be created
+  from a configuration without a `sampleGenerator` entry.
 - **Breaking:** video is delivered as decoded, in the file's own YCbCr family: planar video comes as
   `YCbCr420Image<C, family>` (and 4:2:2/4:4:4), with the family from the stream's tags: BT.601 or BT.709 matrix,
   limited or full range. Most HD video is `YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>`. Untagged video is
@@ -184,6 +190,11 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- OpenCV image IO (TIFF and other formats the OpenCV handler reads) kept alpha only for BGRA targets: loading
+  RGBA read the file without alpha, and BGRA couldn't convert to RGBA. 16-bit colour images load and save
+  (`PixelRGB16`, `PixelRGBA16`), and RGBA saves keep alpha.
+- JSON cereal files (`.json`) load: no type was registered for them, the format probe parsed only the first 256
+  bytes (so any real file failed), and reading stopped before the first object.
 - Display (bgfx): a crash at exit in `bx::free` via ImGui's `memFree`, after the ImGui bridge shut down:
   ImGuizmo's static context holds an `ImVector` whose destructor runs at exit, when the bridge had already
   cleared its allocator. ImGui memory freed after shutdown now goes back to a default allocator that is never
@@ -282,6 +293,9 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `initOptimise()` (`Optimise/Optimise.hh`) makes every optimiser and sample generator available by name in
+  static builds, where only referenced files are linked and each registers itself. It existed but wasn't declared
+  and covered only Powell and Bobyqa, so a static program creating optimisers from a config file found none.
 - YCbCr families (`YCbCrFamily`: `BT601`, `BT709`, `BT601Limited`, `BT709Limited`), with pixel types
   (`PixelYCbCr<C, family>`, e.g. `PixelYCbCr709L_8`) and planar images (`YCbCr420Image<C, family>`, 422, 444) that
   convert to and from RGB and each other with their own matrix and range. `YUV420Image<C>` and the other YUV types

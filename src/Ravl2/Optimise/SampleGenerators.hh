@@ -197,4 +197,7 @@ namespace Ravl2
     CostDomain<RealT> mDomain;//!< Current domain
   };
 
+  //! Link this file's factory registration into static builds (see initOptimise()).
+  void initSampleGenerators();
+
 }// namespace Ravl2
