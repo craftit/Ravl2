@@ -45,6 +45,11 @@ may have relied on or worked around: check code that uses them.
 - Parallel and singularity tests in `Line2ABC`, `Line3PV` and `Plane3ABCD` are relative to the vectors' lengths
   (an angle), so they no longer depend on how the lines or planes are scaled. `Line2ABC::isParallel` and
   `intersection` are no longer `constexpr`.
+- `PinholeCamera1` and `PinholeCamera2` `isInView()` and `unprojectZ()`, and `PinholeCamera2::projectJacobian()`,
+  include the lens distortion. They were inherited from `PinholeCamera0`, which ignores it, so points near the
+  image edge were misjudged and unprojected points were off by the distortion.
+- **Breaking:** the virtual `PinholeCamera` interface has `isInView()` and `unprojectZ()`; classes deriving from it
+  directly (not through `PinholeCameraImpl`) must implement them.
 - `fromString<bool>` accepts "true"/"false" in any case.
 - **Breaking:** the `IndexType` concept accepts integer types only; it accepted any type.
 - `base64Decode` skips byte 0xFF like other non-alphabet bytes (it decoded it as 'A').
@@ -260,6 +265,8 @@ may have relied on or worked around: check code that uses them.
   deficient systems.
 - `fitEllipse(Conic2&, points)`: Halir and Flusser's direct ellipse fit, which always gives an ellipse.
 - `Circle(points)` fits a circle (it asserted "not implemented").
+- `Plane3ABCD::projection(Line3PV)`: the orthogonal projection of a line onto a plane. `PinholeCamera1` can be
+  constructed from a `PinholeCamera0` and `k1`, like `PinholeCamera3` and `PinholeCamera4`.
 - The FFT accepts any length: sizes with a prime factor above 2053 used to throw. The forward transform's 1/n
   scaling is documented.
 - `Ravl2RealSense` (optional, built when librealsense2 is found, including ROS installs under `/opt/ros/*`, or

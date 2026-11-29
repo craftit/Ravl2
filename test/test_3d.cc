@@ -10,6 +10,7 @@
 #include "Ravl2/3D/PinholeCameraFisheye.hh"
 #include "Ravl2/3D/TriMesh.hh"
 #include "Ravl2/3D/PinholeCamera1.hh"
+#include "Ravl2/3D/PinholeCamera2.hh"
 #include "Ravl2/3D/MeshShapes.hh"
 #include "Ravl2/Geometry/Range.hh"
 #include "Ravl2/Geometry/Polygon.hh"
@@ -552,6 +553,12 @@ namespace Ravl2
       }
       const Vector<double, 2> p = toVector<double>(420.0, 170.0);
       CHECK((cam.undistort(cam.distort(p)) - p).norm() < 1e-9);
+      // isInView follows the distorted projection.
+      for(const auto &x : {toVector<double>(0.3, -0.2, 2.0), toVector<double>(0.3, 0.42, 1.0), toVector<double>(0.5, 0.65, 1.0)}) {
+        Vector<double, 2> zx;
+        cam.project(zx, x);
+        CHECK(cam.isInView(x) == cam.range().contains(toIndex(zx)));
+      }
       Vector<double, 2> z;
       if(pinholeFieldOfView)
         CHECK_FALSE(cam.projectCheck(z, toVector<double>(0.1, 0.1, -2.0)));
@@ -570,6 +577,27 @@ namespace Ravl2
       const PinholeCamera4<double> cam(base, coefficients);
       checkDistortingCamera(cam);
     }
+  }
+
+  TEST_CASE("PinholeCamera1 and PinholeCamera2 use their distortion throughout")
+  {
+    const PinholeCamera0<double> base(240, 320, 500, 500, Matrix<double, 3, 3>::Identity(), Vector<double, 3>::Zero(), IndexRange<2>({480, 640}));
+    for(double k1 : {-2e-4, 2e-4})
+      checkDistortingCamera(PinholeCamera1<double>(base, k1));
+    // k3, k5 in units of the scaled pixel offset: barrel and pincushion.
+    for(double k3 : {-1e-7, 1e-7}) {
+      const PinholeCamera2<double> cam(240, 320, 500, 500, 1, 1, k3, k3 * 1e-6, Matrix<double, 3, 3>::Identity(), Vector<double, 3>::Zero(), IndexRange<2>({480, 640}));
+      checkDistortingCamera(cam);
+    }
+
+    // A point just outside the frame without distortion is inside with strong barrel distortion: isInView has
+    // to use the model's own projection (PinholeCamera0's ignored it).
+    const PinholeCamera1<double> barrel(base, -5e-4);
+    const Vector<double, 3> edge = toVector<double>(0.25, 0.70, 1.0);// pinhole column 670, outside 0..639
+    Vector<double, 2> z0;
+    base.project(z0, edge);
+    REQUIRE_FALSE(base.isInView(edge));
+    CHECK(barrel.isInView(edge));
   }
 
   TEST_CASE("PinholeCamera3 projectJacobian includes its distortion")

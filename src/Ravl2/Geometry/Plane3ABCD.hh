@@ -95,6 +95,20 @@ namespace Ravl2
       return Plane3ABCD(this->normal(), p);
     }
 
+    using VectorOffset<RealT, 3>::projection;
+
+    //! @brief The orthogonal projection of the line 'l' onto this plane (the line's shadow along the normal).
+    //! @throws std::runtime_error if 'l' is perpendicular to the plane, which projects to a single point.
+    [[nodiscard]] Line3PV<RealT> projection(const Line3PV<RealT> &l) const
+    {
+      const Vector<RealT, 3> &n = this->mNormal;
+      const RealT nn = n.squaredNorm();
+      const Vector<RealT, 3> direction = l.Direction() - n * (n.dot(l.Direction()) / nn);
+      if(isNearZero(direction.squaredNorm(), std::numeric_limits<RealT>::epsilon() * l.Direction().squaredNorm()))
+        throw std::runtime_error("Plane3ABCD::projection(): the line is perpendicular to the plane");
+      return Line3PV<RealT>(this->projection(l.FirstPoint()), direction);
+    }
+
     //! @brief Returns the point which is the intersection of this plane with the line 'l'.
     //! If the intersection does not exist the function throw an ExceptionNumericalC
     [[nodiscard]] Point<RealT, 3> intersection(const LinePV<RealT, 3> &l) const

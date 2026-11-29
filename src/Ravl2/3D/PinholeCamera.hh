@@ -49,6 +49,12 @@ namespace Ravl2
     //:The Jacobian matrix of the projection funtion
     virtual void projectJacobian(Matrix<RealT, 2, 3> &Jz, const Vector<RealT, 3> &x) const = 0;
     
+    //! Is the point in front of the camera, projecting inside the image frame?
+    [[nodiscard]] virtual bool isInView(const Vector<RealT, 3> &x) const = 0;
+
+    //! The 3-D point seen at image point 'z' with depth 'depthZ' along the camera's z axis.
+    [[nodiscard]] virtual Vector<RealT, 3> unprojectZ(const Vector<RealT, 2> &z, RealT depthZ) const = 0;
+
     //! origin of the camera in world co-ordinates
     [[nodiscard]] virtual Vector<RealT, 3> origin() const = 0;
     
@@ -155,6 +161,18 @@ namespace Ravl2
       m_camera.projectJacobian(Jz, x);
     }
     
+    //! Is the point in front of the camera, projecting inside the image frame?
+    [[nodiscard]] bool isInView(const Vector<RealT, 3> &x) const final
+    {
+      return m_camera.isInView(x);
+    }
+
+    //! The 3-D point seen at image point 'z' with depth 'depthZ' along the camera's z axis.
+    [[nodiscard]] Vector<RealT, 3> unprojectZ(const Vector<RealT, 2> &z, RealT depthZ) const final
+    {
+      return m_camera.unprojectZ(z, depthZ);
+    }
+
     //! origin of the camera in world co-ordinates
     [[nodiscard]] Vector<RealT, 3> origin() const final
     {

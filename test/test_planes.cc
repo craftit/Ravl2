@@ -12,6 +12,23 @@
 
 namespace Ravl2
 {
+  TEST_CASE("Plane3ABCD projects a line onto itself")
+  {
+    using RealT = double;
+    // The plane 3z - 6 = 0 (z = 2), and a line rising through it.
+    const Plane3ABCD<RealT> plane(toVector<RealT>(0, 0, 3), RealT(-6));
+    const Line3PV<RealT> line(toPoint<RealT>(1, 2, 0), toVector<RealT>(1, 1, 4));
+    const auto shadow = plane.projection(line);
+    for(RealT t : {-1.0, 0.0, 2.5})
+      CHECK(std::abs(shadow.at(t)[2] - 2) < 1e-12);// on the plane
+    // Every point of the line projects onto the shadow.
+    for(RealT t : {-2.0, 0.5, 3.0}) {
+      const Point<RealT, 3> onPlane = plane.projection(line.at(t));
+      CHECK(shadow.distance(onPlane) < 1e-12);
+    }
+    CHECK_THROWS_AS(plane.projection(Line3PV<RealT>(toPoint<RealT>(0, 0, 0), toVector<RealT>(0, 0, 1))), std::runtime_error);
+  }
+
   TEST_CASE("Planes")
   {
     using RealT = float;

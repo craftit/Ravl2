@@ -28,8 +28,9 @@ namespace Ravl2
     PinholeCamera1() = default;
 
     //! construct from an undistorted pinhole camera
-    explicit PinholeCamera1(const PinholeCamera0<RealT> &c0)
-        : PinholeCamera0<RealT>(c0)
+    explicit PinholeCamera1(const PinholeCamera0<RealT> &c0, RealT k1 = 0)
+        : PinholeCamera0<RealT>(c0),
+          m_k1(k1)
     {}
     
     //! Construct from a configuration
@@ -89,6 +90,28 @@ namespace Ravl2
       z[0] = this->m_cx + dx * (1 + this->m_k1 * r);
       z[1] = this->m_cy + dy * (1 + this->m_k1 * r);
       return true;
+    }
+
+    //! Test if a point is in front of the camera and projects (with distortion) inside the image frame.
+    //! (Defined here: PinholeCamera0's version ignores the distortion.)
+    [[nodiscard]] bool isInView(const Vector<RealT, 3> &pnt) const
+    {
+      Vector<RealT, 2> pix;
+      if(!projectCheck(pix, pnt)) {
+        return false;
+      }
+      return this->m_frame.contains(toIndex(pix));
+    }
+
+    //! Inverse projection of a (distorted) image point given its z coordinate in the camera frame.
+    //! (Defined here: PinholeCamera0's version ignores the distortion.)
+    [[nodiscard]] Point<RealT, 3> unprojectZ(const Vector<RealT, 2> &pix, RealT z) const
+    {
+      const RealT dx = pix[0] - this->m_cx;
+      const RealT dy = pix[1] - this->m_cy;
+      const RealT rescale = undistortScale(std::sqrt(dx * dx + dy * dy));
+      const Vector<RealT, 3> Rx(dx * rescale / this->m_fx * z, dy * rescale / this->m_fy * z, z);
+      return this->m_R.transpose() * (Rx - this->m_t);
     }
 
     //! Undistorted / distorted radius for a distorted radius rd, inverting rd = r * (1 + k1 * r).

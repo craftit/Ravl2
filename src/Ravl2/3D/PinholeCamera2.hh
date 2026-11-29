@@ -36,7 +36,7 @@ namespace Ravl2
         m_sizex(config.getNumber<RealT>("sx","Pixel size in x",1.0,0.0,1e4)),
         m_sizey(config.getNumber<RealT>("sy","Pixel size in y",1.0,0.0,1e4)),
         m_k3(config.getNumber<RealT>("k3","Radial distortion coefficient 3",0.0,-1e4,1e4)),
-        m_k5(config.getNumber<RealT>("k5","Radial distortion coefficient 3",0.0,-1e4,1e4))
+        m_k5(config.getNumber<RealT>("k5","Radial distortion coefficient 5",0.0,-1e4,1e4))
     {}
     
     //! data constructor
@@ -100,6 +100,52 @@ namespace Ravl2
       RealT dy = this->m_fy * Rx[1] / Rx[2];
       z = distort(toVector<RealT>(this->m_cx + dx, this->m_cy + dy));
       return true;
+    }
+
+    //! Test if a point is in front of the camera and projects (with distortion) inside the image frame.
+    //! (Defined here: PinholeCamera0's version ignores the distortion.)
+    [[nodiscard]] bool isInView(const Vector<RealT, 3> &pnt) const
+    {
+      Vector<RealT, 2> pix;
+      if(!projectCheck(pix, pnt)) {
+        return false;
+      }
+      return this->m_frame.contains(toIndex(pix));
+    }
+
+    //! Inverse projection of a (distorted) image point given its z coordinate in the camera frame.
+    //! (Defined here: PinholeCamera0's version ignores the distortion.)
+    [[nodiscard]] Point<RealT, 3> unprojectZ(const Vector<RealT, 2> &pix, RealT z) const
+    {
+      const Vector<RealT, 2> uz = undistort(pix);
+      const Vector<RealT, 3> Rx((uz[0] - this->m_cx) / this->m_fx * z, (uz[1] - this->m_cy) / this->m_fy * z, z);
+      return this->m_R.transpose() * (Rx - this->m_t);
+    }
+
+    //! Jacobian of project() with respect to the 3-D point, distortion included. (PinholeCamera0's version,
+    //! inherited before, ignores it.)
+    //! project() is distort(pinhole(x)), and distort() numerically inverts undistort(), so its derivative is
+    //! the inverse of undistort()'s derivative at the distorted point.
+    void projectJacobian(Matrix<RealT, 2, 3> &Jz, const Vector<RealT, 3> &x) const
+    {
+      PinholeCamera0<RealT>::projectJacobian(Jz, x);
+      if(this->m_k3 == 0 && this->m_k5 == 0)
+        return;
+      const Vector<RealT, 3> Rx = (this->m_R * x) + this->m_t;
+      const Vector<RealT, 2> zu = toVector<RealT>(this->m_cx + this->m_fx * Rx[0] / Rx[2], this->m_cy + this->m_fy * Rx[1] / Rx[2]);
+      const Vector<RealT, 2> zd = distort(zu);
+      if(zd == zu)
+        return;// outside the region distort() handles, where it leaves points unchanged
+      // undistort in scaled coordinates h = S (zd - c): uh = h * scale(|h|^2), d(uh)/dh = scale I + 2 scale' h h^T.
+      const Vector<RealT, 2> h = toVector<RealT>(this->m_sizex * (zd[0] - this->m_cx), this->m_sizey * (zd[1] - this->m_cy));
+      const RealT rd = h.squaredNorm();
+      const RealT scale = 1 + this->m_k3 * rd + this->m_k5 * rd * rd;
+      const RealT dscale = this->m_k3 + 2 * this->m_k5 * rd;
+      const Matrix<RealT, 2, 2> Jh = scale * Matrix<RealT, 2, 2>::Identity() + 2 * dscale * h * h.transpose();
+      Matrix<RealT, 2, 2> S;
+      S << this->m_sizex, 0, 0, this->m_sizey;
+      const Matrix<RealT, 2, 2> Ju = S.inverse() * Jh * S;// d undistort / d zd
+      Jz = Ju.inverse() * Jz;
     }
 
     //:Inverse projection up to a scale factor
