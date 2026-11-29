@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <span>
+#include <type_traits>
 
 #include "Ravl2/Types.hh"
 
@@ -19,6 +21,15 @@ namespace Ravl2
     { a(pnt) } -> std::convertible_to<Point<RealT, N>>;
   };
 
+  //! What inverse() returns: a point transform for transforms that are always invertible (Translate,
+  //! Isometry3), or std::optional of one for those that can be singular (Affine, Projection, ScaleTranslate).
+  //! (The optional case is tested first: PointTransform's default arguments need TransformT::dimension.)
+  template <typename InverseT>
+  concept InverseOfPointTransform = requires(InverseT inv) {
+    { inv.has_value() } -> std::convertible_to<bool>;
+    requires PointTransform<std::remove_cvref_t<decltype(*inv)>>;
+  } || PointTransform<std::remove_cvref_t<InverseT>>;
+
   //! Define the concept of a transform
   //! It is any class/function that takes a point and returns a point
   template <typename TransformT, typename RealT = typename TransformT::value_type, unsigned N = TransformT::dimension>
@@ -26,7 +37,7 @@ namespace Ravl2
     { a(pnt) } -> std::convertible_to<Point<RealT, N>>;
     { a.projectiveMatrix() } -> std::convertible_to<Matrix<RealT, N+1, N+1>>;
     { a.isReal() } -> std::convertible_to<bool>;
-    { a.inverse() } -> PointTransform; // We use a PointTransform here to avoid a recursive concept definition.
+    { a.inverse() } -> InverseOfPointTransform; // (Not GeometryTransform, to avoid a recursive definition.)
     { TransformT::identity() } -> PointTransform;
   };
 

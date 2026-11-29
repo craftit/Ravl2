@@ -156,10 +156,13 @@ namespace Ravl2
       return Projection<RealT, N>(transform, oz, oth.iz);
     }
 
-    //! Invert transform.
-    [[nodiscard]] constexpr Projection inverse() const
+    //! The inverse transform; std::nullopt if the matrix is singular.
+    [[nodiscard]] constexpr std::optional<Projection> inverse() const
     {
-      return Projection(Ravl2::inverse(trans).value(), iz, oz);
+      auto inv = Ravl2::inverse(trans);
+      if(!inv)
+        return std::nullopt;
+      return Projection(*inv, iz, oz);
     }
 
     //! Access transformation matrix.

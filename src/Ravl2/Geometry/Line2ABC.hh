@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <optional>
 #include "Ravl2/Geometry/Geometry.hh"
 #include "Ravl2/Geometry/VectorOffset.hh"
 #include "Range.hh"
@@ -140,14 +141,13 @@ namespace Ravl2
       return true;
     }
 
-    //! Returns the intersection of both lines.
-    //! If the intersection
-    //! doesn't exist, the function returns Point<RealT,2>(0,0).
-    [[nodiscard]] inline Point<RealT, 2> intersection(const Line2ABC &line) const
+    //! The intersection of both lines; std::nullopt if they're parallel. (It used to return (0,0), a
+    //! valid-looking point.)
+    [[nodiscard]] inline std::optional<Point<RealT, 2>> intersection(const Line2ABC &line) const
     {
       RealT crossSize = cross(this->normal(), line.normal());
       if(isNearZero(crossSize, parallelTolerance(line)))
-        return toPoint<RealT>(0.0, 0.0);
+        return std::nullopt;
       return toPoint<RealT>((line.C() * B() - line.B() * C()) / crossSize,
                             (line.A() * C() - line.C() * A()) / crossSize);
     }

@@ -118,15 +118,17 @@ namespace Ravl2
     //! Is point on the curve ?
     [[nodiscard]] constexpr bool isOnCurve(const Point<RealT, 2> &pnt, RealT tolerance = std::numeric_limits<RealT>::epsilon()) const
     {
-      Point<RealT, 2> mp = (inverse(p))(pnt);
-      RealT d = sumOfSqr(mp) - 1;
-      return isNearZero(d, tolerance);
+      return isNearZero(residue(pnt), tolerance);
     }
 
     //! Compute the residue from
     [[nodiscard]] constexpr RealT residue(const Point<RealT, 2> &pnt) const
     {
-      Point<RealT, 2> mp = (inverse(p))(pnt);
+      // A degenerate (zero-area) ellipse has no inverse: nothing is on it.
+      const auto inv = p.inverse();
+      if(!inv)
+        return std::numeric_limits<RealT>::infinity();
+      const Point<RealT, 2> mp = (*inv)(pnt);
       return sumOfSqr(mp) - 1;
     }
 

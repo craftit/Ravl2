@@ -122,10 +122,13 @@ namespace Ravl2
     }
 
     auto fromNorm = meanScaleToAffine<RealT,2>(fromMean,fromScale);
+    // meanAndScale never returns a zero scale, so this always inverts.
     auto toNorm = inverse(meanScaleToAffine<RealT,2>(toMean,toScale));
+    if(!toNorm)
+      throw std::runtime_error("fit(Affine...): normalisation is not invertible");
 
     // Compose result
-    affine = toNorm(Affine<RealT,N>(sr,tr))(fromNorm);
+    affine = (*toNorm)(Affine<RealT,N>(sr,tr))(fromNorm);
     return residual;
   }
 

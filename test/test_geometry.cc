@@ -205,9 +205,17 @@ namespace Ravl2
       Affine<float, 2> const
         a1 = affineFromScaleAngleTranslation(toVector<float>(2, 2), std::numbers::pi_v<float> / 2, toVector<float>(1, 2));
       auto const a2 = a1.inverse();
+      REQUIRE(a2.has_value());
       Point<float, 2> const p = toPoint<float>(3, 4);
-      Point<float, 2> const pnt = a1(a2(p));
+      Point<float, 2> const pnt = a1((*a2)(p));
       CHECK(euclidDistance(pnt, p) < 0.001f);
+
+      // Singular transforms have no inverse.
+      CHECK_FALSE(Affine<float, 2>(Matrix<float, 2, 2>::Zero(), toVector<float>(1, 2)).inverse().has_value());
+      CHECK_FALSE(ScaleTranslate<float, 2>(toVector<float>(0, 1), toVector<float>(1, 2)).inverse().has_value());
+      CHECK(ScaleTranslate<float, 2>(toVector<float>(2, 4), toVector<float>(1, 2)).inverse().has_value());
+      CHECK_FALSE(Line2ABC<float>(1, 0, 0).intersection(Line2ABC<float>(2, 0, 1)).has_value());
+      CHECK(Line2ABC<float>(1, 0, -1).intersection(Line2ABC<float>(0, 1, -2)).value() == toPoint<float>(1, 2));
     }
 
     SECTION("projectiveMatrix")

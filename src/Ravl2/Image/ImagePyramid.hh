@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cmath>
+#include <stdexcept>
 #include "Ravl2/Geometry/ScaleTranslate.hh"
 #include "Ravl2/Image/WarpScale.hh"
 #include "Ravl2/Image/SummedAreaTable.hh"
@@ -22,12 +23,21 @@ namespace Ravl2
   public:
     PyramidLevel() = default;
 
+    //! The inverse of a level's transform. @throws std::invalid_argument if it isn't invertible (a zero scale).
+    [[nodiscard]] static TransformT invertLevelTransform(const TransformT &org2level)
+    {
+      auto inv = inverse(org2level);
+      if(!inv)
+        throw std::invalid_argument("PyramidLevel: the level transform is not invertible");
+      return *inv;
+    }
+
     //! Create a pyramid level with a scale and an image.
     //! @param org2level Transform to map a point from the original image to the level image.
     //! @param img The scaled image.
     PyramidLevel(const ImageT &img, const TransformT &org2level)
         : mTransformTo(org2level),
-          mTransformFrom(inverse(org2level)),
+          mTransformFrom(invertLevelTransform(org2level)),
           mImage(img)
     {}
 

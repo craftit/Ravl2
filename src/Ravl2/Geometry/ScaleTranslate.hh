@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include <cmath>
+#include <optional>
 #include "Ravl2/Geometry/Translate.hh"
 #include "Ravl2/Geometry/Geometry.hh"
 #include "Ravl2/Geometry/Range.hh"
@@ -60,8 +62,8 @@ namespace Ravl2
     //! Add a translation in direction T.
     inline constexpr void translate(const Vector<DataT, N> &T);
 
-    //! Generate an inverse transformation.
-    [[nodiscard]] constexpr ScaleTranslate<DataT, N> inverse(void) const;
+    //! The inverse transformation; std::nullopt if any scale is zero (or not finite).
+    [[nodiscard]] constexpr std::optional<ScaleTranslate<DataT, N>> inverse() const;
 
     //! Return 'In' / 'Out'
     [[nodiscard]] constexpr inline ScaleTranslate<DataT, N> operator/(const ScaleTranslate &in) const;
@@ -127,9 +129,9 @@ namespace Ravl2
     Vector<DataT, N> mT = Vector<DataT, N>::Zero();//!< Translate.
   };
 
-  //! Generate an inverse transformation.
+  //! The inverse transformation; std::nullopt if any scale is zero (or not finite).
   template <typename DataT, unsigned N>
-  [[nodiscard]] constexpr ScaleTranslate<DataT, N> inverse(const ScaleTranslate<DataT, N> &in)
+  [[nodiscard]] constexpr std::optional<ScaleTranslate<DataT, N>> inverse(const ScaleTranslate<DataT, N> &in)
   {
     return in.inverse();
   }
@@ -170,8 +172,12 @@ namespace Ravl2
   }
 
   template <typename DataT, unsigned N>
-  ScaleTranslate<DataT, N> constexpr ScaleTranslate<DataT, N>::inverse() const
+  constexpr std::optional<ScaleTranslate<DataT, N>> ScaleTranslate<DataT, N>::inverse() const
   {
+    for(unsigned i = 0; i < N; ++i) {
+      if(mS[i] == DataT(0) || !std::isfinite(mS[i]))
+        return std::nullopt;
+    }
     ScaleTranslate<DataT, N> ret;
     ret.mS = mS.cwiseInverse();
     ret.mT = ret.mS.cwiseProduct(mT);
