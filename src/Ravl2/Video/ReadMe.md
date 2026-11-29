@@ -82,6 +82,21 @@
     - Use FFmpeg for file-based implementations
     - The first stage is to prototype the interface and get feedback
 
+## Colour
+
+RAVL2's YUV types (`PixelYUV8`, `YUV420Image<C>`, ...) are full range BT.601 YCbCr, as JPEG uses. Video is
+usually limited range (16-235), and HD video uses the BT.709 matrix, so each combination has its own type
+(`YCbCrFamily`: `BT601`, `BT709`, `BT601Limited`, `BT709Limited`; `YCbCr420Image<C, family>`,
+`PixelYCbCr<C, family>`), and the type says how to convert to RGB.
+
+- Video frames come in the file's own family, as decoded, with no colour pass: most HD is
+  `YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>`. Untagged video is taken as BT.709 from 720 lines up and
+  BT.601 below; matrices without a family (BT.2020, ...) come as RGB.
+- Asking RavlIO for `Array<PixelRGB8, 2>` has FFmpeg convert to RGB directly, in the file's matrix.
+- Asking for another family (e.g. `YUV420Image<uint8_t>`) converts plane by plane (`convertYCbCrFamily`): a
+  range change is a multiply-add per sample, a matrix change a little more.
+- The writer writes frames in the output's matrix and range without a colour pass (see `colourMatrix` below).
+
 ## Writing compressed media
 
 When FFmpeg support is enabled, RavlIO can write video files through
@@ -89,7 +104,8 @@ When FFmpeg support is enabled, RavlIO can write video files through
 `libx264`), with CRF 23 and a medium preset; MPEG-4 is used when H.264 is not
 available or the selected container defaults to another codec. The first
 image determines the output dimensions. Supported direct inputs are
-`Array<PixelRGB8, 2>`, `Array<PixelBGR8, 2>`, and `YUV420Image<uint8_t>`; other
+`Array<PixelRGB8, 2>`, `Array<PixelBGR8, 2>`, and `YCbCr420Image<uint8_t, family>` (including
+`YUV420Image<uint8_t>`) through `FfmpegMediaWriter`; other
 image types are accepted when the type-conversion registry can convert them to
 RGB8.
 
@@ -111,7 +127,8 @@ origin; video and audio timestamps are preserved relative to it. Plain image
 streams use the configured fixed frame rate.
 
 The JSON format hint accepts `fps`, `codec`, `crf`, `bitrate`, `preset`, `gop`,
-`pixelFormat`, and `hwAccel` (`"none"` by default, or `"auto"` to try FFmpeg's
+`pixelFormat`, `colourMatrix` (`"bt601"` or `"bt709"`: the YCbCr matrix written; by default the
+matrix of the first frame if it's a YCbCr image, else BT.601), and `hwAccel` (`"none"` by default, or `"auto"` to try FFmpeg's
 VideoToolbox, NVENC, QSV, or AMF encoders before falling back to software). Set
 `audio` to `true` or to an object containing `codec`, `sampleRate`, `channels`,
 and `bitrate` to declare an audio stream. AAC is the default audio codec.

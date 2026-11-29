@@ -122,10 +122,10 @@ namespace Ravl2::Video
     {
       RGB8,     //!< Array<PixelRGB8, 2>
       RGBA8,    //!< Array<PixelRGBA8, 2>
-      YUV420_8, //!< YUV420Image<uint8_t>
-      YUV420_16,//!< YUV420Image<uint16_t>, samples scaled to the full 16-bit range like other RAVL2 uint16 pixels
-      YUV422_8, //!< YUV422Image<uint8_t>
-      YUV444_8, //!< YUV444Image<uint8_t>
+      YUV420_8, //!< YCbCr420Image<uint8_t, family>
+      YUV420_16,//!< YCbCr420Image<uint16_t, family>, samples scaled to 16 bits like other RAVL2 uint16 pixels
+      YUV422_8, //!< YCbCr422Image<uint8_t, family>
+      YUV444_8, //!< YCbCr444Image<uint8_t, family>
       YUYV,     //!< Array<PixelYUYV8, 2>
       UYVY,     //!< Array<PixelUYVY8, 2>
       Gray8     //!< Array<PixelI8, 2>
@@ -214,9 +214,11 @@ namespace Ravl2::Video
       return format != AV_PIX_FMT_YUVJ420P && format != AV_PIX_FMT_YUVJ422P && format != AV_PIX_FMT_YUVJ444P;
     }
 
-    //! swscale's coefficient table for a frame's YUV matrix (BT.601 when untagged).
+    //! swscale's coefficient table for a frame's YUV matrix (untagged: BT.709 from 720 lines, else BT.601).
     const int *swsCoefficients(const AVFrame *frame)
     {
+      if(frame->colorspace == AVCOL_SPC_UNSPECIFIED || frame->colorspace == AVCOL_SPC_RESERVED)
+        return sws_getCoefficients(frame->height >= 720 ? SWS_CS_ITU709 : SWS_CS_DEFAULT);
       switch(frame->colorspace) {
         case AVCOL_SPC_BT709: return sws_getCoefficients(SWS_CS_ITU709);
         case AVCOL_SPC_FCC: return sws_getCoefficients(SWS_CS_FCC);
@@ -227,15 +229,85 @@ namespace Ravl2::Video
       }
     }
 
-    const std::type_info &deliveredType(VideoDelivery delivery)
+    //! Is a YCbCr matrix BT.709? Untagged video is taken to be BT.709 from 720 lines up and BT.601 below, as
+    //! players do. std::nullopt for matrices RAVL2 has no YCbCr family for (BT.2020, SMPTE 240M, ...).
+    std::optional<bool> isBT709Matrix(AVColorSpace colorspace, int height)
     {
-      switch(delivery) {
+      switch(colorspace) {
+        case AVCOL_SPC_BT709: return true;
+        case AVCOL_SPC_BT470BG:
+        case AVCOL_SPC_SMPTE170M:
+        case AVCOL_SPC_FCC: return false;
+        case AVCOL_SPC_UNSPECIFIED:
+        case AVCOL_SPC_RESERVED: return height >= 720;
+        default: return std::nullopt;
+      }
+    }
+
+    //! What a video stream is delivered as: the image layout and, for planar YCbCr, the family (matrix and
+    //! range) the file uses, so frames arrive as decoded without a colour pass.
+    struct VideoPlan {
+      VideoDelivery layout = VideoDelivery::RGB8;
+      YCbCrFamily family = YCbCrFamily::BT601;
+    };
+
+    bool isLimitedFamily(YCbCrFamily family)
+    {
+      return family == YCbCrFamily::BT601Limited || family == YCbCrFamily::BT709Limited;
+    }
+
+    bool isPlanarYCbCr(VideoDelivery layout)
+    {
+      return layout == VideoDelivery::YUV420_8 || layout == VideoDelivery::YUV420_16 || layout == VideoDelivery::YUV422_8
+             || layout == VideoDelivery::YUV444_8;
+    }
+
+    bool isJpegYuvFormat(AVPixelFormat format)
+    {
+      return format == AV_PIX_FMT_YUVJ420P || format == AV_PIX_FMT_YUVJ422P || format == AV_PIX_FMT_YUVJ444P;
+    }
+
+    VideoPlan planVideoStream(const AVCodecContext *codec)
+    {
+      VideoPlan plan;
+      plan.layout = planVideo(codec->pix_fmt);
+      if(!isPlanarYCbCr(plan.layout))
+        return plan;
+      const auto bt709 = isBT709Matrix(codec->colorspace, codec->height);
+      if(!bt709) {
+        // No RAVL2 family for this matrix: deliver RGB, which swscale converts correctly.
+        plan.layout = VideoDelivery::RGB8;
+        return plan;
+      }
+      const bool limited = codec->color_range == AVCOL_RANGE_MPEG
+                           || (codec->color_range != AVCOL_RANGE_JPEG && !isJpegYuvFormat(codec->pix_fmt));
+      plan.family = *bt709 ? (limited ? YCbCrFamily::BT709Limited : YCbCrFamily::BT709)
+                           : (limited ? YCbCrFamily::BT601Limited : YCbCrFamily::BT601);
+      return plan;
+    }
+
+    //! typeid of a planar YCbCr image template for a family.
+    template <template <typename, YCbCrFamily> class ImageT, typename CompT>
+    const std::type_info &ycbcrType(YCbCrFamily family)
+    {
+      switch(family) {
+        case YCbCrFamily::BT601: return typeid(ImageT<CompT, YCbCrFamily::BT601>);
+        case YCbCrFamily::BT709: return typeid(ImageT<CompT, YCbCrFamily::BT709>);
+        case YCbCrFamily::BT601Limited: return typeid(ImageT<CompT, YCbCrFamily::BT601Limited>);
+        case YCbCrFamily::BT709Limited: return typeid(ImageT<CompT, YCbCrFamily::BT709Limited>);
+      }
+      return typeid(void);
+    }
+
+    const std::type_info &deliveredType(const VideoPlan &plan)
+    {
+      switch(plan.layout) {
         case VideoDelivery::RGB8: return typeid(Array<PixelRGB8, 2>);
         case VideoDelivery::RGBA8: return typeid(Array<PixelRGBA8, 2>);
-        case VideoDelivery::YUV420_8: return typeid(YUV420Image<uint8_t>);
-        case VideoDelivery::YUV420_16: return typeid(YUV420Image<uint16_t>);
-        case VideoDelivery::YUV422_8: return typeid(YUV422Image<uint8_t>);
-        case VideoDelivery::YUV444_8: return typeid(YUV444Image<uint8_t>);
+        case VideoDelivery::YUV420_8: return ycbcrType<YCbCr420Image, uint8_t>(plan.family);
+        case VideoDelivery::YUV420_16: return ycbcrType<YCbCr420Image, uint16_t>(plan.family);
+        case VideoDelivery::YUV422_8: return ycbcrType<YCbCr422Image, uint8_t>(plan.family);
+        case VideoDelivery::YUV444_8: return ycbcrType<YCbCr444Image, uint8_t>(plan.family);
         case VideoDelivery::YUYV: return typeid(Array<PixelYUYV8, 2>);
         case VideoDelivery::UYVY: return typeid(Array<PixelUYVY8, 2>);
         case VideoDelivery::Gray8: return typeid(Array<PixelI8, 2>);
@@ -961,6 +1033,18 @@ namespace Ravl2::Video
     return m_frameCounter;
   }
 
+  namespace
+  {
+    VideoPlan planFor(const AVCodecContext *codec, bool deliverRgb)
+    {
+      VideoPlan plan = planVideoStream(codec);
+      // Asked for RGB: everything but alpha comes as RGB8, converted by swscale.
+      if (deliverRgb && plan.layout != VideoDelivery::RGBA8)
+        plan.layout = VideoDelivery::RGB8;
+      return plan;
+    }
+  }// namespace
+
   std::type_info const& FfmpegMultiStreamIterator::dataType() const
   {
     // Return the data type based on the current stream type
@@ -977,7 +1061,7 @@ namespace Ravl2::Video
               // No codec context for this stream
               return typeid(void);
             }
-            return deliveredType(planVideo(codecContext->pix_fmt));
+            return deliveredType(planFor(codecContext, ffmpegContainer().deliverRgb()));
           }
         case StreamType::Audio:
           {
@@ -1230,29 +1314,47 @@ namespace Ravl2::Video
             SPDLOG_ERROR("No codec context for video stream");
             return nullptr;
           }
-          // Deliver the type dataType() reports. Frames not already in that type's pixel format are converted with
-          // sws_scale; that includes NVDEC's semi-planar NV12/P010 (P010 samples are in the high bits, which the old
-          // hand-written de-interleave copied unchanged, making 10-bit frames 64x too bright). RAVL2 YUV is full
-          // range, so limited-range YUV is expanded even when the format already matches.
-          const VideoDelivery delivery = planVideo(codecContext->pix_fmt);
-          const AVPixelFormat want = deliveryFormat(delivery);
+          // Deliver the type dataType() reports. Planar YCbCr is delivered in the file's own family (matrix and
+          // range), so frames already in the delivered pixel format and range are passed on as decoded. Others
+          // are converted with sws_scale; that includes NVDEC's semi-planar NV12/P010 (P010 samples are in the
+          // high bits, which the old hand-written de-interleave copied unchanged, making 10-bit frames 64x too
+          // bright). Packed 4:2:2 (YUYV/UYVY) is RAVL2's full range BT.601, so limited-range frames are expanded.
+          const VideoPlan plan = planFor(codecContext, ffmpegContainer().deliverRgb());
+          const AVPixelFormat want = deliveryFormat(plan.layout);
+          const bool wantLimited = isPlanarYCbCr(plan.layout) && isLimitedFamily(plan.family);
           AVFrame *source = frame;
           AVFramePtr converted;
-          if (static_cast<AVPixelFormat>(frame->format) != want || (isYuvFormat(want) && isLimitedRange(frame)))
+          const bool rangeDiffers = isYuvFormat(want) && isLimitedRange(frame) != wantLimited;
+          if (isPlanarYCbCr(plan.layout)) {
+            // swscale can change a YCbCr image's range but not its matrix; a frame tagged differently from the
+            // stream (rare) is delivered unchanged in matrix, with a warning.
+            const auto frameBt709 = isBT709Matrix(frame->colorspace, frame->height);
+            const bool wantBt709 = plan.family == YCbCrFamily::BT709 || plan.family == YCbCrFamily::BT709Limited;
+            if (frameBt709 != std::optional<bool>(wantBt709)) {
+              if (m_warnedMatrix.size() <= localIndex)
+                m_warnedMatrix.resize(localIndex + 1, false);
+              if (!m_warnedMatrix[localIndex]) {
+                SPDLOG_WARN("Video frames use YCbCr matrix '{}', not the stream's; their colours will be off",
+                            av_color_space_name(frame->colorspace));
+                m_warnedMatrix[localIndex] = true;
+              }
+            }
+          }
+          if (static_cast<AVPixelFormat>(frame->format) != want || rangeDiffers)
           {
-            converted = convertVideoFrame(frame, want, localIndex);
+            converted = convertVideoFrame(frame, want, wantLimited, localIndex);
             if (!converted)
               return nullptr;
             source = converted.get();
           }
-          switch (delivery)
+          switch (plan.layout)
           {
             case VideoDelivery::RGB8: return createVideoFrame<Array<PixelRGB8, 2>>(source, localIndex, id);
             case VideoDelivery::RGBA8: return createVideoFrame<Array<PixelRGBA8, 2>>(source, localIndex, id);
-            case VideoDelivery::YUV420_8: return createVideoFrame<YUV420Image<uint8_t>>(source, localIndex, id);
-            case VideoDelivery::YUV420_16: return createVideoFrame<YUV420Image<uint16_t>>(source, localIndex, id);
-            case VideoDelivery::YUV422_8: return createVideoFrame<YUV422Image<uint8_t>>(source, localIndex, id);
-            case VideoDelivery::YUV444_8: return createVideoFrame<YUV444Image<uint8_t>>(source, localIndex, id);
+            case VideoDelivery::YUV420_8: return createYCbCrFrame<YCbCr420Image, uint8_t>(plan.family, source, localIndex, id);
+            case VideoDelivery::YUV420_16: return createYCbCrFrame<YCbCr420Image, uint16_t>(plan.family, source, localIndex, id);
+            case VideoDelivery::YUV422_8: return createYCbCrFrame<YCbCr422Image, uint8_t>(plan.family, source, localIndex, id);
+            case VideoDelivery::YUV444_8: return createYCbCrFrame<YCbCr444Image, uint8_t>(plan.family, source, localIndex, id);
             case VideoDelivery::YUYV: return createVideoFrame<Array<PixelYUYV8, 2>>(source, localIndex, id);
             case VideoDelivery::UYVY: return createVideoFrame<Array<PixelUYVY8, 2>>(source, localIndex, id);
             case VideoDelivery::Gray8: return createVideoFrame<Array<PixelI8, 2>>(source, localIndex, id);
@@ -1299,22 +1401,35 @@ namespace Ravl2::Video
     }
   }
 
-  AVFramePtr FfmpegMultiStreamIterator::convertVideoFrame(const AVFrame *frame, int targetFormat, std::size_t localIndex)
+  template<template<typename, YCbCrFamily> class ImageT, typename CompT>
+  std::shared_ptr<Frame> FfmpegMultiStreamIterator::createYCbCrFrame(YCbCrFamily family, AVFrame *frame, std::size_t localIndex, StreamItemId id)
+  {
+    switch (family)
+    {
+      case YCbCrFamily::BT601: return createVideoFrame<ImageT<CompT, YCbCrFamily::BT601>>(frame, localIndex, id);
+      case YCbCrFamily::BT709: return createVideoFrame<ImageT<CompT, YCbCrFamily::BT709>>(frame, localIndex, id);
+      case YCbCrFamily::BT601Limited: return createVideoFrame<ImageT<CompT, YCbCrFamily::BT601Limited>>(frame, localIndex, id);
+      case YCbCrFamily::BT709Limited: return createVideoFrame<ImageT<CompT, YCbCrFamily::BT709Limited>>(frame, localIndex, id);
+    }
+    return nullptr;
+  }
+
+  AVFramePtr FfmpegMultiStreamIterator::convertVideoFrame(const AVFrame *frame, int targetFormat, bool targetLimitedRange, std::size_t localIndex)
   {
     if (localIndex >= m_scalers.size())
       m_scalers.resize(localIndex + 1);
     const auto target = static_cast<AVPixelFormat>(targetFormat);
     const auto sourceFormat = static_cast<AVPixelFormat>(frame->format);
     const bool limited = isLimitedRange(frame);
-    // Output is always full range, as RAVL2 pixel types assume, and the source range and matrix come from the
-    // frame (swscale otherwise guesses the range from the format name and uses BT.601 for everything). The ranges
-    // must be set when the converter is made (see makeSwsConverter), or limited-range YUV isn't expanded.
+    // The output range is the delivered type's (full, except for limited-range YCbCr families), and the source
+    // range and matrix come from the frame (swscale otherwise guesses the range from the format name and uses
+    // BT.601 for everything). The ranges must be set when the converter is made (see makeSwsConverter).
     auto &scaler = m_scalers[localIndex];
-    const ScalerKey key {frame->width, frame->height, int(sourceFormat), targetFormat, limited, int(frame->colorspace)};
+    const ScalerKey key {frame->width, frame->height, int(sourceFormat), targetFormat, limited, int(frame->colorspace), targetLimitedRange};
     if (!scaler.context || scaler.key != key)
     {
       const int *coefficients = swsCoefficients(frame);
-      scaler.context = makeSwsConverter(frame->width, frame->height, sourceFormat, target, !limited, true,
+      scaler.context = makeSwsConverter(frame->width, frame->height, sourceFormat, target, !limited, !targetLimitedRange,
                                         coefficients, coefficients);
       if (!scaler.context)
       {
@@ -1331,7 +1446,7 @@ namespace Ravl2::Video
     converted->height = frame->height;
     if (av_frame_get_buffer(converted.get(), 32) < 0 || av_frame_copy_props(converted.get(), frame) < 0)
       return nullptr;
-    converted->color_range = AVCOL_RANGE_JPEG;
+    converted->color_range = targetLimitedRange ? AVCOL_RANGE_MPEG : AVCOL_RANGE_JPEG;
     const int rows = sws_scale(scaler.context.get(), frame->data, frame->linesize, 0, frame->height,
                                converted->data, converted->linesize);
     if (rows != frame->height)

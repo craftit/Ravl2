@@ -296,6 +296,40 @@ namespace Ravl2
     [[maybe_unused]] bool g_reg34 =  registerConversion(convertYUYV2Planar444<uint8_t,PixelUYVY8>, 1.00f);
 
 
+    template <typename CompT, YCbCrFamily dstFamily, YCbCrFamily srcFamily, typename DstT, typename SrcT>
+    DstT familyTo(const SrcT &src)
+    {
+      DstT dst;
+      convertYCbCrFamily<CompT, dstFamily, srcFamily>(dst, src);
+      return dst;
+    }
+
+    // The other YCbCr families (as video delivers them): to RGB, and to RAVL2's default YUV (BT.601 full range).
+    // Converting between families or to RGB is a colour pass; reading in the file's own family isn't.
+    template <YCbCrFamily family>
+    bool registerYCbCrFamily()
+    {
+      registerConversion(helperConvertToPacked<PixelRGB8, YCbCr420Image<uint8_t, family>>, 0.95f);
+      registerConversion(helperConvertToPacked<PixelRGB8, YCbCr422Image<uint8_t, family>>, 0.95f);
+      registerConversion(helperConvertToPacked<PixelRGB8, YCbCr444Image<uint8_t, family>>, 0.95f);
+      registerConversion(helperConvertToPacked<PixelRGB16, YCbCr420Image<uint16_t, family>>, 0.95f);
+      registerConversion(helperConvertToPacked<PixelRGB8, YCbCr420Image<uint16_t, family>>, 0.5f);
+      registerConversion(familyTo<uint8_t, YCbCrFamily::BT601, family, YUV420Image<uint8_t>, YCbCr420Image<uint8_t, family>>, 0.95f);
+      registerConversion(familyTo<uint8_t, YCbCrFamily::BT601, family, YUV422Image<uint8_t>, YCbCr422Image<uint8_t, family>>, 0.95f);
+      registerConversion(familyTo<uint8_t, YCbCrFamily::BT601, family, YUV444Image<uint8_t>, YCbCr444Image<uint8_t, family>>, 0.95f);
+      registerConversion(familyTo<uint16_t, YCbCrFamily::BT601, family, YUV420Image<uint16_t>, YCbCr420Image<uint16_t, family>>, 0.95f);
+      registerConversion(familyTo<uint8_t, family, YCbCrFamily::BT601, YCbCr420Image<uint8_t, family>, YUV420Image<uint8_t>>, 0.95f);
+      registerConversion(convertTo<YCbCr420Image<uint8_t, family>, YCbCr420Image<uint16_t, family>>, 0.5f);
+      return true;
+    }
+    [[maybe_unused]] bool g_regYCbCr709 = registerYCbCrFamily<YCbCrFamily::BT709>();
+    [[maybe_unused]] bool g_regYCbCr601L = registerYCbCrFamily<YCbCrFamily::BT601Limited>();
+    [[maybe_unused]] bool g_regYCbCr709L = registerYCbCrFamily<YCbCrFamily::BT709Limited>();
+    // RAVL2's own YUV to RGB directly, without a packed YUV image in between.
+    [[maybe_unused]] bool g_regYuvRgb1 = registerConversion(helperConvertToPacked<PixelRGB8, YUV420Image<uint8_t>>, 0.95f);
+    [[maybe_unused]] bool g_regYuvRgb2 = registerConversion(helperConvertToPacked<PixelRGB8, YUV422Image<uint8_t>>, 0.95f);
+    [[maybe_unused]] bool g_regYuvRgb3 = registerConversion(helperConvertToPacked<PixelRGB8, YUV444Image<uint8_t>>, 0.95f);
+
     [[maybe_unused]] bool g_reg35 =  registerConversion(convertTo<YUV420Image<float>, YUV420Image<uint16_t>>, 1.00f);
     [[maybe_unused]] bool g_reg36 =  registerConversion(convertTo<YUV420Image<uint8_t>, YUV420Image<uint16_t>>, 0.50f);
     [[maybe_unused]] bool g_reg37 =  registerConversion(convertTo<YUV420Image<float>, YUV420Image<uint8_t>>, 1.00f);

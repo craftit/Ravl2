@@ -5,7 +5,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <array>
+#include <cmath>
 #include "Ravl2/Array.hh"
+#include "Ravl2/ArrayIterZip.hh"
 #include "Ravl2/Pixel/PixelPlane.hh"
 #include "Ravl2/IO/Load.hh"
 #include "Ravl2/ImageIO/JpegTurboImageIO.hh"
@@ -55,5 +58,51 @@ namespace Ravl2
       ImageChannel::Luminance, ImageChannel::ChrominanceU, ImageChannel::ChrominanceV>({master.min(0), master.min(1)});
     // FIXME: This test will always pass for bytes, what else can we do?
     //CHECK(packed[0] <= 255);
+  }
+
+  namespace
+  {
+    //! Mean absolute difference per channel between two RGB images.
+    std::array<double, 3> meanDifference(const Array<PixelRGB8, 2> &a, const Array<PixelRGB8, 2> &b)
+    {
+      std::array<double, 3> error {};
+      for(auto it = zip(a, b); it.valid(); ++it)
+        for(unsigned c = 0; c < 3; ++c)
+          error[c] += std::abs(double(it.template data<0>()[c]) - double(it.template data<1>()[c]));
+      for(auto &e : error)
+        e /= double(a.range().elements());
+      return error;
+    }
+
+    template <typename YuvT>
+    bool checkYuvMatchesRgb(const std::string &filename, const Array<PixelRGB8, 2> &rgb)
+    {
+      YuvT yuv;
+      if(!ioLoad(yuv, filename, defaultLoadFormatHint(false)))
+        return false;
+      Array<PixelRGB8, 2> viaYuv;
+      convert(viaYuv, yuv);
+      REQUIRE(viaYuv.range() == rgb.range());
+      const auto error = meanDifference(rgb, viaYuv);
+      for(unsigned c = 0; c < 3; ++c) {
+        INFO("channel " << c << " mean difference " << error[c]);
+        // Differences are chroma upsampling (libjpeg's smooth filter vs RAVL2's nearest sample) and rounding.
+        CHECK(error[c] < 4.0);
+      }
+      return true;
+    }
+  }// namespace
+
+  TEST_CASE("JPEG read as YUV converts to the same colours as libjpeg's RGB")
+  {
+    // RAVL2's YUV is JFIF's YCbCr. With the analogue YUV coefficients it used to have, red came out ~20% weak and
+    // blue ~15% strong.
+    initJpegTurboImageIO();
+    const std::string filename = std::string(RAVL_SOURCE_DIR) + "/../data/lena.jpg";
+    Array<PixelRGB8, 2> rgb;
+    REQUIRE(ioLoad(rgb, filename, defaultLoadFormatHint(false)));
+    const bool checked = checkYuvMatchesRgb<YUV444Image<uint8_t>>(filename, rgb) || checkYuvMatchesRgb<YUV422Image<uint8_t>>(filename, rgb)
+                         || checkYuvMatchesRgb<YUV420Image<uint8_t>>(filename, rgb);
+    CHECK(checked);
   }
 }

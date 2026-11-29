@@ -153,9 +153,11 @@ namespace Ravl2
       REQUIRE(pixel2.get<ImageChannel::Blue>() == pixel2.get<ImageChannel::Blue>());
 
 
-      REQUIRE_THAT(pixel2.get<ImageChannel::Red>(), Catch::Matchers::WithinAbs(201,2));
-      REQUIRE_THAT(pixel2.get<ImageChannel::Green>(), Catch::Matchers::WithinAbs(116,2) );
-      REQUIRE_THAT(pixel2.get<ImageChannel::Blue>(), Catch::Matchers::WithinAbs(0,2)  );
+      // JFIF (full range BT.601): R = Y + 1.402 Cr', G = Y - 0.344 Cb' - 0.714 Cr', B = Y + 1.772 Cb'.
+      // (The old analogue-YUV coefficients gave 201, 116, 0.)
+      REQUIRE_THAT(pixel2.get<ImageChannel::Red>(), Catch::Matchers::WithinAbs(218,1));
+      REQUIRE_THAT(pixel2.get<ImageChannel::Green>(), Catch::Matchers::WithinAbs(104,1) );
+      REQUIRE_THAT(pixel2.get<ImageChannel::Blue>(), Catch::Matchers::WithinAbs(15,1)  );
     }
 
     SECTION("Neutral grey survives YUV conversion")
@@ -176,6 +178,53 @@ namespace Ravl2
     SECTION("PixelRGBA")
     {
       PixelRGBA8 pixel(1, 2, 3, 4);
+    }
+  }
+
+  namespace
+  {
+    template <typename PixelT>
+    PixelT fromRgb(const PixelRGB8 &rgb)
+    {
+      PixelT p;
+      assign(p, rgb);
+      return p;
+    }
+    template <typename PixelT>
+    PixelRGB8 toRgb(const PixelT &p)
+    {
+      PixelRGB8 rgb;
+      assign(rgb, p);
+      return rgb;
+    }
+  }// namespace
+
+  TEST_CASE("YCbCr families convert with their own matrix and range")
+  {
+    const PixelRGB8 red(255, 0, 0);
+    // Reference values: JFIF full range BT.601, BT.709 full range, and limited (16-235/240) BT.601 and BT.709.
+    CHECK(fromRgb<PixelYUV8>(red) == PixelYUV8(76, 85, 255));
+    CHECK(fromRgb<PixelYCbCr709_8>(red) == PixelYCbCr709_8(54, 99, 255));
+    CHECK(fromRgb<PixelYCbCr601L_8>(red) == PixelYCbCr601L_8(81, 90, 240));
+    CHECK(fromRgb<PixelYCbCr709L_8>(red) == PixelYCbCr709L_8(63, 102, 240));
+    // Limited range black and white.
+    CHECK(fromRgb<PixelYCbCr709L_8>(PixelRGB8(0, 0, 0)) == PixelYCbCr709L_8(16, 128, 128));
+    CHECK(fromRgb<PixelYCbCr709L_8>(PixelRGB8(255, 255, 255)) == PixelYCbCr709L_8(235, 128, 128));
+
+    // Round trips through every family, and between families.
+    for(const PixelRGB8 &c : {PixelRGB8(255, 0, 0), PixelRGB8(0, 255, 0), PixelRGB8(0, 0, 255), PixelRGB8(200, 120, 30), PixelRGB8(17, 90, 210), PixelRGB8(128, 128, 128)}) {
+      auto close = [&c](const PixelRGB8 &back) {
+        for(int i = 0; i < 3; ++i)
+          CHECK(std::abs(int(back[i]) - int(c[i])) <= 2);
+      };
+      close(toRgb(fromRgb<PixelYUV8>(c)));
+      close(toRgb(fromRgb<PixelYCbCr709_8>(c)));
+      close(toRgb(fromRgb<PixelYCbCr601L_8>(c)));
+      close(toRgb(fromRgb<PixelYCbCr709L_8>(c)));
+      close(toRgb(fromRgb<PixelYCbCr709L_16>(c)));
+      PixelYUV8 viaHd;
+      assign(viaHd, fromRgb<PixelYCbCr709L_8>(c));
+      close(toRgb(viaHd));
     }
   }
 

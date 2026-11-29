@@ -72,7 +72,7 @@ namespace Ravl2::Video
        || av_opt_set_int(ctx, "src_format", source, 0) < 0
        || av_opt_set_int(ctx, "dstw", width, 0) < 0 || av_opt_set_int(ctx, "dsth", height, 0) < 0
        || av_opt_set_int(ctx, "dst_format", target, 0) < 0
-       || av_opt_set_int(ctx, "sws_flags", SWS_BICUBIC, 0) < 0
+       || av_opt_set_int(ctx, "sws_flags", SWS_BICUBIC | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, 0) < 0
        || av_opt_set_int(ctx, "src_range", sourceFullRange ? 1 : 0, 0) < 0
        || av_opt_set_int(ctx, "dst_range", targetFullRange ? 1 : 0, 0) < 0
        || sws_init_context(ctx, nullptr, nullptr) < 0)

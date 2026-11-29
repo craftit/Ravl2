@@ -10,6 +10,10 @@ may have relied on or worked around: check code that uses them.
 ## [Unreleased]
 
 ### Data compatibility
+- **RAVL2 "YUV" is now full range BT.601 YCbCr** (JPEG/JFIF's), not analogue PAL YUV
+  (U = 0.492 (B−Y), V = 0.877 (R−Y)). YUV values computed from RGB by RAVL2 change, and YUV stored by RAVL2
+  before this change converts back to different colours. YUV read from JPEG and video was always YCbCr, so it
+  converted to RGB with red ~20% weak and blue ~15% strong; that is now right.
 - **16-bit PNGs written since 2025-11-19 (9b41d17) are byte-swapped.** On little-endian machines the writer stored
   Gray16/RGB16/RGBA16 samples little-endian; PNG requires big-endian. The old reader had the matching mistake, so
   round trips looked correct, but other tools always read these files swapped, and now RAVL2 does too. Repair by
@@ -22,6 +26,23 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- **Breaking:** video is delivered as decoded, in the file's own YCbCr family: planar video comes as
+  `YCbCr420Image<C, family>` (and 4:2:2/4:4:4), with the family from the stream's tags: BT.601 or BT.709 matrix,
+  limited or full range. Most HD video is `YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>`. Untagged video is
+  taken as BT.709 from 720 lines up and BT.601 below, as players do; other matrices (BT.2020, ...) are delivered as
+  RGB. It used to be expanded to full range and delivered as `YUV420Image` in whatever matrix the file used, which
+  RAVL2 then converted with BT.601 coefficients. Asking for `YUV420Image` (RAVL2's full range BT.601) still works,
+  through a fast plane-wise conversion (`convertYCbCrFamily`). RavlIO reads of `Array<PixelRGB8, 2>` have FFmpeg
+  convert straight to RGB (`FileOptions::deliverRgb`), in the file's matrix. swscale uses accurate rounding and
+  full chroma interpolation.
+- The video writer takes `YCbCr420Image` of any family, and writes frames already in the output's matrix and range
+  without a colour pass. The output matrix follows the first YCbCr frame (BT.601 for other input), or the new
+  `colourMatrix` option (`"bt601"`/`"bt709"`); BT.709 output is tagged as such.
+- **Breaking:** `inverse()` of `Affine`, `Projection` and `ScaleTranslate` (members and free functions) returns
+  `std::optional`, `std::nullopt` for a singular transform. They threw `std::runtime_error`, threw
+  `std::bad_optional_access`, and returned infinities respectively. `Translate`, `Isometry3` and unit
+  `Quaternion` are always invertible and still return the transform. `Line2ABC::intersection(line)` returns
+  `std::optional<Point>`, `std::nullopt` for parallel lines (it returned (0,0)).
 - **Breaking:** `fit(Line2ABC&, points)` is a total least squares fit (perpendicular distances, points centred
   first) and returns `std::optional<RealT>`: the RMS distance of the points from the line, or `std::nullopt` for
   fewer than two distinct points. It was a y-on-x (or x-on-y) regression from raw moments, which lost precision
@@ -261,6 +282,10 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- YCbCr families (`YCbCrFamily`: `BT601`, `BT709`, `BT601Limited`, `BT709Limited`), with pixel types
+  (`PixelYCbCr<C, family>`, e.g. `PixelYCbCr709L_8`) and planar images (`YCbCr420Image<C, family>`, 422, 444) that
+  convert to and from RGB and each other with their own matrix and range. `YUV420Image<C>` and the other YUV types
+  are the `BT601` (full range) family.
 - `leastSquaresQR` and `leastSquaresFixedRank` (`Math/LeastSquares.hh`), returning `std::nullopt` for rank
   deficient systems.
 - `fitEllipse(Conic2&, points)`: Halir and Flusser's direct ellipse fit, which always gives an ellipse.

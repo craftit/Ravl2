@@ -8,7 +8,9 @@
 #include <memory>
 #include <tuple>
 #include <utility>
+#include <algorithm>
 #include <array>
+#include <limits>
 #include <type_traits>
 #include <spdlog/spdlog.h>
 #include "Ravl2/Pixel/Pixel.hh"
@@ -752,29 +754,155 @@ namespace Ravl2
   template <typename... PlaneTypes>
   using PlanarImage2D = PlanarImage<2, PlaneTypes...>;
 
-  //! Helper type for creating YUV 4:4:4 planar images (no subsampling)
-  template <typename ComponentT>
-  using YUV444Image = PlanarImage2D<
-    PixelPlane<ComponentT, 2, ImageChannel::Luminance, 1, 1>,   // Y plane (full resolution)
-    PixelPlane<ComponentT, 2, ImageChannel::ChrominanceU, 1, 1>,// U plane (full resolution)
-    PixelPlane<ComponentT, 2, ImageChannel::ChrominanceV, 1, 1> // V plane (full resolution)
+  //! Planar YCbCr 4:4:4 (no subsampling) of a given family (matrix and range, see YCbCrFamily).
+  template <typename ComponentT, YCbCrFamily family>
+  using YCbCr444Image = PlanarImage2D<
+    PixelPlane<ComponentT, 2, YCbCrTraits<family>::luma, 1, 1>,
+    PixelPlane<ComponentT, 2, YCbCrTraits<family>::cb, 1, 1>,
+    PixelPlane<ComponentT, 2, YCbCrTraits<family>::cr, 1, 1>
     >;
 
-  //! Helper type for creating YUV 4:2:2 planar images (horizontal subsampling)
-  template <typename ComponentT>
-  using YUV422Image = PlanarImage2D<
-    PixelPlane<ComponentT, 2, ImageChannel::Luminance, 1, 1>,   // Y plane (full resolution)
-    PixelPlane<ComponentT, 2, ImageChannel::ChrominanceU, 1, 2>,// U plane (half horizontal resolution; scales are (row, col))
-    PixelPlane<ComponentT, 2, ImageChannel::ChrominanceV, 1, 2> // V plane (half horizontal resolution; scales are (row, col))
+  //! Planar YCbCr 4:2:2 (half horizontal chroma resolution; scales are (row, col)) of a given family.
+  template <typename ComponentT, YCbCrFamily family>
+  using YCbCr422Image = PlanarImage2D<
+    PixelPlane<ComponentT, 2, YCbCrTraits<family>::luma, 1, 1>,
+    PixelPlane<ComponentT, 2, YCbCrTraits<family>::cb, 1, 2>,
+    PixelPlane<ComponentT, 2, YCbCrTraits<family>::cr, 1, 2>
     >;
 
-  //! Helper type for creating YUV 4:2:0 planar images (horizontal and vertical subsampling)
-  template <typename ComponentT>
-  using YUV420Image = PlanarImage2D<
-    PixelPlane<ComponentT, 2, ImageChannel::Luminance, 1, 1>,   // Y plane (full resolution)
-    PixelPlane<ComponentT, 2, ImageChannel::ChrominanceU, 2, 2>,// U plane (half resolution in both dimensions)
-    PixelPlane<ComponentT, 2, ImageChannel::ChrominanceV, 2, 2> // V plane (half resolution in both dimensions)
+  //! Planar YCbCr 4:2:0 (half chroma resolution both ways) of a given family. HD video is usually
+  //! YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>.
+  template <typename ComponentT, YCbCrFamily family>
+  using YCbCr420Image = PlanarImage2D<
+    PixelPlane<ComponentT, 2, YCbCrTraits<family>::luma, 1, 1>,
+    PixelPlane<ComponentT, 2, YCbCrTraits<family>::cb, 2, 2>,
+    PixelPlane<ComponentT, 2, YCbCrTraits<family>::cr, 2, 2>
     >;
+
+  namespace detail
+  {
+    //! How a family stores Y'CbCr as CompT codes: y = (Y - yOffset) / yScale, c = (C - chromaZero) / cScale.
+    template <typename CompT, YCbCrFamily family>
+    struct YCbCrCoding {
+      static constexpr float unit = float(std::numeric_limits<CompT>::max() + 1.0) / 256.0f;// 1 for 8 bits
+      static constexpr bool limited = YCbCrTraits<family>::limited;
+      static constexpr float yOffset = limited ? 16.0f * unit : 0.0f;
+      static constexpr float yScale = limited ? 219.0f * unit : float(std::numeric_limits<CompT>::max());
+      static constexpr float cScale = limited ? 224.0f * unit : float(std::numeric_limits<CompT>::max());
+      static constexpr float chromaZero = 128.0f * unit;
+    };
+
+    //! Normalised Y'CbCr -> R'G'B' for a family's matrix (row-major 3x3).
+    template <YCbCrFamily family>
+    constexpr std::array<float, 9> ycbcrToRgbMatrix()
+    {
+      using T = YCbCrTraits<family>;
+      const float kg = 1.0f - T::kr - T::kb;
+      return {1.0f, 0.0f, 2.0f * (1.0f - T::kr),
+              1.0f, -2.0f * (1.0f - T::kb) * T::kb / kg, -2.0f * (1.0f - T::kr) * T::kr / kg,
+              1.0f, 2.0f * (1.0f - T::kb), 0.0f};
+    }
+
+    //! Normalised R'G'B' -> Y'CbCr for a family's matrix.
+    template <YCbCrFamily family>
+    constexpr std::array<float, 9> rgbToYcbcrMatrix()
+    {
+      using T = YCbCrTraits<family>;
+      const float kg = 1.0f - T::kr - T::kb;
+      const float sb = 2.0f * (1.0f - T::kb);
+      const float sr = 2.0f * (1.0f - T::kr);
+      return {T::kr, kg, T::kb,
+              -T::kr / sb, -kg / sb, (1.0f - T::kb) / sb,
+              (1.0f - T::kr) / sr, -kg / sr, -T::kb / sr};
+    }
+
+    constexpr std::array<float, 9> multiply(const std::array<float, 9> &a, const std::array<float, 9> &b)
+    {
+      std::array<float, 9> r {};
+      for(int i = 0; i < 3; ++i)
+        for(int j = 0; j < 3; ++j)
+          for(int k = 0; k < 3; ++k)
+            r[std::size_t(i * 3 + j)] += a[std::size_t(i * 3 + k)] * b[std::size_t(k * 3 + j)];
+      return r;
+    }
+
+    template <typename CompT>
+    inline CompT clampCode(float v)
+    {
+      return CompT(std::clamp(v + 0.5f, 0.0f, float(std::numeric_limits<CompT>::max())));
+    }
+  }// namespace detail
+
+  //! @brief Convert a planar YCbCr image between families (matrix and/or range), plane by plane.
+  //! Much faster than the general per-pixel conversion: a range change is one multiply-add per sample, and a
+  //! matrix change converts chroma at chroma resolution (new chroma depends only on the old chroma) and luma
+  //! from each pixel's luma and its chroma sample.
+  //! Both images must have the same subsampling and component type.
+  template <typename CompT, YCbCrFamily dstFamily, YCbCrFamily srcFamily, typename DstPlanarT, typename SrcPlanarT>
+  void convertYCbCrFamily(DstPlanarT &dst, const SrcPlanarT &src)
+  {
+    using S = detail::YCbCrCoding<CompT, srcFamily>;
+    using D = detail::YCbCrCoding<CompT, dstFamily>;
+    // Normalised source to normalised destination; the first column is (1, 0, 0) (grey stays grey).
+    constexpr auto m = detail::multiply(detail::rgbToYcbcrMatrix<dstFamily>(), detail::ycbcrToRgbMatrix<srcFamily>());
+    dst = DstPlanarT(src.range());
+    const auto &srcY = src.template plane<0>().data();
+    const auto &srcCb = src.template plane<1>().data();
+    const auto &srcCr = src.template plane<2>().data();
+    auto &dstY = dst.template plane<0>().data();
+    auto &dstCb = dst.template plane<1>().data();
+    auto &dstCr = dst.template plane<2>().data();
+    using ChromaScale = typename std::remove_cvref_t<decltype(src.template plane<1>())>::scale_type;
+    const int sr = ChromaScale::scale(0);
+    const int sc = ChromaScale::scale(1);
+    // Chroma (row pointers: per-element Array access is slow in debug builds).
+    const int cMin = srcCb.range(1).min();
+    const int cCount = srcCb.range(1).size();
+    for(int r : srcCb.range(0)) {
+      const CompT *sCb = &srcCb[r][cMin];
+      const CompT *sCr = &srcCr[r][cMin];
+      CompT *dCb = &dstCb[r][cMin];
+      CompT *dCr = &dstCr[r][cMin];
+      for(int i = 0; i < cCount; ++i) {
+        const float cb = (float(sCb[i]) - S::chromaZero) / S::cScale;
+        const float cr = (float(sCr[i]) - S::chromaZero) / S::cScale;
+        dCb[i] = detail::clampCode<CompT>(D::chromaZero + D::cScale * (m[4] * cb + m[5] * cr));
+        dCr[i] = detail::clampCode<CompT>(D::chromaZero + D::cScale * (m[7] * cb + m[8] * cr));
+      }
+    }
+    // Luma.
+    const bool sameMatrix = m[1] == 0.0f && m[2] == 0.0f;
+    const int yMin = srcY.range(1).min();
+    const int yCount = srcY.range(1).size();
+    for(int r : srcY.range(0)) {
+      const CompT *sY = &srcY[r][yMin];
+      CompT *dY = &dstY[r][yMin];
+      const CompT *sCb = &srcCb[r / sr][cMin];// row as PlaneScale::masterToPlane maps it
+      const CompT *sCr = &srcCr[r / sr][cMin];
+      for(int i = 0; i < yCount; ++i) {
+        float y = (float(sY[i]) - S::yOffset) / S::yScale;
+        if(!sameMatrix) {
+          const int cc = (yMin + i) / sc - cMin;
+          const float cb = (float(sCb[cc]) - S::chromaZero) / S::cScale;
+          const float cr = (float(sCr[cc]) - S::chromaZero) / S::cScale;
+          y += m[1] * cb + m[2] * cr;
+        }
+        dY[i] = detail::clampCode<CompT>(D::yOffset + D::yScale * y);
+      }
+    }
+  }
+
+  //! YUV 4:4:4 planar image: full range BT.601 YCbCr, RAVL2's default YUV (as JPEG).
+  template <typename ComponentT>
+  using YUV444Image = YCbCr444Image<ComponentT, YCbCrFamily::BT601>;
+
+  //! YUV 4:2:2 planar image: full range BT.601 YCbCr.
+  template <typename ComponentT>
+  using YUV422Image = YCbCr422Image<ComponentT, YCbCrFamily::BT601>;
+
+  //! YUV 4:2:0 planar image: full range BT.601 YCbCr.
+  template <typename ComponentT>
+  using YUV420Image = YCbCr420Image<ComponentT, YCbCrFamily::BT601>;
 
   //! Helper type for creating RGB planar images
   template <typename ComponentT>

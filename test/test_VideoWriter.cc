@@ -220,20 +220,22 @@ namespace Ravl2::Video
       const char *pixelFormat;
       const std::type_info &delivered;
     };
-    // Native types first, then formats that used to be rejected and are now converted.
+    // Native types first, then formats that used to be rejected and are now converted. Planar YCbCr arrives in
+    // the file's family: the writer tags these files limited range BT.601; MJPEG (yuvj) is full range.
+    using YCbCr420L = YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited>;
     const Case cases[] = {
       {"ffv1", "gray", typeid(Array<PixelI8, 2>)},
       {"png", "rgb24", typeid(Array<PixelRGB8, 2>)},
       {"png", "rgba", typeid(Array<PixelRGBA8, 2>)},
-      {"ffv1", "yuv420p", typeid(YUV420Image<uint8_t>)},
+      {"ffv1", "yuv420p", typeid(YCbCr420L)},
       {"mjpeg", "yuvj420p", typeid(YUV420Image<uint8_t>)},// webcam MJPEG: full-range yuvj
-      {"ffv1", "yuv444p", typeid(YUV444Image<uint8_t>)},
+      {"ffv1", "yuv444p", typeid(YCbCr444Image<uint8_t, YCbCrFamily::BT601Limited>)},
       {"ffv1", "gray16le", typeid(Array<PixelI8, 2>)},
       {"ffv1", "gbrp10le", typeid(Array<PixelRGB8, 2>)},
       {"ffv1", "bgra", typeid(Array<PixelRGBA8, 2>)},
       {"ffv1", "yuva420p", typeid(Array<PixelRGBA8, 2>)},
-      {"ffv1", "yuv422p10le", typeid(YUV420Image<uint16_t>)},
-      {"ffv1", "yuv440p", typeid(YUV420Image<uint8_t>)},
+      {"ffv1", "yuv422p10le", typeid(YCbCr420Image<uint16_t, YCbCrFamily::BT601Limited>)},
+      {"ffv1", "yuv440p", typeid(YCbCr420L)},
     };
     // A grey ramp survives every format, including grey and alpha ones.
     Array<PixelRGB8, 2> grey({48, 64});
@@ -278,8 +280,9 @@ namespace Ravl2::Video
 
   TEST_CASE("RAVL2 YUV is full range in video files", "[Video][IO]")
   {
-    // RAVL2 YUV is full range; video files are limited range. Writing then reading must give back the values
-    // written (each direction used to skip the range conversion, so values came back compressed towards grey).
+    // RAVL2's YUV is full range; video files are limited range. Writing then reading as RAVL2 YUV must give back
+    // the values written (each direction used to skip the range conversion, so values came back compressed
+    // towards grey). Read directly, frames come in the file's own family, limited range BT.601.
     YUV420Image<uint8_t> image(IndexRange<2>({32, 32}));
     fill(image.plane<0>().data(), uint8_t(10));
     fill(image.plane<1>().data(), uint8_t(128));
@@ -294,11 +297,72 @@ namespace Ravl2::Video
     auto container = FfmpegMediaContainer::openFile(path.string()).value();
     auto iterator = container->createIterator(std::size_t(0));
     REQUIRE(iterator.isSuccess());
-    auto frame = std::dynamic_pointer_cast<FrameData<YUV420Image<uint8_t>>>(iterator.value()->currentFrame());
+    auto frame = std::dynamic_pointer_cast<FrameData<YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited>>>(iterator.value()->currentFrame());
     REQUIRE(frame);
-    CHECK(std::abs(int(frame->data().plane<0>().data()(5, 5)) - 10) <= 1);
+    CHECK(std::abs(int(frame->data().plane<0>().data()(5, 5)) - 25) <= 1);// 16 + 10 * 219 / 255
     CHECK(std::abs(int(frame->data().plane<1>().data()(5, 5)) - 128) <= 1);
+
+    auto stream = openInputStream<YUV420Image<uint8_t>>(path.string(), defaultLoadFormatHint(false));
+    REQUIRE(stream.valid());
+    auto yuv = stream.get();
+    CHECK(std::abs(int(yuv.plane<0>().data()(5, 5)) - 10) <= 1);
+    CHECK(std::abs(int(yuv.plane<1>().data()(5, 5)) - 128) <= 1);
     std::filesystem::remove(path);
+  }
+
+  TEST_CASE("HD video round trips in BT.709 limited range without a colour pass", "[Video][IO]")
+  {
+    initIO();
+    // An HD frame of one colour, as HD video holds it.
+    PixelYCbCr709L_8 colour;
+    assign(colour, PixelRGB8(200, 120, 30));
+    using HdImage = YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>;
+    HdImage image(IndexRange<2>({720, 1280}));
+    fill(image.plane<0>().data(), colour[0]);
+    fill(image.plane<1>().data(), colour[1]);
+    fill(image.plane<2>().data(), colour[2]);
+    for(const bool fromRavlYuv : {false, true}) {
+      INFO("written as " << (fromRavlYuv ? "RAVL2 YUV with colourMatrix bt709" : "BT.709 limited YCbCr"));
+      const auto path = temporaryVideoPath(".mkv");
+      {
+        nlohmann::json options {{"fps", 25}, {"codec", "ffv1"}, {"pixelFormat", "yuv420p"}};
+        if(fromRavlYuv)
+          options["colourMatrix"] = "bt709";
+        auto writer = FfmpegMediaWriter::open(path.string(), options);
+        REQUIRE(writer.isSuccess());
+        if(fromRavlYuv) {
+          YUV420Image<uint8_t> yuv;
+          convert(yuv, image);
+          REQUIRE(writer.value()->writeVideo(yuv));
+        } else {
+          REQUIRE(writer.value()->writeVideo(image));
+        }
+        REQUIRE(writer.value()->close());
+      }
+      {
+        // Read back in the file's own family: the values written, untouched.
+        auto container = FfmpegMediaContainer::openFile(path.string()).value();
+        auto iterator = container->createIterator(std::size_t(0));
+        REQUIRE(iterator.isSuccess());
+        CHECK(iterator.value()->dataType() == typeid(HdImage));
+        auto frame = std::dynamic_pointer_cast<FrameData<HdImage>>(iterator.value()->currentFrame());
+        REQUIRE(frame);
+        for(int p = 0; p < 3; ++p) {
+          const int value = p == 0 ? frame->data().plane<0>().data()(100, 100) : (p == 1 ? frame->data().plane<1>().data()(50, 50) : frame->data().plane<2>().data()(50, 50));
+          CHECK(std::abs(value - int(colour[unsigned(p)])) <= (fromRavlYuv ? 1 : 0));
+        }
+      }
+      {
+        // As RGB, with the right matrix.
+        auto stream = openInputStream<Array<PixelRGB8, 2>>(path.string(), defaultLoadFormatHint(false));
+        REQUIRE(stream.valid());
+        const auto rgb = stream.get()(360, 640);
+        CHECK(std::abs(int(rgb[0]) - 200) <= 3);
+        CHECK(std::abs(int(rgb[1]) - 120) <= 3);
+        CHECK(std::abs(int(rgb[2]) - 30) <= 3);
+      }
+      std::filesystem::remove(path);
+    }
   }
 
   TEST_CASE("FFmpeg iterators follow the end of stream contract", "[Video][IO]")

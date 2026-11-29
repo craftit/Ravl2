@@ -69,6 +69,7 @@ namespace Ravl2::Video
   {
     // Create a new instance of FfmpegMediaContainer
     auto container = std::make_shared<FfmpegMediaContainer>();
+    container->m_deliverRgb = options.deliverRgb;
 
     // Open the input file
     AVFormatContext* formatContext = nullptr;

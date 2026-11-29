@@ -18,24 +18,25 @@ namespace Ravl2
   }
 
   /*
-   From RGB to YUV, the definition seems to be (by Google consensus)
+   RAVL2's "YUV" is full-range BT.601 YCbCr, as JPEG/JFIF and video use (not analogue PAL YUV, whose
+   U = 0.492 (B-Y), V = 0.877 (R-Y) it used to be, giving wrong colours for every file's YUV):
 
-   Y = 0.299R + 0.587G + 0.114B
-   U = 0.492 (B-Y)
-   V = 0.877 (R-Y)
+   Y  = 0.299 R + 0.587 G + 0.114 B
+   Cb = (B - Y) / 1.772
+   Cr = (R - Y) / 1.402
   */
 
   const Matrix<float, 3, 3> ColorConversion::mImageRGBtoYUVMatrixStd(
-    {{0.2990000000000f, 0.5870000000000f, 0.1140000000000f},
-     {-0.1471080000000f, -0.2888040000000f, 0.4359120000000f},
-     {0.6147770000000f, -0.5147990000000f, -0.0999780000000f}});
+    {{0.299f, 0.587f, 0.114f},
+     {-0.168736f, -0.331264f, 0.5f},
+     {0.5f, -0.418688f, -0.081312f}});
 
-  // So from YUV to RGB should just be the inverse:
+  // And back:
 
   const Matrix<float, 3, 3> ColorConversion::mImageYUVtoRGBMatrix(
-    {{1.0000000000000f, 0.0000000000000f, 1.1402508551881f},
-     {1.0000000000000f, -0.3947313749117f, -0.5808092090311f},
-     {1.0000000000000f, 2.0325203252033f, 0.0000000000000f}});
+    {{1.0f, 0.0f, 1.402f},
+     {1.0f, -0.344136f, -0.714136f},
+     {1.0f, 1.772f, 0.0f}});
 
   const Matrix<float, 3, 3> ColorConversion::mImageRGBtoYUVMatrix = ColorConversion::mImageRGBtoYUVMatrixStd * ((1. / 1.175));
 
@@ -47,7 +48,7 @@ namespace Ravl2
       std::array<int, 256> values {};
       for(int i = 0; i < 256; i++) {
         // U - 128 to get the signed value, then apply coefficient
-        values[static_cast<std::size_t>(i)] = intRound(float(i - 128) * 2.0325203252033f);
+        values[static_cast<std::size_t>(i)] = intRound(float(i - 128) * 1.772f);
       }
       return values;
     }
@@ -57,7 +58,7 @@ namespace Ravl2
       std::array<int, 256> values {};
       for(int i = 0; i < 256; i++) {
         // V - 128 to get the signed value, then apply coefficient
-        values[static_cast<std::size_t>(i)] = intRound(float(i - 128) * 1.1402508551881f);
+        values[static_cast<std::size_t>(i)] = intRound(float(i - 128) * 1.402f);
       }
       return values;
     }
@@ -67,7 +68,7 @@ namespace Ravl2
       std::array<int, 256 * 256> values {};
       for(int u = 0; u < 256; u++) {
         for(int v = 0; v < 256; v++) {
-          values[unsigned(u + 256 * v)] = intRound(float(u - 128) * -0.3947313749117f + float(v - 128) * -0.5808092090311f);
+          values[unsigned(u + 256 * v)] = intRound(float(u - 128) * -0.344136f + float(v - 128) * -0.714136f);
         }
       }
       return values;

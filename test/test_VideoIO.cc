@@ -41,8 +41,8 @@ namespace Ravl2::Video
     const std::string fn = Ravl2::findFileResource("data", "sample-5s.mp4", true);
 
     // The reader used to return the last frame forever once the file ended.
-    // Read the decoder's native type: converting every 1080p frame to RGB is slow in debug builds.
-    using ImageT = Ravl2::YUV420Image<uint8_t>;
+    // Read the decoder's native type, with no colour pass: untagged 1080p is BT.709 limited range.
+    using ImageT = Ravl2::YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>;
     auto inputStream = Ravl2::openInputStream<ImageT>(fn, defaultLoadFormatHint(false));
     REQUIRE(inputStream.valid());
     size_t count = 0;

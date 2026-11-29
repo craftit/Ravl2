@@ -91,7 +91,8 @@ namespace Ravl2
       requires(PixelType::template hasChannels<ImageChannel::Red, ImageChannel::Green, ImageChannel::Blue>())
     constexpr CompT convert(const PixelType &pixel, std::integral_constant<ImageChannel, ImageChannel::ChrominanceU>)
     {
-      return get<ImageChannel::ChrominanceU, CompT>(-0.14713f * pixel.template get<ImageChannel::Red, float>() - 0.28886f * pixel.template get<ImageChannel::Green, float>() + 0.436f * pixel.template get<ImageChannel::Blue, float>());
+      // Cb = (B' - Y') / 1.772 (BT.601)
+      return get<ImageChannel::ChrominanceU, CompT>(-0.168736f * pixel.template get<ImageChannel::Red, float>() - 0.331264f * pixel.template get<ImageChannel::Green, float>() + 0.5f * pixel.template get<ImageChannel::Blue, float>());
     }
 
     // Specialization for ChrominanceV conversion
@@ -99,7 +100,8 @@ namespace Ravl2
       requires(PixelType::template hasChannels<ImageChannel::Red, ImageChannel::Green, ImageChannel::Blue>())
     constexpr CompT convert(const PixelType &pixel, std::integral_constant<ImageChannel, ImageChannel::ChrominanceV>)
     {
-      return get<ImageChannel::ChrominanceV, CompT>(0.615f * pixel.template get<ImageChannel::Red, float>() - 0.51499f * pixel.template get<ImageChannel::Green, float>() - 0.10001f * pixel.template get<ImageChannel::Blue, float>());
+      // Cr = (R' - Y') / 1.402 (BT.601)
+      return get<ImageChannel::ChrominanceV, CompT>(0.5f * pixel.template get<ImageChannel::Red, float>() - 0.418688f * pixel.template get<ImageChannel::Green, float>() - 0.081312f * pixel.template get<ImageChannel::Blue, float>());
     }
 
     // Specialization for recovering Red from YUV
@@ -107,7 +109,7 @@ namespace Ravl2
       requires(PixelType::template hasChannels<ImageChannel::Luminance>()) && (!std::is_same_v<typename PixelType::value_type, uint8_t>)
     constexpr CompT convert(const PixelType &pixel, std::integral_constant<ImageChannel, ImageChannel::Red>)
     {
-      return get<ImageChannel::Red, CompT>(1.0f * pixel.template get<ImageChannel::Luminance, float>() + 1.13983f * pixel.template get<ImageChannel::ChrominanceV, float>());
+      return get<ImageChannel::Red, CompT>(1.0f * pixel.template get<ImageChannel::Luminance, float>() + 1.402f * pixel.template get<ImageChannel::ChrominanceV, float>());
     }
 
     // Specialization for recovering Green from YUV
@@ -115,7 +117,7 @@ namespace Ravl2
       requires(PixelType::template hasChannels<ImageChannel::Luminance>()) && (!std::is_same_v<typename PixelType::value_type, uint8_t>)
     constexpr CompT convert(const PixelType &pixel, std::integral_constant<ImageChannel, ImageChannel::Green>)
     {
-      return get<ImageChannel::Green, CompT>(1.0f * pixel.template get<ImageChannel::Luminance, float>() - 0.39465f * pixel.template get<ImageChannel::ChrominanceU, float>() - 0.58060f * pixel.template get<ImageChannel::ChrominanceV, float>());
+      return get<ImageChannel::Green, CompT>(1.0f * pixel.template get<ImageChannel::Luminance, float>() - 0.344136f * pixel.template get<ImageChannel::ChrominanceU, float>() - 0.714136f * pixel.template get<ImageChannel::ChrominanceV, float>());
     }
 
     // Specialization for recovering Blue from YUV
@@ -123,7 +125,7 @@ namespace Ravl2
       requires(PixelType::template hasChannels<ImageChannel::Luminance>()) && (!std::is_same_v<typename PixelType::value_type, uint8_t>)
     constexpr CompT convert(const PixelType &pixel, std::integral_constant<ImageChannel, ImageChannel::Blue>)
     {
-      return get<ImageChannel::Blue, CompT>(1.0f * pixel.template get<ImageChannel::Luminance, float>() + 2.03211f * pixel.template get<ImageChannel::ChrominanceU, float>());
+      return get<ImageChannel::Blue, CompT>(1.0f * pixel.template get<ImageChannel::Luminance, float>() + 1.772f * pixel.template get<ImageChannel::ChrominanceU, float>());
     }
 
     // If we have Luminance but no ChrominanceU, return default value
@@ -163,6 +165,102 @@ namespace Ravl2
     constexpr CompT convert(const PixelType &pixel, std::integral_constant<ImageChannel, ImageChannel::Luminance>)
     {
       return pixel.template get<ImageChannel::Intensity, CompT>();
+    }
+
+    // ---- The other YCbCr families (BT.709, limited range), through normalised R'G'B'. ----
+
+    //! The YCbCr family of a pixel type, from its luma channel (std::nullopt if it has none).
+    template <typename PixelType>
+    [[nodiscard]] constexpr std::optional<YCbCrFamily> pixelYCbCrFamily()
+    {
+      if constexpr(PixelType::template hasChannel<ImageChannel::LumaBT709>())
+        return YCbCrFamily::BT709;
+      else if constexpr(PixelType::template hasChannel<ImageChannel::LumaBT601Limited>())
+        return YCbCrFamily::BT601Limited;
+      else if constexpr(PixelType::template hasChannel<ImageChannel::LumaBT709Limited>())
+        return YCbCrFamily::BT709Limited;
+      else if constexpr(PixelType::template hasChannel<ImageChannel::Luminance>())
+        return YCbCrFamily::BT601;
+      else
+        return std::nullopt;
+    }
+
+    template <typename PixelType>
+    constexpr bool hasRGB = PixelType::template hasChannels<ImageChannel::Red, ImageChannel::Green, ImageChannel::Blue>();
+
+    //! Normalised R'G'B' (0-1) of a YCbCr pixel of the given family; missing chroma is grey.
+    template <YCbCrFamily family, typename PixelType>
+    [[nodiscard]] constexpr std::array<float, 3> ycbcrToRgb(const PixelType &pixel)
+    {
+      using T = YCbCrTraits<family>;
+      float y = pixel.template get<T::luma, float>();
+      float cb = pixel.template get<T::cb, float>();
+      float cr = pixel.template get<T::cr, float>();
+      if constexpr(T::limited) {
+        // Stored as codes / 255: luma 16-235, chroma 128 +- 112.
+        y = (y * 255.0f - 16.0f) / 219.0f;
+        cb = cb * 255.0f / 224.0f;
+        cr = cr * 255.0f / 224.0f;
+      }
+      const float r = y + 2.0f * (1.0f - T::kr) * cr;
+      const float b = y + 2.0f * (1.0f - T::kb) * cb;
+      const float g = (y - T::kr * r - T::kb * b) / (1.0f - T::kr - T::kb);
+      return {r, g, b};
+    }
+
+    //! A YCbCr family's (luma, cb, cr), in each channel's float scale, for normalised R'G'B'.
+    template <YCbCrFamily family>
+    [[nodiscard]] constexpr std::array<float, 3> rgbToYCbCr(const std::array<float, 3> &rgb)
+    {
+      using T = YCbCrTraits<family>;
+      const float y = T::kr * rgb[0] + (1.0f - T::kr - T::kb) * rgb[1] + T::kb * rgb[2];
+      float cb = (rgb[2] - y) / (2.0f * (1.0f - T::kb));
+      float cr = (rgb[0] - y) / (2.0f * (1.0f - T::kr));
+      if constexpr(T::limited) {
+        cb = cb * 224.0f / 255.0f;
+        cr = cr * 224.0f / 255.0f;
+        return {(16.0f + 219.0f * y) / 255.0f, cb, cr};
+      }
+      return {y, cb, cr};
+    }
+
+    //! Normalised R'G'B' of any pixel with RGB channels or a YCbCr family.
+    template <typename PixelType>
+    [[nodiscard]] constexpr std::array<float, 3> toNormalisedRgb(const PixelType &pixel)
+    {
+      if constexpr(hasRGB<PixelType>) {
+        return {pixel.template get<ImageChannel::Red, float>(), pixel.template get<ImageChannel::Green, float>(), pixel.template get<ImageChannel::Blue, float>()};
+      } else {
+        return ycbcrToRgb<*pixelYCbCrFamily<PixelType>()>(pixel);
+      }
+    }
+
+    // R, G or B from a pixel of a YCbCr family other than BT.601 (BT.601 has the tuned overloads above).
+    template <typename CompT, typename PixelType, ImageChannel channel>
+      requires(channel == ImageChannel::Red || channel == ImageChannel::Green || channel == ImageChannel::Blue)
+              && (!PixelType::template hasChannel<channel>()) && (pixelYCbCrFamily<PixelType>().has_value())
+              && (pixelYCbCrFamily<PixelType>() != std::optional<YCbCrFamily>(YCbCrFamily::BT601))
+    constexpr CompT convert(const PixelType &pixel, std::integral_constant<ImageChannel, channel>)
+    {
+      const auto rgb = ycbcrToRgb<*pixelYCbCrFamily<PixelType>()>(pixel);
+      constexpr std::size_t index = channel == ImageChannel::Red ? 0 : (channel == ImageChannel::Green ? 1 : 2);
+      return get<channel, CompT>(rgb[index]);
+    }
+
+    // A channel of one YCbCr family from RGB or from a pixel of another family. (BT.601 from RGB has its own
+    // overloads above.)
+    template <typename CompT, typename PixelType, ImageChannel channel>
+      requires(ycbcrFamilyOf(channel).has_value()) && (!PixelType::template hasChannel<channel>())
+              && ((ycbcrFamilyOf(channel) != std::optional<YCbCrFamily>(YCbCrFamily::BT601) && (hasRGB<PixelType> || pixelYCbCrFamily<PixelType>().has_value()))
+                  || (ycbcrFamilyOf(channel) == std::optional<YCbCrFamily>(YCbCrFamily::BT601) && !hasRGB<PixelType>
+                      && pixelYCbCrFamily<PixelType>().has_value() && pixelYCbCrFamily<PixelType>() != std::optional<YCbCrFamily>(YCbCrFamily::BT601)))
+    constexpr CompT convert(const PixelType &pixel, std::integral_constant<ImageChannel, channel>)
+    {
+      constexpr YCbCrFamily family = *ycbcrFamilyOf(channel);
+      using T = YCbCrTraits<family>;
+      const auto ycc = rgbToYCbCr<family>(toNormalisedRgb(pixel));
+      constexpr std::size_t index = channel == T::luma ? 0 : (channel == T::cb ? 1 : 2);
+      return get<channel, CompT>(ycc[index]);
     }
 
     // Just change datatype as needed

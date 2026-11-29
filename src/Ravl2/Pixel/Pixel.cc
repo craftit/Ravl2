@@ -37,6 +37,15 @@ namespace Ravl2
       case ImageChannel::Depth: return "Depth";
       case ImageChannel::Signal: return "Signal";
       case ImageChannel::Unused: return "Unused";
+      case ImageChannel::LumaBT709: return "LumaBT709";
+      case ImageChannel::ChromaCbBT709: return "ChromaCbBT709";
+      case ImageChannel::ChromaCrBT709: return "ChromaCrBT709";
+      case ImageChannel::LumaBT601Limited: return "LumaBT601Limited";
+      case ImageChannel::ChromaCbBT601Limited: return "ChromaCbBT601Limited";
+      case ImageChannel::ChromaCrBT601Limited: return "ChromaCrBT601Limited";
+      case ImageChannel::LumaBT709Limited: return "LumaBT709Limited";
+      case ImageChannel::ChromaCbBT709Limited: return "ChromaCbBT709Limited";
+      case ImageChannel::ChromaCrBT709Limited: return "ChromaCrBT709Limited";
     }
     return "Unknown";
   }
@@ -84,6 +93,24 @@ namespace Ravl2
       channel = ImageChannel::Depth;
     else if(str == "Signal")
       channel = ImageChannel::Signal;
+    else if(str == "LumaBT709")
+      channel = ImageChannel::LumaBT709;
+    else if(str == "ChromaCbBT709")
+      channel = ImageChannel::ChromaCbBT709;
+    else if(str == "ChromaCrBT709")
+      channel = ImageChannel::ChromaCrBT709;
+    else if(str == "LumaBT601Limited")
+      channel = ImageChannel::LumaBT601Limited;
+    else if(str == "ChromaCbBT601Limited")
+      channel = ImageChannel::ChromaCbBT601Limited;
+    else if(str == "ChromaCrBT601Limited")
+      channel = ImageChannel::ChromaCrBT601Limited;
+    else if(str == "LumaBT709Limited")
+      channel = ImageChannel::LumaBT709Limited;
+    else if(str == "ChromaCbBT709Limited")
+      channel = ImageChannel::ChromaCbBT709Limited;
+    else if(str == "ChromaCrBT709Limited")
+      channel = ImageChannel::ChromaCrBT709Limited;
     // else if(str == "Unused") channel = ImageChannel::Unused;
     else
       channel = ImageChannel::Unused;

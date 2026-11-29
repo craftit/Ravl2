@@ -166,8 +166,9 @@ files.
 ## What you get
 
 **Frame types.** Any image type there's a conversion to. The device's frames are decoded (MJPEG) or converted
-(YUYV, NV12, ...), so `Array<PixelRGB8, 2>` works whatever the camera's format. YUV is full range, RAVL2's
-convention; video is usually limited range and is expanded on the way in.
+(YUYV, NV12, ...), so `Array<PixelRGB8, 2>` works whatever the camera's format. Planar YCbCr comes in the
+device's own family (see "Colour" in `ReadMe.md`); packed YUYV/UYVY is RAVL2's full range BT.601, so
+limited range frames are expanded on the way in.
 
 **Timestamps.** Ask for `Video::TimedImage<ImageT>` instead of the bare image, and each element carries its
 frame's time and id:

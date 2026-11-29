@@ -133,10 +133,23 @@ namespace Ravl2::Video
         SPDLOG_INFO("FFmpeg: Building video plan for iterator type {} ",Ravl2::typeName(iterator->dataType()));
       }
       // Every type the FFmpeg iterator can deliver (see planVideo() in FfmpegMultiStreamIterator.cc).
+      // Planar YCbCr comes in the file's family (matrix and range).
       if (auto p = makePlanForType<YUV420Image<uint8_t>>(ctx, container, iterator, latestOnly)) return p;
+      if (auto p = makePlanForType<YCbCr420Image<uint8_t, YCbCrFamily::BT709>>(ctx, container, iterator, latestOnly)) return p;
+      if (auto p = makePlanForType<YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited>>(ctx, container, iterator, latestOnly)) return p;
+      if (auto p = makePlanForType<YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>>(ctx, container, iterator, latestOnly)) return p;
       if (auto p = makePlanForType<YUV420Image<uint16_t>>(ctx, container, iterator, latestOnly)) return p;
+      if (auto p = makePlanForType<YCbCr420Image<uint16_t, YCbCrFamily::BT709>>(ctx, container, iterator, latestOnly)) return p;
+      if (auto p = makePlanForType<YCbCr420Image<uint16_t, YCbCrFamily::BT601Limited>>(ctx, container, iterator, latestOnly)) return p;
+      if (auto p = makePlanForType<YCbCr420Image<uint16_t, YCbCrFamily::BT709Limited>>(ctx, container, iterator, latestOnly)) return p;
       if (auto p = makePlanForType<YUV422Image<uint8_t>>(ctx, container, iterator, latestOnly)) return p;
+      if (auto p = makePlanForType<YCbCr422Image<uint8_t, YCbCrFamily::BT709>>(ctx, container, iterator, latestOnly)) return p;
+      if (auto p = makePlanForType<YCbCr422Image<uint8_t, YCbCrFamily::BT601Limited>>(ctx, container, iterator, latestOnly)) return p;
+      if (auto p = makePlanForType<YCbCr422Image<uint8_t, YCbCrFamily::BT709Limited>>(ctx, container, iterator, latestOnly)) return p;
       if (auto p = makePlanForType<YUV444Image<uint8_t>>(ctx, container, iterator, latestOnly)) return p;
+      if (auto p = makePlanForType<YCbCr444Image<uint8_t, YCbCrFamily::BT709>>(ctx, container, iterator, latestOnly)) return p;
+      if (auto p = makePlanForType<YCbCr444Image<uint8_t, YCbCrFamily::BT601Limited>>(ctx, container, iterator, latestOnly)) return p;
+      if (auto p = makePlanForType<YCbCr444Image<uint8_t, YCbCrFamily::BT709Limited>>(ctx, container, iterator, latestOnly)) return p;
       if (auto p = makePlanForType<Array<PixelRGB8,2>>(ctx, container, iterator, latestOnly)) return p;
       if (auto p = makePlanForType<Array<PixelRGBA8,2>>(ctx, container, iterator, latestOnly)) return p;
       if (auto p = makePlanForType<Array<PixelYUYV8,2>>(ctx, container, iterator, latestOnly)) return p;
@@ -174,6 +187,13 @@ namespace Ravl2::Video
             fileOptions.hardwareDecode = value.get<std::string>() == "auto";
           else
             throw std::invalid_argument("Load hint 'hwDecode' must be \"auto\" or \"none\"");
+        }
+        // Asked for RGB8 (or timestamped RGB8): let swscale convert, in one SIMD pass with the file's matrix,
+        // rather than delivering YCbCr for RAVL2 to convert pixel by pixel.
+        {
+          const auto *timed = findTimedImageType(ctx.mTargetType);
+          const std::type_info &image = timed ? *timed->image : ctx.mTargetType;
+          fileOptions.deliverRgb = image == typeid(Array<PixelRGB8, 2>);
         }
         auto openRes = FfmpegMediaContainer::openFile(ctx.mFilename, fileOptions);
         if (!openRes.isSuccess())

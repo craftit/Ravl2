@@ -64,17 +64,23 @@ namespace Ravl2::Video
       }
     }
 
-    //! Make the writer's converter from 'source' to the encoder's format, reusing it while neither changes.
-    //! RAVL2 images are full range (RGB, and YUV by RAVL2's convention); YUV output is the standard limited range
-    //! BT.601. (The range used to be left to swscale, so RAVL2 YUV was written as if already limited range.)
+    //! Make the writer's converter from 'source' to the encoder's format, reusing it while nothing changes.
+    //! The source is full range unless 'sourceFullRange' is false (a limited range YCbCr family), in
+    //! 'sourceBt709' if YCbCr; YUV output is limited range (full for yuvj*) in the stream's matrix. (The range
+    //! used to be left to swscale, so RAVL2 YUV was written as if already limited range.)
     template <typename ImplT>
-    SwsContext *videoConverter(ImplT &impl, int width, int height, AVPixelFormat source)
+    SwsContext *videoConverter(ImplT &impl, int width, int height, AVPixelFormat source, bool sourceFullRange = true,
+                               bool sourceBt709 = false)
     {
       const AVPixelFormat output = impl.videoCodec->pix_fmt;
-      if(!impl.videoScaler || impl.videoScalerSource != source) {
-        const int *bt601 = sws_getCoefficients(SWS_CS_DEFAULT);
-        impl.videoScaler = makeSwsConverter(width, height, source, output, true, !outputIsLimitedRange(output), bt601, bt601);
+      const int sourceKey = int(sourceFullRange) | (int(sourceBt709) << 1);
+      if(!impl.videoScaler || impl.videoScalerSource != source || impl.videoScalerSourceKey != sourceKey) {
+        const int *sourceCoefficients = sws_getCoefficients(sourceBt709 ? SWS_CS_ITU709 : SWS_CS_DEFAULT);
+        const int *outputCoefficients = sws_getCoefficients(impl.outputBt709 ? SWS_CS_ITU709 : SWS_CS_DEFAULT);
+        impl.videoScaler = makeSwsConverter(width, height, source, output, sourceFullRange, !outputIsLimitedRange(output),
+                                            sourceCoefficients, outputCoefficients);
         impl.videoScalerSource = impl.videoScaler ? source : AV_PIX_FMT_NONE;
+        impl.videoScalerSourceKey = sourceKey;
       }
       return impl.videoScaler.get();
     }
@@ -274,6 +280,9 @@ namespace Ravl2::Video
     AVFramePtr videoFrame;
     SwsContextPtr videoScaler;
     AVPixelFormat videoScalerSource = AV_PIX_FMT_NONE; //!< Input format videoScaler converts from.
+    int videoScalerSourceKey = 0;                      //!< ... and its range and matrix (see videoConverter).
+    std::optional<bool> requestedBt709;                //!< "colourMatrix" option; unset to follow the first frame
+    bool outputBt709 = false;                          //!< YCbCr output matrix: BT.709, else BT.601
     const AVCodec *audioEncoder = nullptr;
     AVCodecContextPtr audioCodec;
     AVStream *audioStream = nullptr;
@@ -409,10 +418,13 @@ namespace Ravl2::Video
       return ok;
     }
 
-    bool initializeVideo(FfmpegMediaWriter::Impl &impl, int width, int height)
+    //! 'sourceBt709': the first frame is YCbCr in BT.709, which the output then uses unless the "colourMatrix"
+    //! option says otherwise (other input is written BT.601).
+    bool initializeVideo(FfmpegMediaWriter::Impl &impl, int width, int height, bool sourceBt709 = false)
     {
       if(impl.videoInitialized)
         return width == impl.videoWidth && height == impl.videoHeight;
+      impl.outputBt709 = impl.requestedBt709.value_or(sourceBt709);
       if(width <= 0 || height <= 0) {
         SPDLOG_ERROR("FFmpeg cannot encode invalid image dimensions {}x{}", width, height);
         return false;
@@ -443,10 +455,14 @@ namespace Ravl2::Video
                                    ? requested
                                    : firstSupportedPixelFormat(impl.videoEncoder, impl.videoCodec.get());
       if(outputIsYuv(impl.videoCodec->pix_fmt)) {
-        // BT.601, limited range (or full for yuvj*/MJPEG, which used to be written limited and read back as full),
-        // as videoConverter() produces, tagged so players don't guess.
+        // Limited range (or full for yuvj*/MJPEG, which used to be written limited and read back as full) in the
+        // output matrix, as videoConverter() produces, tagged so players don't guess.
         impl.videoCodec->color_range = outputIsLimitedRange(impl.videoCodec->pix_fmt) ? AVCOL_RANGE_MPEG : AVCOL_RANGE_JPEG;
-        impl.videoCodec->colorspace = AVCOL_SPC_SMPTE170M;
+        impl.videoCodec->colorspace = impl.outputBt709 ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
+        if(impl.outputBt709) {
+          impl.videoCodec->color_primaries = AVCOL_PRI_BT709;
+          impl.videoCodec->color_trc = AVCOL_TRC_BT709;
+        }
       }
       if(impl.videoCodec->pix_fmt == AV_PIX_FMT_YUV420P && ((width & 1) != 0 || (height & 1) != 0)) {
         SPDLOG_ERROR("FFmpeg yuv420p encoding requires even dimensions; got {}x{}", width, height);
@@ -728,6 +744,17 @@ namespace Ravl2::Video
       impl->videoBitrate = impl->options.value("bitrate", int64_t {0});
       impl->preset = impl->options.value("preset", std::string("medium"));
       impl->pixelFormatName = impl->options.value("pixelFormat", std::string("yuv420p"));
+      if(impl->options.contains("colourMatrix")) {
+        const std::string matrix = impl->options.value("colourMatrix", std::string());
+        if(matrix == "bt709")
+          impl->requestedBt709 = true;
+        else if(matrix == "bt601")
+          impl->requestedBt709 = false;
+        else {
+          SPDLOG_ERROR("Invalid colourMatrix '{}'; expected 'bt601' or 'bt709'", matrix);
+          return VideoResult<std::shared_ptr<FfmpegMediaWriter>>(VideoErrorCode::InvalidArgument);
+        }
+      }
       impl->gopSize = impl->options.value("gop", 0);
       impl->audioExpected = isAudioEnabled(impl->options);
       if(!std::isfinite(impl->fps) || impl->fps <= 0.0 || impl->fps > 1000.0) {
@@ -823,10 +850,13 @@ namespace Ravl2::Video
     return encodeFrame(*mImpl, mImpl->videoCodec.get(), mImpl->videoStream, mImpl->videoFrame.get());
   }
 
-  bool FfmpegMediaWriter::writePlanar420(const YUV420Image<uint8_t> &image, std::optional<MediaTime> timestamp)
+  template <YCbCrFamily family>
+  bool FfmpegMediaWriter::writePlanar420(const YCbCr420Image<uint8_t, family> &image, std::optional<MediaTime> timestamp)
   {
     if(!mImpl || mImpl->closed)
       return false;
+    constexpr bool bt709 = family == YCbCrFamily::BT709 || family == YCbCrFamily::BT709Limited;
+    constexpr bool sourceFullRange = family == YCbCrFamily::BT601 || family == YCbCrFamily::BT709;
     const auto fullRange = image.range();
     const auto dimensions = fullRange.size();
     const int height = dimensions[0];
@@ -835,12 +865,22 @@ namespace Ravl2::Video
       SPDLOG_ERROR("YUV420 video dimensions must be even; got {}x{}", width, height);
       return false;
     }
-    auto y = planePixels(image.plane<0>().data());
-    auto u = planePixels(image.plane<1>().data());
-    auto v = planePixels(image.plane<2>().data());
-    if(!initializeVideo(*mImpl, width, height) || av_frame_make_writable(mImpl->videoFrame.get()) < 0)
+    if(!initializeVideo(*mImpl, width, height, bt709))
       return false;
-    if(videoConverter(*mImpl, width, height, AV_PIX_FMT_YUV420P) == nullptr) {
+    if(mImpl->outputBt709 != bt709) {
+      // swscale can't change a YCbCr image's matrix: convert to the output's in RAVL2, keeping the range.
+      constexpr YCbCrFamily other = bt709 ? (sourceFullRange ? YCbCrFamily::BT601 : YCbCrFamily::BT601Limited)
+                                          : (sourceFullRange ? YCbCrFamily::BT709 : YCbCrFamily::BT709Limited);
+      YCbCr420Image<uint8_t, other> converted;
+      convertYCbCrFamily<uint8_t, other, family>(converted, image);
+      return writePlanar420<other>(converted, timestamp);
+    }
+    auto y = planePixels(image.template plane<0>().data());
+    auto u = planePixels(image.template plane<1>().data());
+    auto v = planePixels(image.template plane<2>().data());
+    if(av_frame_make_writable(mImpl->videoFrame.get()) < 0)
+      return false;
+    if(videoConverter(*mImpl, width, height, AV_PIX_FMT_YUV420P, sourceFullRange, bt709) == nullptr) {
       SPDLOG_ERROR("FFmpeg could not create a pixel format converter");
       return false;
     }
@@ -856,7 +896,22 @@ namespace Ravl2::Video
 
   bool FfmpegMediaWriter::writeVideo(const YUV420Image<uint8_t> &image, std::optional<MediaTime> timestamp)
   {
-    return writePlanar420(image, timestamp);
+    return writePlanar420<YCbCrFamily::BT601>(image, timestamp);
+  }
+
+  bool FfmpegMediaWriter::writeVideo(const YCbCr420Image<uint8_t, YCbCrFamily::BT709> &image, std::optional<MediaTime> timestamp)
+  {
+    return writePlanar420<YCbCrFamily::BT709>(image, timestamp);
+  }
+
+  bool FfmpegMediaWriter::writeVideo(const YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited> &image, std::optional<MediaTime> timestamp)
+  {
+    return writePlanar420<YCbCrFamily::BT601Limited>(image, timestamp);
+  }
+
+  bool FfmpegMediaWriter::writeVideo(const YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited> &image, std::optional<MediaTime> timestamp)
+  {
+    return writePlanar420<YCbCrFamily::BT709Limited>(image, timestamp);
   }
 
   bool FfmpegMediaWriter::writeAudioFloat(const Array<float, 2> &audio, std::optional<MediaTime> timestamp)
@@ -913,6 +968,12 @@ namespace Ravl2::Video
       return writeVideo(std::any_cast<const Array<PixelBGR8, 2> &>(data), timestamp);
     if(frame.dataType() == typeid(YUV420Image<uint8_t>))
       return writeVideo(std::any_cast<const YUV420Image<uint8_t> &>(data), timestamp);
+    if(frame.dataType() == typeid(YCbCr420Image<uint8_t, YCbCrFamily::BT709>))
+      return writeVideo(std::any_cast<const YCbCr420Image<uint8_t, YCbCrFamily::BT709> &>(data), timestamp);
+    if(frame.dataType() == typeid(YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited>))
+      return writeVideo(std::any_cast<const YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited> &>(data), timestamp);
+    if(frame.dataType() == typeid(YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>))
+      return writeVideo(std::any_cast<const YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited> &>(data), timestamp);
     if(frame.dataType() == typeid(AudioChunk<float>))
       return writeAudio(std::any_cast<const AudioChunk<float> &>(data), timestamp);
     if(frame.dataType() == typeid(AudioChunk<int16_t>))

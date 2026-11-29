@@ -43,8 +43,13 @@ namespace Ravl2::Video
     //! Write a BGR8 image at the supplied media timestamp or configured frame rate.
     [[nodiscard]] bool writeVideo(const Array<PixelBGR8, 2> &image, std::optional<MediaTime> timestamp = std::nullopt);
 
-    //! Write a planar YUV420 image at the supplied media timestamp or configured frame rate.
+    //! Write a planar YCbCr 4:2:0 image (RAVL2's YUV420Image, or another family) at the supplied media timestamp
+    //! or configured frame rate. Frames already in the output's matrix and range (e.g. HD video read as
+    //! YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited> and written as yuv420p) are written without a colour pass.
     [[nodiscard]] bool writeVideo(const YUV420Image<uint8_t> &image, std::optional<MediaTime> timestamp = std::nullopt);
+    [[nodiscard]] bool writeVideo(const YCbCr420Image<uint8_t, YCbCrFamily::BT709> &image, std::optional<MediaTime> timestamp = std::nullopt);
+    [[nodiscard]] bool writeVideo(const YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited> &image, std::optional<MediaTime> timestamp = std::nullopt);
+    [[nodiscard]] bool writeVideo(const YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited> &image, std::optional<MediaTime> timestamp = std::nullopt);
 
     //! Write a timestamped frame. Supported image and audio payloads are documented in Video/ReadMe.md.
     [[nodiscard]] bool writeFrame(const Frame &frame);
@@ -71,7 +76,8 @@ namespace Ravl2::Video
     [[nodiscard]] bool writeAudioInt16(const Array<int16_t, 2> &audio, std::optional<MediaTime> timestamp);
     [[nodiscard]] bool writePacked(const uint8_t *data, int width, int height, int lineSize, int pixelFormat,
                                   std::optional<MediaTime> timestamp);
-    [[nodiscard]] bool writePlanar420(const YUV420Image<uint8_t> &image, std::optional<MediaTime> timestamp);
+    template <YCbCrFamily family>
+    [[nodiscard]] bool writePlanar420(const YCbCr420Image<uint8_t, family> &image, std::optional<MediaTime> timestamp);
 
     std::unique_ptr<Impl> mImpl;
   };

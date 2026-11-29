@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <optional>
 #include <limits>
 #include <numeric>
 #include <array>
@@ -61,9 +62,9 @@ namespace Ravl2
     Green,
     Blue,
     Alpha,
-    Luminance,
-    ChrominanceU,//!< For uint8_t images the value is +128
-    ChrominanceV,//!< For uint8_t images the value is +128
+    Luminance,   //!< Y' of full-range BT.601 YCbCr (JPEG/JFIF), the YCbCr family RAVL2's "YUV" types use
+    ChrominanceU,//!< Cb of full-range BT.601 YCbCr: 0.564 (B' - Y'). For uint8_t images the value is +128
+    ChrominanceV,//!< Cr of full-range BT.601 YCbCr: 0.713 (R' - Y'). For uint8_t images the value is +128
     Luminance2,  //!< In YUV 4:2:2, this is the second luma value
     Hue,
     Saturation,
@@ -73,8 +74,96 @@ namespace Ravl2
     Label,
     Depth,
     Signal,
-    Unused
+    Unused,
+    // Other YCbCr families (see YCbCrFamily). The values are stored as in the file: for the limited range
+    // ones, uint8_t luma is 16-235 and chroma 16-240 (128 is zero); uint16_t holds the 8-bit codes times 256.
+    // As float, every family uses the same scale as uint8_t / 255 (chroma centred on 0).
+    LumaBT709,
+    ChromaCbBT709,
+    ChromaCrBT709,
+    LumaBT601Limited,
+    ChromaCbBT601Limited,
+    ChromaCrBT601Limited,
+    LumaBT709Limited,
+    ChromaCbBT709Limited,
+    ChromaCrBT709Limited
   };
+
+  //! A YCbCr encoding: its matrix (BT.601 for SD and JPEG, BT.709 for HD) and range (full 0-255, or the
+  //! limited 16-235 that video usually uses). The type of a pixel or image says which it is, so converting
+  //! it to RGB is always done right, and video can be delivered as decoded without a colour pass.
+  enum class YCbCrFamily
+  {
+    BT601,       //!< Full range BT.601 (JPEG/JFIF): Luminance, ChrominanceU, ChrominanceV
+    BT709,       //!< Full range BT.709
+    BT601Limited,//!< Limited range BT.601 (SD video)
+    BT709Limited //!< Limited range BT.709 (HD video)
+  };
+
+  //! The channels and constants of a YCbCr family.
+  template <YCbCrFamily family>
+  struct YCbCrTraits;
+
+  template <>
+  struct YCbCrTraits<YCbCrFamily::BT601> {
+    static constexpr ImageChannel luma = ImageChannel::Luminance, cb = ImageChannel::ChrominanceU, cr = ImageChannel::ChrominanceV;
+    static constexpr float kr = 0.299f, kb = 0.114f;
+    static constexpr bool limited = false;
+  };
+  template <>
+  struct YCbCrTraits<YCbCrFamily::BT709> {
+    static constexpr ImageChannel luma = ImageChannel::LumaBT709, cb = ImageChannel::ChromaCbBT709, cr = ImageChannel::ChromaCrBT709;
+    static constexpr float kr = 0.2126f, kb = 0.0722f;
+    static constexpr bool limited = false;
+  };
+  template <>
+  struct YCbCrTraits<YCbCrFamily::BT601Limited> {
+    static constexpr ImageChannel luma = ImageChannel::LumaBT601Limited, cb = ImageChannel::ChromaCbBT601Limited, cr = ImageChannel::ChromaCrBT601Limited;
+    static constexpr float kr = 0.299f, kb = 0.114f;
+    static constexpr bool limited = true;
+  };
+  template <>
+  struct YCbCrTraits<YCbCrFamily::BT709Limited> {
+    static constexpr ImageChannel luma = ImageChannel::LumaBT709Limited, cb = ImageChannel::ChromaCbBT709Limited, cr = ImageChannel::ChromaCrBT709Limited;
+    static constexpr float kr = 0.2126f, kb = 0.0722f;
+    static constexpr bool limited = true;
+  };
+
+  //! The YCbCr family a channel belongs to, if any.
+  [[nodiscard]] constexpr std::optional<YCbCrFamily> ycbcrFamilyOf(ImageChannel channel)
+  {
+    switch(channel) {
+      case ImageChannel::Luminance:
+      case ImageChannel::ChrominanceU:
+      case ImageChannel::ChrominanceV: return YCbCrFamily::BT601;
+      case ImageChannel::LumaBT709:
+      case ImageChannel::ChromaCbBT709:
+      case ImageChannel::ChromaCrBT709: return YCbCrFamily::BT709;
+      case ImageChannel::LumaBT601Limited:
+      case ImageChannel::ChromaCbBT601Limited:
+      case ImageChannel::ChromaCrBT601Limited: return YCbCrFamily::BT601Limited;
+      case ImageChannel::LumaBT709Limited:
+      case ImageChannel::ChromaCbBT709Limited:
+      case ImageChannel::ChromaCrBT709Limited: return YCbCrFamily::BT709Limited;
+      default: return std::nullopt;
+    }
+  }
+
+  //! True for the chroma channels of every YCbCr family (stored offset by half the range in integers).
+  [[nodiscard]] constexpr bool isChromaChannel(ImageChannel channel)
+  {
+    switch(channel) {
+      case ImageChannel::ChrominanceU:
+      case ImageChannel::ChrominanceV:
+      case ImageChannel::ChromaCbBT709:
+      case ImageChannel::ChromaCrBT709:
+      case ImageChannel::ChromaCbBT601Limited:
+      case ImageChannel::ChromaCrBT601Limited:
+      case ImageChannel::ChromaCbBT709Limited:
+      case ImageChannel::ChromaCrBT709Limited: return true;
+      default: return false;
+    }
+  }
 
   void initPixel();
 
@@ -88,7 +177,7 @@ namespace Ravl2
   template <ImageChannel channel>
   struct PixelChannelTraits {
     static constexpr bool isRGB = (channel == ImageChannel::Red || channel == ImageChannel::Green || channel == ImageChannel::Blue || channel == ImageChannel::Alpha);
-    static constexpr bool isYUV = (channel == ImageChannel::Luminance || channel == ImageChannel::ChrominanceU || channel == ImageChannel::ChrominanceV);
+    static constexpr bool isYUV = ycbcrFamilyOf(channel).has_value();
     static constexpr bool isHSV = (channel == ImageChannel::Hue || channel == ImageChannel::Saturation || channel == ImageChannel::Value);
     static constexpr bool isHSL = (channel == ImageChannel::Hue || channel == ImageChannel::Saturation || channel == ImageChannel::Lightness);
 
@@ -110,7 +199,7 @@ namespace Ravl2
 
   //! Deal with floating point chroma types
   template <typename DataT, ImageChannel channel>
-    requires(std::is_floating_point_v<DataT> && (channel == ImageChannel::ChrominanceU || channel == ImageChannel::ChrominanceV))
+    requires(std::is_floating_point_v<DataT> && isChromaChannel(channel))
   struct PixelTypeTraits<DataT, channel> {
     using value_type = DataT;
     static constexpr bool isNormalized = PixelChannelTraits<channel>::isNormalized;
@@ -134,7 +223,7 @@ namespace Ravl2
 
   //! Deal with unsigned integer chroma types
   template <typename DataT, ImageChannel channel>
-    requires(std::is_integral_v<DataT> && std::is_unsigned_v<DataT> && (channel == ImageChannel::ChrominanceU || channel == ImageChannel::ChrominanceV))
+    requires(std::is_integral_v<DataT> && std::is_unsigned_v<DataT> && isChromaChannel(channel))
   struct PixelTypeTraits<DataT, channel> {
     using value_type = DataT;
     static constexpr bool isNormalized = PixelChannelTraits<channel>::isNormalized;
@@ -299,7 +388,7 @@ namespace Ravl2
       } else if constexpr(channel == ImageChannel::Alpha) {
         // If we don't the alpha channel then return the default value.
         return PixelTypeTraits<TargetTypeT, channel>::max;
-      } else if constexpr(channel == ImageChannel::ChrominanceU || channel == ImageChannel::ChrominanceV) {
+      } else if constexpr(isChromaChannel(channel)) {
         // Chroma channels have a default value of grey
         return PixelTypeTraits<TargetTypeT, channel>::defaultValue;
       } else {
@@ -390,6 +479,16 @@ namespace Ravl2
   using PixelYUV32F = Pixel<float, ImageChannel::Luminance, ImageChannel::ChrominanceU, ImageChannel::ChrominanceV>;
   using PixelYUYV8 = Pixel<uint8_t, ImageChannel::Luminance, ImageChannel::ChrominanceU, ImageChannel::Luminance2, ImageChannel::ChrominanceV>;
   using PixelUYVY8 = Pixel<uint8_t, ImageChannel::ChrominanceU, ImageChannel::Luminance, ImageChannel::ChrominanceV, ImageChannel::Luminance2>;
+
+  //! A YCbCr pixel of a given family (PixelYUV8 is PixelYCbCr<uint8_t, YCbCrFamily::BT601>).
+  template <typename CompT, YCbCrFamily family>
+  using PixelYCbCr = Pixel<CompT, YCbCrTraits<family>::luma, YCbCrTraits<family>::cb, YCbCrTraits<family>::cr>;
+  using PixelYCbCr709_8 = PixelYCbCr<uint8_t, YCbCrFamily::BT709>;
+  using PixelYCbCr601L_8 = PixelYCbCr<uint8_t, YCbCrFamily::BT601Limited>;
+  using PixelYCbCr709L_8 = PixelYCbCr<uint8_t, YCbCrFamily::BT709Limited>;
+  using PixelYCbCr709_16 = PixelYCbCr<uint16_t, YCbCrFamily::BT709>;
+  using PixelYCbCr601L_16 = PixelYCbCr<uint16_t, YCbCrFamily::BT601Limited>;
+  using PixelYCbCr709L_16 = PixelYCbCr<uint16_t, YCbCrFamily::BT709Limited>;
 
   // Let the compiler know there's instantiations of the template
   extern template class Pixel<uint8_t, ImageChannel::Red, ImageChannel::Green, ImageChannel::Blue>;

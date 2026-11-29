@@ -54,6 +54,9 @@ namespace Ravl2::Video
       //! Try NVIDIA hardware decoding (NVDEC) for H.264 and HEVC, falling back to software if it can't open.
       //! Off gives software decoding only, e.g. to keep GPU decode sessions free or avoid the CUDA driver.
       bool hardwareDecode = true;
+      //! Deliver video as Array<PixelRGB8, 2>, converted by swscale in the file's own matrix and range (one
+      //! SIMD pass). RavlIO sets this when RGB8 is asked for. Off: video comes in its own layout and YCbCr family.
+      bool deliverRgb = false;
     };
 
     //! Open a media file with options. Through RavlIO: the load hint "hwDecode": "auto" (default) or "none".
@@ -151,12 +154,16 @@ namespace Ravl2::Video
     std::map<std::string, std::string> m_metadata;
 
     bool m_isLiveDevice = false;  //!< Opened with openDevice(): no read-ahead, non-blocking reads
+    bool m_deliverRgb = false;    //!< FileOptions::deliverRgb
     float m_readTimeout = 5.0f;   //!< Live devices: seconds without a frame before a read fails
     bool m_deviceStalled = false; //!< A read timed out: later reads fail at once rather than wait again
 
   public:
     //! True for a container opened from a capture device (openDevice()).
     [[nodiscard]] bool isLiveDevice() const { return m_isLiveDevice; }
+
+    //! Video is delivered as RGB8 (FileOptions::deliverRgb).
+    [[nodiscard]] bool deliverRgb() const { return m_deliverRgb; }
     //! Live devices: seconds a read waits for a frame before failing (0 = forever).
     [[nodiscard]] float readTimeout() const { return m_readTimeout; }
 

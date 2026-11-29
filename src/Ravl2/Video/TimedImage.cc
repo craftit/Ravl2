@@ -53,6 +53,11 @@ namespace Ravl2::Video
     [[maybe_unused]] bool g_timed6 = registerTimedImageType<Array<PixelI8, 2>>();
     [[maybe_unused]] bool g_timed7 = registerTimedImageType<YUV420Image<uint8_t>>();
     [[maybe_unused]] bool g_timed8 = registerTimedImageType<Array<uint16_t, 2>>();// depth (Z16) and 16-bit grey
+    // Video in the file's own YCbCr family (HD is usually BT.709 limited range).
+    [[maybe_unused]] bool g_timed9 = registerTimedImageType<YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>>();
+    [[maybe_unused]] bool g_timed10 = registerTimedImageType<YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited>>();
+    [[maybe_unused]] bool g_timed11 = registerTimedImageType<YCbCr420Image<uint8_t, YCbCrFamily::BT709>>();
+    [[maybe_unused]] bool g_timed12 = registerTimedImageType<YCbCr420Image<uint16_t, YCbCrFamily::BT709Limited>>();
   }// namespace
 
 }// namespace Ravl2::Video

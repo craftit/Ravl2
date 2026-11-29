@@ -113,6 +113,10 @@ namespace Ravl2::Video
 
 
     //! Create a video frame from FFmpeg data
+    //! A planar YCbCr frame of the given family.
+    template<template<typename, YCbCrFamily> class ImageT, typename CompT>
+    [[nodiscard]] std::shared_ptr<Frame> createYCbCrFrame(YCbCrFamily family, AVFrame *frame, std::size_t localIndex, StreamItemId id);
+
     template<typename ImageT> [[nodiscard]] std::shared_ptr<FrameData<ImageT>> createVideoFrame(
       AVFrame* frame,
       std::size_t streamIndex,
@@ -208,6 +212,7 @@ namespace Ravl2::Video
       int targetFormat = -1;
       bool limitedRange = false;
       int colorspace = -1;
+      bool targetLimitedRange = false;
       bool operator==(const ScalerKey &) const = default;
     };
     struct Scaler {
@@ -217,8 +222,12 @@ namespace Ravl2::Video
     //! Per-stream pixel format converters, created on first use.
     std::vector<Scaler> m_scalers;
 
-    //! Convert a decoded frame to 'targetFormat' (an AVPixelFormat) with sws_scale; null on failure.
-    AVFramePtr convertVideoFrame(const AVFrame *frame, int targetFormat, std::size_t localIndex);
+    //! Convert a decoded frame to 'targetFormat' (an AVPixelFormat) with sws_scale, in limited or full range;
+    //! null on failure.
+    AVFramePtr convertVideoFrame(const AVFrame *frame, int targetFormat, bool targetLimitedRange, std::size_t localIndex);
+
+    //! Streams whose frames arrived in a different YCbCr matrix from the one delivered (warned about once).
+    std::vector<bool> m_warnedMatrix;
 
     //! Frame ID counters for each stream
     std::vector<StreamItemId> m_nextFrameIds;
