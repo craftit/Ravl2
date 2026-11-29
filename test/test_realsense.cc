@@ -68,13 +68,25 @@ namespace Ravl2::RealSense
     //! pipeline, so tests play a recording of one, which also tests .bag playback.
     std::string recordSoftwareCamera(int frames)
     {
-      const auto path = (std::filesystem::temp_directory_path()
-                         / ("ravl2-realsense-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".bag"))
+      const auto stem = (std::filesystem::temp_directory_path()
+                         / ("ravl2-realsense-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())))
                           .string();
       rs2::context context;
       SoftwareCamera software(context);
+      // ROS 1 .bag, or for librealsense built for ROS 2 (e.g. ROS Jazzy's 2.59) a rosbag2 .db3.
+      std::string path = stem + ".bag";
+      auto makeRecorder = [&]() {
+        try {
+          return rs2::recorder(path, software.device);
+        } catch(const rs2::error &e) {
+          if(std::string(e.what()).find(".db3") == std::string::npos)
+            throw;
+          path = stem + ".db3";
+          return rs2::recorder(path, software.device);
+        }
+      };
       {
-        rs2::recorder recorder(path, software.device);
+        rs2::recorder recorder = makeRecorder();
         std::vector<rs2::sensor> sensors = recorder.query_sensors();
         for(auto &sensor : sensors) {
           sensor.open(sensor.get_stream_profiles().front());

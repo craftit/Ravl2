@@ -49,11 +49,25 @@ endif()
 # Intel RealSense depth cameras, through librealsense2 when it's installed.
 option(RAVL2_WITH_REALSENSE "Build RealSense support if librealsense2 is found" ON)
 if(RAVL2_WITH_REALSENSE AND NOT RAVL2_MIN_DEPS)
+    # The usual places first (or -Drealsense2_DIR=...), then ROS installs, which often provide the only copy
+    # (e.g. /opt/ros/jazzy/lib/x86_64-linux-gnu/cmake/realsense2).
     find_package(realsense2 CONFIG QUIET)
+    if(NOT realsense2_FOUND)
+        file(GLOB RAVL2_REALSENSE_ROS_DIRS LIST_DIRECTORIES true
+             "/opt/ros/*/lib/${CMAKE_LIBRARY_ARCHITECTURE}/cmake/realsense2"
+             "/opt/ros/*/lib/cmake/realsense2"
+             "/opt/ros/*/share/realsense2/cmake")
+        if(RAVL2_REALSENSE_ROS_DIRS)
+            find_package(realsense2 CONFIG QUIET PATHS ${RAVL2_REALSENSE_ROS_DIRS} NO_DEFAULT_PATH)
+        endif()
+    endif()
     if(TARGET realsense2::realsense2)
+        message(STATUS "RealSense: using librealsense2 ${realsense2_VERSION} from ${realsense2_DIR}")
         add_subdirectory(RealSense)
     else()
-        message(STATUS "librealsense2 not found, building without RealSense support")
+        message(STATUS "RealSense: librealsense2 not found (searched CMAKE_PREFIX_PATH, the system paths and "
+                       "/opt/ros/*/lib/...cmake/realsense2); building without RealSense support. "
+                       "Point at an install with -Drealsense2_DIR=<dir containing realsense2Config.cmake>.")
     endif()
 endif()
 

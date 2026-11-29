@@ -1,6 +1,6 @@
 # Intel RealSense support through librealsense2 (optional: only built when the SDK is found).
 
-message(STATUS "Found librealsense2 ${realsense2_VERSION}, building Ravl2RealSense")
+message(STATUS "Building Ravl2RealSense")
 
 add_library(Ravl2RealSense
         RealSenseCamera.hh RealSenseCamera.cc

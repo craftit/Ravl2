@@ -100,12 +100,16 @@ between the colour and depth streams. Each stream has its own timestamps, on `CL
 cameras.
 
 **Through `Ravl2/RealSense/RealSenseCamera.hh` (librealsense2).** This is built when the SDK is installed
-(`RAVL2_WITH_REALSENSE`, default on). It gives:
+(`RAVL2_WITH_REALSENSE`, default on). CMake looks in the usual places, then in ROS installs
+(`/opt/ros/*/lib/<arch>/cmake/realsense2`), which are often the only copy. Point it at another install with
+`-Drealsense2_DIR=<directory containing realsense2Config.cmake>`; the configure log says which copy it used, or
+where it looked. It gives:
 - synchronised colour, depth and infrared frame sets;
 - depth in metres, using the device's depth scale;
 - the factory calibration as `PinholeCamera4` cameras, and the depth-to-colour transform;
 - depth aligned to colour;
-- playback of `.bag` recordings.
+- playback of recordings: `.bag` files, or `.db3` (rosbag2) files for librealsense built for ROS 2, such as ROS
+  Jazzy's.
 
 Use it for anything that combines depth with colour. The list is Linux only for now; on macOS and Windows use
 `FfmpegMediaContainer::enumerateDevices()`.

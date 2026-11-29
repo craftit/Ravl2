@@ -44,7 +44,8 @@ namespace Ravl2::RealSense
   //! What to open and how.
   struct Options {
     std::string serial;                     //!< Device serial; empty for the first device
-    std::string playbackFile;               //!< A .bag recording to play instead of a device
+    std::string playbackFile;               //!< A recording to play instead of a device: .bag, or .db3 (rosbag2)
+                                            //!< for librealsense built for ROS 2, such as ROS Jazzy's
     StreamRequest color {true, 1280, 720, 30};
     StreamRequest depth {true, 1280, 720, 30};
     StreamRequest infrared {false, 0, 0, 0};//!< Both infrared imagers (left and right, Y8)

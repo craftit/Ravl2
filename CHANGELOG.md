@@ -229,7 +229,8 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
-- `Ravl2RealSense` (optional, built when librealsense2 is found; `RAVL2_WITH_REALSENSE`): `RealSense::Camera` streams
+- `Ravl2RealSense` (optional, built when librealsense2 is found, including ROS installs under `/opt/ros/*`, or
+  with `-Drealsense2_DIR=...`; `RAVL2_WITH_REALSENSE`): `RealSense::Camera` streams
   synchronised colour, depth (with the device's depth scale) and infrared from a D4xx or a `.bag` recording,
   optionally with depth aligned to colour; `colorIntrinsics()`/`depthIntrinsics()` and `toCamera()` give the
   factory calibration as `PinholeCamera4`, `depthToColor()` the extrinsics; `RealSense::listDevices()`.
