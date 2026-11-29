@@ -74,11 +74,61 @@ namespace Ravl2
   {
     const auto steps = detail::cvSteps(m);
     cv::Mat img(m.range(0).size(), m.range(1).size(), CV_8UC3, addressOfMin(m), steps[0]);
+    detail::keepAlive(img, std::make_shared<const Array<PixelBGR8, 2>>(m));
     return img;
   }
 
+  namespace
+  {
+    //! Allocator for cv::Mats that view a RAVL2 array: its UMatData holds the array, released with the last Mat.
+    //! New data (create() on such a Mat) comes from OpenCV's standard allocator.
+    class KeepAliveAllocator final : public cv::MatAllocator
+    {
+    public:
+      cv::UMatData *allocate(int dims, const int *sizes, int type, void *data, size_t *step, cv::AccessFlag flags,
+                             cv::UMatUsageFlags usageFlags) const override
+      {
+        return cv::Mat::getStdAllocator()->allocate(dims, sizes, type, data, step, flags, usageFlags);
+      }
+
+      bool allocate(cv::UMatData *data, cv::AccessFlag accessFlags, cv::UMatUsageFlags usageFlags) const override
+      {
+        return cv::Mat::getStdAllocator()->allocate(data, accessFlags, usageFlags);
+      }
+
+      void deallocate(cv::UMatData *u) const override
+      {
+        if(u == nullptr)
+          return;
+        delete static_cast<std::shared_ptr<const void> *>(u->userdata);
+        u->userdata = nullptr;
+        delete u;
+      }
+    };
+
+    KeepAliveAllocator &keepAliveAllocator()
+    {
+      // Never destroyed: Mats may be released during static destruction.
+      static auto *allocator = new KeepAliveAllocator();
+      return *allocator;
+    }
+  }// namespace
+
   namespace detail
   {
+    void keepAlive(cv::Mat &mat, std::shared_ptr<const void> owner)
+    {
+      if(mat.empty() || mat.u != nullptr || !owner)
+        return;
+      auto *u = new cv::UMatData(&keepAliveAllocator());
+      u->data = u->origdata = mat.data;// a fresh view: data is datastart
+      u->size = size_t(mat.dataend - mat.datastart);
+      u->userdata = new std::shared_ptr<const void>(std::move(owner));
+      u->refcount = 1;// this Mat's reference; copies add theirs, and the last release deallocates
+      mat.u = u;
+      mat.allocator = &keepAliveAllocator();
+    }
+
     cv::Mat rgbToCvMat(const PixelRGB8 *data, int rows, int cols, size_t step)
     {
       // cv::Mat has no const constructor; the source is only read.

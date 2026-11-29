@@ -168,30 +168,42 @@ namespace Ravl2
     requires WindowedArray<ArrayT, DataT, 2>
   Boundary Boundary::traceBoundary(const ArrayT &emask, DataT inLabel)
   {
-    if(emask.range(0).size() < 3 || emask.range(1).size() < 3) {
-      SPDLOG_ERROR("RegionMaskBodyC::Boundary(), Mask too small to compute boundary. ");
-      return {};
-    }
+    // Pixels outside the mask count as outside the region, so a region touching the mask's edge gets a closed
+    // boundary. (Only 2x2 windows inside the mask were visited, so cracks on the mask's own edges were never made
+    // and an unpadded mask gave an open or empty boundary; masks under 3x3 were refused.)
     std::vector<CrackC> mEdges;
-    auto const reserveSize = static_cast<std::size_t>((emask.range(0).size() + emask.range(1).size()) * 3);
+    const auto range = emask.range();
+    if(range.empty())
+      return {};
+    auto inside = [&emask, &range, &inLabel](int r, int c) {
+      return range.contains(toIndex(r, c)) && emask[toIndex(r, c)] == inLabel;
+    };
+    auto const reserveSize = static_cast<std::size_t>((range.range(0).size() + range.range(1).size()) * 3);
     mEdges.reserve(reserveSize);
-    for(Array2dSqr2IterC<DataT> it(emask); it.valid(); ++it) {
-      if(it.DataBR() == inLabel) {
-        // TL       TR(0)
-        //          <-
-        // BL(0) \/ BR(1)
-        if(it.DataTR() != inLabel)
-          mEdges.emplace_back(it.indexBR() + toIndex(0, 1), CrackCodeT::CR_LEFT);
-        if(it.DataBL() != inLabel)
-          mEdges.emplace_back(it.indexBR(), CrackCodeT::CR_DOWN);
-      } else {
-        // TL       TR(1)
-        //           ->
-        // BL(1) /\ BR(0)
-        if(it.DataTR() == inLabel)
-          mEdges.emplace_back(it.indexBR(), CrackCodeT::CR_RIGHT);
-        if(it.DataBL() == inLabel)
-          mEdges.emplace_back(it.indexBR() + toIndex(1, 0), CrackCodeT::CR_UP);
+    // Every 2x2 window whose bottom-right pixel is in the mask or one past its bottom or right edge.
+    for(int r = range.min(0); r <= range.max(0) + 1; ++r) {
+      for(int c = range.min(1); c <= range.max(1) + 1; ++c) {
+        const Index<2> br = toIndex(r, c);
+        const bool inBR = inside(r, c);
+        const bool inTR = inside(r - 1, c);
+        const bool inBL = inside(r, c - 1);
+        if(inBR) {
+          // TL       TR(0)
+          //          <-
+          // BL(0) \/ BR(1)
+          if(!inTR)
+            mEdges.emplace_back(br + toIndex(0, 1), CrackCodeT::CR_LEFT);
+          if(!inBL)
+            mEdges.emplace_back(br, CrackCodeT::CR_DOWN);
+        } else {
+          // TL       TR(1)
+          //           ->
+          // BL(1) /\ BR(0)
+          if(inTR)
+            mEdges.emplace_back(br, CrackCodeT::CR_RIGHT);
+          if(inBL)
+            mEdges.emplace_back(br + toIndex(1, 0), CrackCodeT::CR_UP);
+        }
       }
     }
     return Boundary(std::move(mEdges), BoundaryOrientationT::INSIDE_LEFT);

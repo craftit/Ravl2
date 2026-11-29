@@ -77,9 +77,12 @@ namespace Ravl2
     //! Map from master coordinates to plane coordinates
     [[nodiscard]] static constexpr Index<Dims> masterToPlane(const Index<Dims> &masterCoord) noexcept
     {
+      // Floor, as calculateRange() does: truncating put negative coordinates in the wrong (or no) sample.
       Index<Dims> planeCoord;
       for(unsigned i = 0; i < Dims; ++i) {
-        planeCoord[i] = masterCoord[i] / scale(i);
+        const int a = masterCoord[i];
+        const int s = scale(i);
+        planeCoord[i] = (a >= 0) ? a / s : -((-a + s - 1) / s);
       }
       return planeCoord;
     }
@@ -677,6 +680,13 @@ namespace Ravl2
       for(auto it = destPlane.data().begin(); it != destPlane.data().end(); ++it) {
         const auto &planeIndex = it.index();
         auto masterIndex = DestPlaneT::scale_type::planeToMaster(planeIndex);
+        // A subsampled plane's first sample covers master pixels from before an image starting on an odd row or
+        // column: use the sample's first pixel that is in the image.
+        const auto &srcRange = srcPlanar.range();
+        for(unsigned d = 0; d < 2; ++d) {
+          if(masterIndex[d] < srcRange.min(d) && masterIndex[d] + DestPlaneT::scale_type::scale(d) > srcRange.min(d))
+            masterIndex[d] = srcRange.min(d);
+        }
         if(srcPlanar.range().contains(masterIndex)) {
           auto packed = srcPlanar.template cast<SrcValueT>(masterIndex);
           *it = get<Channel, DestValueT>(packed);
@@ -853,8 +863,6 @@ namespace Ravl2
     auto &dstCb = dst.template plane<1>().data();
     auto &dstCr = dst.template plane<2>().data();
     using ChromaScale = typename std::remove_cvref_t<decltype(src.template plane<1>())>::scale_type;
-    const int sr = ChromaScale::scale(0);
-    const int sc = ChromaScale::scale(1);
     // Chroma (row pointers: per-element Array access is slow in debug builds).
     const int cMin = srcCb.range(1).min();
     const int cCount = srcCb.range(1).size();
@@ -877,12 +885,13 @@ namespace Ravl2
     for(int r : srcY.range(0)) {
       const CompT *sY = &srcY[r][yMin];
       CompT *dY = &dstY[r][yMin];
-      const CompT *sCb = &srcCb[r / sr][cMin];// row as PlaneScale::masterToPlane maps it
-      const CompT *sCr = &srcCr[r / sr][cMin];
+      const int chromaRow = ChromaScale::masterToPlane(Index<2>(r, yMin))[0];
+      const CompT *sCb = &srcCb[chromaRow][cMin];
+      const CompT *sCr = &srcCr[chromaRow][cMin];
       for(int i = 0; i < yCount; ++i) {
         float y = (float(sY[i]) - S::yOffset) / S::yScale;
         if(!sameMatrix) {
-          const int cc = (yMin + i) / sc - cMin;
+          const int cc = ChromaScale::masterToPlane(Index<2>(r, yMin + i))[1] - cMin;
           const float cb = (float(sCb[cc]) - S::chromaZero) / S::cScale;
           const float cr = (float(sCr[cc]) - S::chromaZero) / S::cScale;
           y += m[1] * cb + m[2] * cr;

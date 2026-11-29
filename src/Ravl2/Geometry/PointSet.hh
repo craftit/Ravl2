@@ -121,15 +121,15 @@ namespace Ravl2
   template <typename RealT, unsigned N>
   constexpr Point<RealT, N> PointSet<RealT, N>::pointCentroid() const
   {
-    // Create return value
-    Point<RealT, N> centroid {};
-    // Sum
+    // Zero explicitly: an Eigen vector isn't zeroed by {} (the centroid was garbage for every input).
+    Point<RealT, N> centroid = Point<RealT, N>::Zero();
     int count = 0;
     for(auto point : (*this)) {
       centroid += point;
       count++;
     }
-    // Divide
+    if(count == 0)
+      return centroid;// no points: the origin, not NaN
     centroid /= RealT(count);
     // Done
     return centroid;

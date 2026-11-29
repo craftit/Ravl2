@@ -876,8 +876,22 @@ namespace Ravl2::Video
       return writePlanar420<other>(converted, timestamp);
     }
     auto y = planePixels(image.template plane<0>().data());
-    auto u = planePixels(image.template plane<1>().data());
-    auto v = planePixels(image.template plane<2>().data());
+    // Chroma as the encoder wants it: (height/2) x (width/2), sample (i, j) covering luma (2i, 2j). Taken through
+    // the plane's own coordinate mapping, so an image whose range starts on an odd row or column (whose chroma
+    // plane has an extra partial sample) isn't skewed, as packing the plane as it is did.
+    auto chroma = [&image, width, height](const auto &plane) {
+      using PlaneT = std::remove_cvref_t<decltype(plane)>;
+      const auto minIndex = image.range().min();
+      const int cw = width / 2;
+      const int ch = height / 2;
+      std::vector<uint8_t> out(static_cast<std::size_t>(cw) * static_cast<std::size_t>(ch) + AV_INPUT_BUFFER_PADDING_SIZE);
+      for(int i = 0; i < ch; ++i)
+        for(int j = 0; j < cw; ++j)
+          out[static_cast<std::size_t>(i * cw + j)] = plane.data()[PlaneT::scale_type::masterToPlane(Index<2>(minIndex[0] + 2 * i, minIndex[1] + 2 * j))];
+      return out;
+    };
+    auto u = chroma(image.template plane<1>());
+    auto v = chroma(image.template plane<2>());
     if(av_frame_make_writable(mImpl->videoFrame.get()) < 0)
       return false;
     if(videoConverter(*mImpl, width, height, AV_PIX_FMT_YUV420P, sourceFullRange, bt709) == nullptr) {

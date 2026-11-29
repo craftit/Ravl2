@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include <span>
+
 #include <stdexcept>
 #include <vector>
 #include "Ravl2/3D/Tri.hh"
@@ -69,8 +71,10 @@ namespace Ravl2
 	haveTexture(haveTextureCoord)
     {}
 
-    //: Access a list of all vertices in the mesh.
-    std::vector<Vertex<RealT>> &Vertices()
+    //: The mesh's vertices, to read or change in place.
+    // A span, not the vector: the faces point at the vertices, so adding or removing vertices (reallocating the
+    // vector) would leave every face pointing at freed memory. Build a new mesh to change the vertex count.
+    std::span<Vertex<RealT>> Vertices()
     { return vertices; }
 
     //: Access a list of all vertices in the mesh.

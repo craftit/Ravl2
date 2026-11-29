@@ -41,8 +41,10 @@ namespace Ravl2
   bool ZigZagIterC::Next()
   {
     //cerr << "Current=" << at << "\n";
-    int row = at[0] + at[1];
-    if((row % 2) == 0) {// Wprk out direction of row.
+    // Diagonal number relative to the rectangle's corner: absolute coordinates gave a transposed scan when the
+    // corner's coordinates summed to an odd number (and a wrong one for negative sums).
+    int row = (at[0] - rect.min(0)) + (at[1] - rect.min(1));
+    if((row % 2) == 0) {// Work out direction of row.
       if(at[1] == rect.range(1).max()) {
         if(at[0] == rect.range(0).max()) {
           ok = false;

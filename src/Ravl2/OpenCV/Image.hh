@@ -4,6 +4,7 @@
 #include <spdlog/spdlog.h>
 #include <opencv2/core.hpp>
 #include <array>
+#include <memory>
 #include <stdexcept>
 #include "Ravl2/IndexRange.hh"
 #include "Ravl2/Array.hh"
@@ -28,14 +29,23 @@ namespace Ravl2
       return steps;
     }
 
+    //! Make 'mat', a view of memory it doesn't own, keep 'owner' alive until the last cv::Mat sharing its data
+    //! (copies, ROIs) is released, as OpenCV's own NumPy bridge does. Does nothing to an empty or owning Mat.
+    void keepAlive(cv::Mat &mat, std::shared_ptr<const void> owner);
+
     //! Copy RGB(A) pixels into a new BGR(A) cv::Mat. 'step' is the row pitch in bytes.
     [[nodiscard]] cv::Mat rgbToCvMat(const PixelRGB8 *data, int rows, int cols, size_t step);
     [[nodiscard]] cv::Mat rgbaToCvMat(const PixelRGBA8 *data, int rows, int cols, size_t step);
   }// namespace detail
 
-  //! Create a cv::Mat from a Ravl2::Array
-  //! The array data is referenced by the cv::Mat, so the array
-  //! must exist for the lifetime of the cv::Mat. Sub-arrays (clipped views) keep their row pitch.
+  //! @brief Create a cv::Mat from a Ravl2 array or view, sharing its pixels.
+  //! Lifetimes:
+  //!  - From an Array, the cv::Mat (and every copy or ROI of it) holds a reference to the Array's buffer, so it
+  //!    stays valid after the Array is gone.
+  //!  - From an ArrayView or ArrayAccess, which don't own their pixels, the owner of the pixels must outlive the
+  //!    cv::Mat. Use toCvMat(array).clone() for an independent copy.
+  //!  - RGB(A) arrays are copied (OpenCV is BGR), so the result is independent.
+  //! Writes through the cv::Mat change the array. Sub-arrays (clipped views) keep their row pitch.
   //! @throws std::invalid_argument if the array has a negative stride.
   template <typename ArrayT, typename DataT = typename ArrayT::value_type, unsigned N = ArrayT::dimensions>
     requires WindowedArray<ArrayT, DataT, N>
@@ -54,7 +64,10 @@ namespace Ravl2
     } else {
       Index<N> sizes = m.range().size();
       const auto steps = detail::cvSteps(m);
-      return cv::Mat(int(N), sizes.data(), cv::DataType<DataT>::type, addressOfMin(m), steps.data());
+      cv::Mat mat(static_cast<int>(N), sizes.data(), cv::DataType<DataT>::type, addressOfMin(m), steps.data());
+      if constexpr(std::is_same_v<std::remove_cvref_t<ArrayT>, Array<std::remove_cv_t<DataT>, N>>)
+        detail::keepAlive(mat, std::make_shared<const std::remove_cvref_t<ArrayT>>(m));
+      return mat;
     }
   }
 

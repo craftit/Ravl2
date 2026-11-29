@@ -1,5 +1,7 @@
 #pragma once
 
+#include <concepts>
+
 #include "Optimise.hh"
 #include <vector>
 #include <tuple>
@@ -25,9 +27,11 @@ namespace Ravl2
     /// Default constructor
     ParticleSwarmOptimise() = default;
 
-    //! Constructor with verbosity setting
-    //! @param verbose Whether to output progress information
-    explicit ParticleSwarmOptimise(bool verbose)
+    //! Constructor with verbosity setting. Takes only a bool: a plain bool parameter made ParticleSwarmOptimise(50) ambiguous
+    //! with the (maxIters, ...) constructor, and removing it would make ParticleSwarmOptimise(false) mean maxIters = 0.
+    template <typename BoolT>
+      requires std::same_as<BoolT, bool>
+    explicit ParticleSwarmOptimise(BoolT verbose)
         : Optimise(verbose) {}
 
     //! Programmatic constructor with common parameters.

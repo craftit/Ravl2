@@ -32,17 +32,19 @@ namespace Ravl2
       assert(destU.range(0) == src.range(0));
       assert(destV.range(0) == src.range(0));
 
-      assert(destY.range(1) == src.range(1));
-      assert(destU.range(1).size() == src.range(1).size()/2);
-      assert(destV.range(1).size() == src.range(1).size()/2);
+      // Each YUYV pixel is two luma samples and one chroma pair: luma is twice as wide, chroma as wide as src.
+      assert(destY.range(1).size() == src.range(1).size() * 2);
+      assert(destU.range(1).size() == src.range(1).size());
+      assert(destV.range(1).size() == src.range(1).size());
 
       for(auto atRow : src.range(0)) {
 
         auto srcRow = src[atRow];
 
-        CompT *destYPix = destY[atRow].origin_address();
-        CompT *destUPix = destU[atRow].origin_address();
-        CompT *destVPix = destV[atRow].origin_address();
+        // The first column of each row, not column 0 (which isn't in the row when src doesn't start at 0).
+        CompT *destYPix = &destY[atRow][destY.range(1).min()];
+        CompT *destUPix = &destU[atRow][destU.range(1).min()];
+        CompT *destVPix = &destV[atRow][destV.range(1).min()];
 
         for(const auto &srcPix : srcRow) {
           *destYPix = srcPix.template get<ImageChannel::Luminance,CompT>();
@@ -82,9 +84,9 @@ namespace Ravl2
 
       auto srcRow = src[atRow];
 
-      CompT *destYPix = destY[atRow].origin_address();
-      CompT *destUPix = destU[atRow].origin_address();
-      CompT *destVPix = destV[atRow].origin_address();
+      CompT *destYPix = &destY[atRow][destY.range(1).min()];
+      CompT *destUPix = &destU[atRow][destU.range(1).min()];
+      CompT *destVPix = &destV[atRow][destV.range(1).min()];
 
       for(const auto &srcPix : srcRow) {
         *destYPix = srcPix.template get<ImageChannel::Luminance,CompT>();

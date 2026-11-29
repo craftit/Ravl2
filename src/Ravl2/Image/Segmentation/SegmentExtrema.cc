@@ -23,14 +23,7 @@ namespace Ravl2
 
   //: Destructor.
 
-  SegmentExtremaBase::~SegmentExtremaBase()
-  {
-    // Free histogram stack.
-    while(!histStack.empty()) {
-      delete[] histStack.back().data;
-      histStack.pop_back();
-    }
-  }
+  SegmentExtremaBase::~SegmentExtremaBase() = default;// histograms are owned by unique_ptrs
 
   //: Setup structures for a given image size.
 
@@ -128,13 +121,13 @@ namespace Ravl2
     } else {
       int clearSize = (region.mMaxValue + 1) - nlevel;
       if(clearSize > 0) {
-        memset(&(region.mHist[nlevel]), 0, size_t(clearSize) * sizeof(int));
+        memset(&(region.hist()[nlevel]), 0, size_t(clearSize) * sizeof(int));
       }
     }
 #ifndef NDEBUG
     // Check the histogram is clear.
     for(int i = nlevel; i <= mValueRange.max(); i++) {
-      if(region.mHist[i] != 0) {
+      if(region.hist()[i] != 0) {
         SPDLOG_WARN("Non zero at {} Max={}", i, mValueRange.max());
         abort();
       }
@@ -147,7 +140,7 @@ namespace Ravl2
     RavlAssert(&mPixs[region.mMinat] == pix);
     region.mMinValue = level;
     region.mMaxValue = mValueRange.max();
-    region.mHist[level] = 1;
+    region.hist()[level] = 1;
     region.mTotal = 1;
     region.mThresh.clear();
     region.mClosed = nullptr;
@@ -157,7 +150,7 @@ namespace Ravl2
 
   inline void SegmentExtremaBase::addPixel(ExtremaChainPixel *pix, int level, ExtremaRegion *reg)
   {
-    reg->mHist[level]++;
+    reg->hist()[level]++;
     reg->mTotal++;
     pix->mRegion = reg;
   }
@@ -191,12 +184,11 @@ namespace Ravl2
 
       // If we don't need the histogram, put it back in a pool
       if(oldr.mHist != nullptr && (oldr.mTotal < mMinSize || ((level - oldr.mMinValue) < mMinMargin))) {
-        pushHist(oldr.mHist, level);
-        oldr.mHist = nullptr;
+        pushHist(std::move(oldr.mHist), level);
       }
 
       max->mTotal += oldr.mTotal;
-      max->mHist[level] += oldr.mTotal;
+      max->hist()[level] += oldr.mTotal;
     }
     addPixel(pix, level, max);
   }
@@ -267,9 +259,9 @@ namespace Ravl2
       ONDEBUG(std::string histStr = fmt::format("Hist= {}->{} :", it->minValue, it->maxValue));
       // Build cumulative histogram.
       for(int i = minValue; i <= maxValue; i++) {
-        sum += it->mHist[i];
+        sum += it->hist()[i];
         chist[i] = sum;
-        ONDEBUG(histStr += fmt::format(" {}", it->mHist[i]));
+        ONDEBUG(histStr += fmt::format(" {}", it->hist()[i]));
       }
       assert(chist[maxValue] == sum);
       ONDEBUG(SPDLOG_INFO("{}", histStr));

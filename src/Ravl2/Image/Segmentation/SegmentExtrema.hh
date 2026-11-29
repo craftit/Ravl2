@@ -111,61 +111,18 @@ namespace Ravl2
       //! Constructor.
       ExtremaRegion() = default;
 
-      //! Destructor.
-      ~ExtremaRegion()
-      {
-        if(mHist != nullptr)
-          delete[] mHist;
-      }
-
+      // Move only: the histogram is owned.
       ExtremaRegion(const ExtremaRegion &) = delete;
       ExtremaRegion &operator=(const ExtremaRegion &) = delete;
-
-      ExtremaRegion(ExtremaRegion &&other) {
-        mMerge = other.mMerge;
-        mHist = other.mHist;
-        mTotal = other.mTotal;
-        mThresh = std::move(other.mThresh);
-        mMaxValue = other.mMaxValue;
-        mMinValue = other.mMinValue;
-        mMinat = other.mMinat;
-        mClosed = other.mClosed;
-        other.mHist = nullptr;
-#ifndef NDEBUG
-        other.mMerge = nullptr;
-        other.mTotal = 0;
-        other.mMaxValue = 0;
-        other.mMinValue = 0;
-        other.mMinat = {};
-        other.mClosed = nullptr;
-#endif
-      }
-
-      ExtremaRegion &operator=(ExtremaRegion &&other) {
-        if(this != &other) {
-          mMerge = other.mMerge;
-          mHist = other.mHist;
-          mTotal = other.mTotal;
-          mThresh = std::move(other.mThresh);
-          mMaxValue = other.mMaxValue;
-          mMinValue = other.mMinValue;
-          mMinat = other.mMinat;
-          mClosed = other.mClosed;
-          other.mHist = nullptr;
-#ifndef NDEBUG
-          other.mMerge = nullptr;
-          other.mTotal = 0;
-          other.mMaxValue = 0;
-          other.mMinValue = 0;
-          other.mMinat = {};
-          other.mClosed = nullptr;
-#endif
-        }
-        return *this;
-      }
+      ExtremaRegion(ExtremaRegion &&) noexcept = default;
+      ExtremaRegion &operator=(ExtremaRegion &&) noexcept = default;
+      ~ExtremaRegion() = default;
 
       ExtremaRegion *mMerge = nullptr;//!< Region to merge with.
-      uint32_t *mHist = nullptr;       //!< Histogram of pixels values at level.
+      std::unique_ptr<uint32_t[]> mHist;//!< Histogram of pixels values at level (null when not needed).
+
+      //! The histogram, indexed by pixel value.
+      [[nodiscard]] uint32_t *hist() const { return mHist.get(); }
       uint32_t mTotal = 0;
 
       std::vector<ExtremaThreshold> mThresh;//!< thresholds
@@ -231,41 +188,39 @@ namespace Ravl2
   private:
 
     struct HistStackC {
-      HistStackC(int nmax, uint32_t *nstack)
+      HistStackC(int nmax, std::unique_ptr<uint32_t[]> nstack)
         : max(nmax),
-          data(nstack)
+          data(std::move(nstack))
       {}
       int max = 0;
-      uint32_t *data = nullptr;
+      std::unique_ptr<uint32_t[]> data;
     };
 
     std::vector<HistStackC> histStack;
 
     //! Get a new histogram.
-    uint32_t *popHist(int level)
+    std::unique_ptr<uint32_t[]> popHist(int level)
     {
       assert(level >= 0);
       if(histStack.empty()) {
         // Should this deal with negative pixel values?
         assert(mLimitMaxValue > 0);
-        auto *val = new uint32_t[size_t(mLimitMaxValue + 2)];
-        memset(&(val[level]), 0, sizeof(uint32_t) * size_t((mLimitMaxValue + 1) - level));
+        auto val = std::make_unique<uint32_t[]>(size_t(mLimitMaxValue + 2));// zeroed
         return val;
       }
       HistStackC &ret = histStack.back();
-      uint32_t *rret = ret.data;
-      ret.data = nullptr;
+      std::unique_ptr<uint32_t[]> rret = std::move(ret.data);
       int clearSize = std::max(ret.max + 1, 3) - level;
       histStack.pop_back();
       if(clearSize > 0)
-        memset(&(rret[level]), 0, sizeof(uint32_t) * size_t(clearSize));
+        memset(rret.get() + level, 0, sizeof(uint32_t) * size_t(clearSize));
       return rret;
     }
 
     //! Push unused histogram
-    void pushHist(uint32_t *stack, int used)
+    void pushHist(std::unique_ptr<uint32_t[]> stack, int used)
     {
-      histStack.emplace_back(used, stack);
+      histStack.emplace_back(used, std::move(stack));
     }
   };
 
@@ -313,6 +268,8 @@ namespace Ravl2
     //! boundaries you can use its 'order()' method to sort them.
     std::vector<Boundary> apply(const Array<PixelT, 2> &img)
     {
+      if(img.range().empty())
+        return {};// nothing to segment (sorting read the first pixel of an empty image)
       if constexpr(std::is_same_v<PixelT, uint8_t>) {
         sortPixelsByte(img);
       } else {
@@ -337,6 +294,8 @@ namespace Ravl2
     void apply(const Array<PixelT, 2> &img, CallbackT &&callback)
     {
       // (Unconstrained, this overload also captured apply(img, roi), which then didn't compile.)
+      if(img.range().empty())
+        return;
       if constexpr(std::is_same_v<PixelT, uint8_t>) {
         sortPixelsByte(img);
       } else {
@@ -360,6 +319,8 @@ namespace Ravl2
     //! Generates labeled images.
     std::vector<Array<int, 2>> applyMask(const Array<PixelT, 2> &img)
     {
+      if(img.range().empty())
+        return {};
       if constexpr(std::is_same_v<PixelT, uint8_t>)
         sortPixelsByte(img);
       else
@@ -375,6 +336,8 @@ namespace Ravl2
 
     std::vector<Boundary> apply(const Array<PixelT, 2> &img, const IndexRangeSet<2> &roi)
     {
+      if(img.range().empty())
+        return {};
       sortPixels(img, roi);
       GenerateRegions();
       thresholds();
@@ -385,6 +348,8 @@ namespace Ravl2
     // Generates labeled images.
     std::vector<Array<int, 2>> applyMask(const Array<PixelT, 2> &img, const IndexRangeSet<2> &roi)
     {
+      if(img.range().empty())
+        return {};
       sortPixels(img, roi);
       GenerateRegions();
       thresholds();

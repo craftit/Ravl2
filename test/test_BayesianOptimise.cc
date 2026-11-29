@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include "Ravl2/Optimise/CostDomain.hh"
 #include "Ravl2/Optimise/BayesianOptimise.hh"
+#include "Ravl2/Optimise/ParticleSwarmOptimise.hh"
+#include <type_traits>
 #include <cmath>
 #include <spdlog/spdlog.h>
 
@@ -158,4 +160,9 @@ namespace Ravl2
     (void)BayesianOptimise(size_t(8)).minimise(domain, counting, zero);
     CHECK(zeroEvaluations >= 1);
   }
+  // A bool means verbose and an integer means maxIters, without ambiguity.
+  static_assert(std::is_constructible_v<BayesianOptimise, bool>);
+  static_assert(std::is_constructible_v<BayesianOptimise, int>);
+  static_assert(std::is_constructible_v<ParticleSwarmOptimise, bool>);
+  static_assert(std::is_constructible_v<ParticleSwarmOptimise, int>);
 }

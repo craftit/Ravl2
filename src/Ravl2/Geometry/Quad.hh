@@ -30,7 +30,7 @@ namespace Ravl2
         if constexpr (N == 2) {
           return p;
         } else {
-          Point<RealT,N> ret {};
+          Point<RealT,N> ret = Point<RealT,N>::Zero();// {} leaves an Eigen vector uninitialised
           for(unsigned i = 0; i < 2; i++) {
             ret[i] = p[i];
           }

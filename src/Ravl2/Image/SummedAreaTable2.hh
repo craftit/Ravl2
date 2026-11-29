@@ -63,27 +63,14 @@ namespace Ravl2
       Vector<DataT, 2> zero  = Vector<DataT, 2>::Zero();
       DrawFrame(ret, zero, ret.range());// We only really need the top row and left column cleared.
 
-      Array2dSqr2Iter2C<Vector<DataT, 2>, InT> it(clipUnsafe(ret,in.range()), in);
-      // First pixel.
-      it.DataTL1() = SumAndSqr(it.DataTL2());
-      Vector<DataT, 2> rowSum = SumAndSqr(it.DataBL2());
-      it.DataBL1() = it.DataTL1() + rowSum;
-      // Do first row.
-      do {
-        it.DataTR1() = it.DataTL1() + SumAndSqr(it.DataTR2());
-        rowSum += SumAndSqr(it.DataBR2());
-        it.DataBR1() = it.DataTR1() + rowSum;
-      } while(it.next());
-      // Do rest of image.
-      for(; it.valid();) {
-        // Do beginning of row thing.
-        rowSum = SumAndSqr(it.DataBL2());
-        it.DataBL1() = it.DataTL1() + rowSum;
-        // Do rest of row.
-        do {
-          rowSum += SumAndSqr(it.DataBR2());
-          it.DataBR1() = it.DataTR1() + rowSum;
-        } while(it.next());
+      // Inclusive prefix sums over the zero border: works for any size, including 1xN, Nx1 and empty (a 2x2
+      // window iterator used here was invalid for those).
+      for(int r : in.range(0)) {
+        Vector<DataT, 2> rowSum = zero;
+        for(int c : in.range(1)) {
+          rowSum += SumAndSqr(in(r, c));
+          ret(r, c) = ret(r - 1, c) + rowSum;
+        }
       }
       return ret;
     }

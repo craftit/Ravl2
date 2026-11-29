@@ -54,6 +54,7 @@ add_executable(tests
         test_image.cc
         test_harrisAffine.cc
         test_draw.cc
+        test_offset_origins.cc
         test_boundary.cc
         test_segmentation.cc
         test_pixel.cc

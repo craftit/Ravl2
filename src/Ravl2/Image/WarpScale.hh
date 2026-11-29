@@ -307,16 +307,40 @@ namespace Ravl2
     return true;
   }
 
+  namespace detail
+  {
+    //! The same pixels, indexed from (0, 0).
+    template <typename DataT>
+    Array<DataT, 2> zeroOriginView(const Array<DataT, 2> &a)
+    {
+      const auto size = a.range().size();
+      return Array<DataT, 2>(const_cast<DataT *>(addressOfMin(a)), IndexRange<2>::fromSize(size[0], size[1]),
+                             {a.strides()[0], a.strides()[1]}, a.buffer());
+    }
+  }// namespace detail
+
   //! Rescale an image
   //! @param: img - input image
   //! @param: result - output image
-  //! This version computes the scaling factor from the input and output image sizes
+  //! This version computes the scaling factor from the input and output image sizes, mapping the whole of 'img'
+  //! onto the whole of 'result' whatever their origins. (The samplers work in absolute coordinates, so an image
+  //! or result not starting at (0, 0) used to throw or reallocate 'result'.)
 
   template <class InT, class OutT>
   bool
   warpScale(Array<OutT, 2> &result, const Array<InT, 2> &img)
   {
     if(result.range().empty() || img.range().empty()) return false;
+    if(result.range().min() != Index<2>(0, 0) || img.range().min() != Index<2>(0, 0)) {
+      auto result0 = detail::zeroOriginView(result);
+      const auto img0 = detail::zeroOriginView(img);
+      const IndexRange<2> wanted = result0.range();
+      if(!warpScale(result0, img0))
+        return false;
+      if(result0.range() != wanted)
+        return false;// the sampler reallocated: shouldn't happen for a whole-image scale
+      return true;
+    }
     // Distance between samples in the input image, per dimension. Reducing uses in/out, so the subsampler's
     // averaging windows tile the image exactly. Enlarging uses (in-1)/(out-1), which puts the first and last
     // output samples on the first and last input pixels: with in/out the last sample fell past the image edge.

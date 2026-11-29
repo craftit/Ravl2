@@ -29,7 +29,9 @@ namespace Ravl2
     for(PolygonRasterIter<CoordT> it(poly); it.valid(); ++it) {
       if(!dat.range(0).contains(it.row()))
         continue;
-      IndexRange<1> range = clip(it.rowIndexRange(),dat.range(0));
+      // The span is columns: clip it to the columns (it was clipped to the rows, filling too little or writing past
+      // the row's end).
+      IndexRange<1> range = clip(it.rowIndexRange(),dat.range(1));
       if(range.empty())
         continue;
       fill(clipUnsafe(dat[it.row()], range), PixelT(value));
@@ -46,6 +48,8 @@ namespace Ravl2
   void DrawPolygon(ArrayT &dat, const DataT &value, const Polygon<CoordT> &poly)
   {
     // Draw individual lines
+    if(poly.empty())
+      return;
     auto end = poly.end();
     auto last = poly.back();
     for(auto it = poly.begin(); it != end; it++) {

@@ -159,8 +159,9 @@ namespace Ravl2
     // Multi-threaded evaluation
     else {
       // Limit threads to number of particles and available hardware
+      // hardware_concurrency() may return 0 (unknown), which left no threads and nothing evaluated.
       size_t numThreads = std::min({maxThreads, numParticles,
-                                   static_cast<size_t>(std::thread::hardware_concurrency())});
+                                   std::max(size_t(1), static_cast<size_t>(std::thread::hardware_concurrency()))});
 
       // Create futures for parallel evaluation
       std::vector<std::future<void>> futures;

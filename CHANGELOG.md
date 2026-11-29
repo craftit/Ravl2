@@ -26,6 +26,12 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- **Breaking:** `TriMesh::Vertices()` (non-const) returns `std::span<Vertex<RealT>>`: vertices can be changed in
+  place but not added or removed, which reallocated the vector and left every face pointing at freed memory.
+- `BayesianOptimise` batches are spread out: candidates closer than half the local search radius to one already
+  in the batch are skipped while others remain (the best expected improvements cluster around one optimum).
+- The `BayesianOptimise(bool verbose)` and `ParticleSwarmOptimise(bool verbose)` constructors take only a `bool`,
+  so `BayesianOptimise(50)` means 50 iterations instead of being ambiguous.
 - `BayesianOptimise`'s `explorationWeight` is used: expected improvement is measured over a margin of
   `explorationWeight` times the spread of the values seen, so a larger weight explores more. It was stored and
   ignored, so results with the default (0.1) change.
@@ -190,6 +196,30 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- Images not starting at (0, 0), and empty or thin ones (IMP-1; regression tests in `test/test_offset_origins.cc`):
+  - `DrawFilledPolygon` (and filled circles) clipped each row's columns to the image's rows: too little was filled
+    in wide images, and narrow ones were written past the end of each row.
+  - YUYV/UYVY to planar 4:2:2/4:4:4 conversion wrote from column 0 of each row, outside a view starting elsewhere;
+    the 4:2:2 version also aborted debug builds on a wrong assertion.
+  - `warpScale(result, img)` threw or reallocated `result` unless both started at (0, 0).
+  - `ZigZagIterC` (and so DCT zig-zag packing) scanned transposed for blocks whose corner coordinates sum to an odd
+    number.
+  - `SummedAreaTable2C::BuildTable` (used by normalised correlation) read invalid memory for 1xN, Nx1 and empty
+    images.
+  - `Boundary::traceBoundary` left the boundary open (or empty) where the region touches the mask's edge, and
+    refused masks under 3x3.
+  - The video writer skewed the chroma of 4:2:0 images starting on an odd row or column.
+  - Planar conversion through pixels, and `PlaneScale::masterToPlane` for negative coordinates, picked the wrong
+    chroma sample (or one outside the image) for images starting on an odd or negative coordinate.
+  - `SegmentExtrema` on an empty image read its first pixel.
+- `PointSet::pointCentroid()` was garbage for every input: an Eigen vector initialised with `{}` isn't zeroed. The
+  same fix in `Quad` (3-D) and the default `NSphere` centre. An empty set's centroid is the origin.
+- `SegmentExtrema` histograms are owned by `std::unique_ptr` (they were raw `new[]` buffers freed by hand).
+- `ParticleSwarmOptimise` with threads evaluated nothing where `std::thread::hardware_concurrency()` returns 0.
+- `toCvMat()` of an `Array` returned a `cv::Mat` viewing the array's pixels with no reference to them, so a Mat
+  kept after the array (or a copy or ROI of it) read freed memory. The Mat now holds the array's buffer until the
+  last Mat sharing it is released. Views (`ArrayView`, `ArrayAccess`) still don't own their pixels; their owner
+  must outlive the Mat, as documented.
 - OpenCV image IO (TIFF and other formats the OpenCV handler reads) kept alpha only for BGRA targets: loading
   RGBA read the file without alpha, and BGRA couldn't convert to RGBA. 16-bit colour images load and save
   (`PixelRGB16`, `PixelRGBA16`), and RGBA saves keep alpha.

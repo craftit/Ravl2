@@ -1,5 +1,7 @@
 #pragma once
 
+#include <concepts>
+
 #include "Optimise.hh"
 #include "GaussianProcess.hh"
 #include "SampleGenerators.hh"
@@ -227,9 +229,11 @@ namespace Ravl2
     /// Default constructor
     BayesianOptimise() = default;
 
-    //! Constructor with verbosity setting
-    //! @param verbose Whether to output progress information
-    explicit BayesianOptimise(bool verbose)
+    //! Constructor with verbosity setting. Takes only a bool: a plain bool parameter made BayesianOptimise(50) ambiguous
+    //! with the (maxIters, ...) constructor, and removing it would make BayesianOptimise(false) mean maxIters = 0.
+    template <typename BoolT>
+      requires std::same_as<BoolT, bool>
+    explicit BayesianOptimise(BoolT verbose)
         : Optimise(verbose) {}
 
     //! Programmatic constructor with common parameters.

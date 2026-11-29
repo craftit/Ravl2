@@ -67,7 +67,7 @@ namespace Ravl2 {
       return (squaredEuclidDistance(mCentre, other.mCentre) + sqr(other.mRadius)) < sqr(mRadius);
     }
   protected:
-    Point<RealT, N> mCentre {};
+    Point<RealT, N> mCentre = Point<RealT, N>::Zero();// {} leaves an Eigen vector uninitialised
     RealT mRadius = 0;
   };
 

@@ -214,4 +214,41 @@ namespace Ravl2
       std::filesystem::remove(path);
     }
   }
+  TEST_CASE("toCvMat of an Array keeps the Array's pixels alive")
+  {
+    cv::Mat mat;
+    cv::Mat roi;
+    {
+      Array<float, 2> image({20, 30});
+      for(int r = 0; r < 20; ++r)
+        for(int c = 0; c < 30; ++c)
+          image(r, c) = float(r * 100 + c);
+      mat = toCvMat(image);
+      CHECK(mat.u != nullptr);
+      roi = mat(cv::Rect(5, 2, 10, 10));
+      // Writes go through to the array: it's shared, not copied.
+      mat.at<float>(0, 0) = -1.0f;
+      CHECK(image(0, 0) == -1.0f);
+    }
+    // 'image' is gone; the Mats still hold its buffer (an AddressSanitizer build checks there's no use after free).
+    CHECK(mat.at<float>(19, 29) == 1929.0f);
+    CHECK(roi.at<float>(1, 2) == 307.0f);
+    cv::Mat copy = mat;
+    mat.release();
+    CHECK(copy.at<float>(3, 4) == 304.0f);
+    copy.release();
+    CHECK(roi.at<float>(0, 0) == 205.0f);
+    // A Mat that views the array can be reallocated like any other.
+    roi.create(4, 4, CV_8UC1);
+    CHECK(roi.type() == CV_8UC1);
+
+    // BGR8 (shared, not swapped) too.
+    cv::Mat bgr;
+    {
+      Array<PixelBGR8, 2> image({4, 4});
+      fill(image, PixelBGR8(1, 2, 3));
+      bgr = toCvMat(image);
+    }
+    CHECK(bgr.at<cv::Vec3b>(3, 3)[2] == 3);
+  }
 }

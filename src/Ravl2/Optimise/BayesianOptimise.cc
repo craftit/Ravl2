@@ -565,13 +565,39 @@ namespace Ravl2
     // Compute Expected Improvement for all candidates
     auto eiScores = computeExpectedImprovement(candidates, bestY);
 
-    // Select top candidates
+    // Select the best candidates, keeping a batch spread out: the top EI scores usually sit together around one
+    // optimum, and evaluating near-duplicates in parallel wastes the batch. Candidates closer than half the local
+    // search radius (as a fraction of the domain) to one already chosen are skipped while others remain.
     std::vector<VectorT<RealT>> selected;
     selected.reserve(numPoints);
-
-    size_t maxSelect = std::min(numPoints, eiScores.size());
-    for(size_t i = 0; i < maxSelect; ++i) {
-      selected.push_back(candidates[eiScores[i].second]);
+    const RealT minSeparation = mLocalSearchRadius / 2;
+    auto normalisedDistance = [this](const VectorT<RealT> &a, const VectorT<RealT> &b) {
+      RealT sum = 0;
+      for(Eigen::Index d = 0; d < a.size(); ++d) {
+        const RealT range = std::max(mDomain.max(d) - mDomain.min(d), std::numeric_limits<RealT>::epsilon());
+        sum += sqr((a[d] - b[d]) / range);
+      }
+      return std::sqrt(sum);
+    };
+    std::vector<bool> used(eiScores.size(), false);
+    for(size_t i = 0; i < eiScores.size() && selected.size() < numPoints; ++i) {
+      const auto &candidate = candidates[eiScores[i].second];
+      bool tooClose = false;
+      for(const auto &chosen : selected) {
+        if(normalisedDistance(candidate, chosen) < minSeparation) {
+          tooClose = true;
+          break;
+        }
+      }
+      if(!tooClose) {
+        selected.push_back(candidate);
+        used[i] = true;
+      }
+    }
+    // Not enough far-apart candidates: fill with the best remaining.
+    for(size_t i = 0; i < eiScores.size() && selected.size() < numPoints; ++i) {
+      if(!used[i])
+        selected.push_back(candidates[eiScores[i].second]);
     }
 
     mPosition += numPoints;
