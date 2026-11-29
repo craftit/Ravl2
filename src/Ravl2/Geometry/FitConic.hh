@@ -37,7 +37,8 @@ namespace Ravl2
     });
     //cerr << "A=" << A.range(0).size() << " " << A.range(1).size() << " Vec=" << c.size() << "\n";
     VectorT<RealT> result;
-    LeastSquaresEq0Mag1(A, result);
+    if(!LeastSquaresEq0Mag1(A, result))
+      return std::nullopt;// degenerate points (e.g. collinear): no unique conic
 
     //SPDLOG_INFO("Result1={}", result);
     // --------- Undo normalisation ----------------
@@ -55,93 +56,75 @@ namespace Ravl2
     return 0;
   }
 
-#if 0
-  //! @brief Fit ellipse to points.
-  //! @param: points -  Set of points to fit to an ellipse.
-  //! @param: ellipse - Ellipse structure to store result in.
-  //! Based on method presented in 'Numerically Stable Direct Least Squares Fitting of Ellipses'
-  //! by Radim Halir and Jan Flusser.
-
-  template<typename RealT>
-  std::optional<RealT> fitEllipse(Conic2<RealT> &conic, const std::vector<Point<RealT,2>> &points) {
-    if(points.size() < 5)
+  //! @brief Fit an ellipse to points, as a conic constrained to be an ellipse (4ac - b^2 = 1).
+  //! Unlike fit(Conic2&, ...), which can return a hyperbola or parabola for noisy or partial data, this
+  //! always gives an ellipse. From 'Numerically Stable Direct Least Squares Fitting of Ellipses' by Radim Halir
+  //! and Jan Flusser (1998), on points normalised to their centroid and mean distance.
+  //! @param conic Set to the ellipse, as a conic.
+  //! @param points At least 5 points.
+  //! @return The algebraic residual (the constrained eigenvalue, >= 0 and 0 for an exact fit); std::nullopt
+  //! for fewer than 5 points or degenerate (e.g. collinear) points.
+  template <typename RealT>
+  std::optional<RealT> fitEllipse(Conic2<RealT> &conic, const std::vector<Point<RealT, 2>> &points)
+  {
+    const auto samples = points.size();
+    if(samples < 5)
       return std::nullopt;
-
-    // Normalise points.
-
-//    Matrix<RealT,3,3> Hi;
-//    std::vector<Point<RealT,2>> normPoints;
-//    Normalise(points,normPoints,Hi);
-
-    typename MatrixT<RealT>::shape_type sh = {points.size(), 3};
-    Tensor<RealT,2> D1 = xt::empty<RealT>(sh);
-    Tensor<RealT,2> D2 = xt::empty<RealT>(sh);
-    size_t i = 0;
-    // Fill in 'D'
-    auto [mean,scale] = normalise<RealT,2>(points,[&D1,&D2,&i](const Point<RealT,2> &l) {
-        D1(i,0) = sqr(l[0]);
-        D1(i,1) = l[0] * l[1];
-        D1(i,2) = sqr(l[1]);
-
-        D2(i,0) = l[0];
-        D2(i,1) = l[1];
-        D2(i,2) = 1;
-        i++;
-      });
-    ONDEBUG(SPDLOG_INFO("Norm Mean={} Scale={}", mean, scale));
-
-    Tensor<RealT,2> S1 = xt::linalg::dot(xt::transpose(D1),D1);
-    Tensor<RealT,2> S2 = xt::linalg::dot(xt::transpose(D1),D2);
-    Tensor<RealT,2> S3 = xt::linalg::dot(xt::transpose(D2),D2);
-
-    ONDEBUG(std::cerr << "S1=" << S1 << "\n");
-    ONDEBUG(std::cerr << "S2=" << S2 << "\n");
-    ONDEBUG(std::cerr << "S3=" << S3 << "\n");
-
-    S3 = xt::linalg::inv(S3);
-    Tensor<RealT,2> T = xt::linalg::dot(S3,xt::transpose(S2)) * -1;
-    Tensor<RealT,2> M = S1 + xt::linalg::dot(S2,T);
-    M = Tensor<RealT,2>({{M(2,0)/2,M(2,1)/2,M(2,2)/2},
-                         {-M(1,0),-M(1,1),-M(1,2)},
-                         {M(0,0)/2,M(0,1)/2,M(0,2)/2}});
-
-    ONDEBUG(std::cerr << "M=" << M << "\n");
-//    EigenValueC<RealT> evs(M);
-//    Tensor<RealT,2> eD;
-//    evs.getD(eD);
-//    ONDEBUG(std::cerr << "D=" << eD << "\n");
-//    Tensor<RealT,2> ev = evs.EigenVectors();
-
-    auto [ed,ev] = xt::linalg::eigh(M);
-
-    ONDEBUG(std::cerr << "ev=" << ev << "\n");
-    ONDEBUG(std::cerr << "ed=" << ed << "\n");
-//    VectorT<RealT> cond =
-//      VectorT<RealT>(ev.SliceRow(0)) * VectorT<RealT>(ev.SliceRow(2)) * 4
-//      - VectorT<RealT>(ev.SliceRow(1)) * VectorT<RealT>(ev.SliceRow(1));
-
-    auto cond = xt::eval(xt::view(ev, 0, xt::all()) * xt::view(ev, 2, xt::all()) * 4 - xt::view(ev, 1, xt::all()) * xt::view(ev, 1, xt::all()));
-
-    ONDEBUG(std::cerr << "Cond=" << cond << "\n");
-//    VectorT<RealT> a1 = ev.SliceColumn(cond.IndexOfMax());
-//    VectorT<RealT> a = a1.Append(T * a1);
-
-    Vector<RealT,3> a1 = xt::view(ev, xt::all(), xt::argmax(cond)());
-    Vector<RealT,3> a2 = xt::linalg::dot(T , a1);
-    Vector<RealT,6> a = xt::concatenate(xt::xtuple(a1, a2),1);
-
-    // Undo normalisation.
-    Conic2 Cr(a);
-    Matrix<RealT,3,3> Hi(
-      {{ scale,0,-mean[0] * scale},
-       {0,scale,-mean[1] * scale},
-       { 0,0,1}});
-
-    Matrix<RealT,3,3> nC = xt::linalg::dot( xt::linalg::dot(xt::transpose(Hi) ,Cr.C()), Hi);
-    conic = Conic2(nC);
-    return 0;
+    MatrixT<RealT> D1(Eigen::Index(samples), 3);
+    MatrixT<RealT> D2(Eigen::Index(samples), 3);
+    Eigen::Index i = 0;
+    auto [mean, scale] = normalise<RealT, 2>(points, [&D1, &D2, &i](const Point<RealT, 2> &p) {
+      D1(i, 0) = sqr(p[0]);
+      D1(i, 1) = p[0] * p[1];
+      D1(i, 2) = sqr(p[1]);
+      D2(i, 0) = p[0];
+      D2(i, 1) = p[1];
+      D2(i, 2) = 1;
+      i++;
+    });
+    const Matrix<RealT, 3, 3> S1 = D1.transpose() * D1;
+    const Matrix<RealT, 3, 3> S2 = D1.transpose() * D2;
+    const Matrix<RealT, 3, 3> S3 = D2.transpose() * D2;
+    // S3 is singular when the points are collinear.
+    Eigen::FullPivLU<Matrix<RealT, 3, 3>> lu(S3);
+    if(!lu.isInvertible())
+      return std::nullopt;
+    const Matrix<RealT, 3, 3> T = -(lu.solve(S2.transpose()));
+    const Matrix<RealT, 3, 3> M = S1 + S2 * T;
+    // Premultiply by the inverse of the constraint matrix C1 = [[0,0,2],[0,-1,0],[2,0,0]].
+    Matrix<RealT, 3, 3> Mc;
+    Mc.row(0) = M.row(2) / 2;
+    Mc.row(1) = -M.row(1);
+    Mc.row(2) = M.row(0) / 2;
+    Eigen::EigenSolver<Matrix<RealT, 3, 3>> eigen(Mc);
+    if(eigen.info() != Eigen::Success)
+      return std::nullopt;
+    // The ellipse is the eigenvector with 4ac - b^2 > 0 (there's exactly one for non-degenerate data).
+    int best = -1;
+    RealT bestCond = 0;
+    Vector<RealT, 3> a1;
+    for(int k = 0; k < 3; ++k) {
+      const Vector<RealT, 3> v = eigen.eigenvectors().col(k).real();
+      const RealT cond = 4 * v[0] * v[2] - sqr(v[1]);
+      if(cond > bestCond) {
+        bestCond = cond;
+        best = k;
+        a1 = v;
+      }
+    }
+    if(best < 0)
+      return std::nullopt;
+    const Vector<RealT, 3> a2 = T * a1;
+    Vector<RealT, 6> a;
+    a << a1, a2;
+    // Undo the normalisation.
+    Conic2<RealT> Cr(a);
+    const Matrix<RealT, 3, 3> Hi({{scale, 0, -mean[0] * scale},
+                                  {0, scale, -mean[1] * scale},
+                                  {0, 0, 1}});
+    conic = Conic2<RealT>(Matrix<RealT, 3, 3>(Hi.transpose() * Cr.C() * Hi));
+    return std::max(RealT(0), eigen.eigenvalues()[best].real());
   }
-#endif
   
   //! @brief Fit ellipse to points.
 

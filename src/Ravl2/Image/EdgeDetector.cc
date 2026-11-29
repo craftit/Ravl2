@@ -3,6 +3,7 @@
 // edge-linking design by George Matas, Radek Marik and Charles Galambos.
 
 #include "Ravl2/Image/EdgeDetector.hh"
+#include "Ravl2/Image/EdgeSobel.hh"
 
 #include <cmath>
 #include <cstdint>
@@ -37,16 +38,12 @@ namespace Ravl2
     if(gradRange.empty()) { return chains; }
 
     // --- 1. Sobel gradient (dRow, dCol) + magnitude. ---
-    Array<float, 2> dRow(gradRange), dCol(gradRange), mag(gradRange);
+    Array<float, 2> dRow, dCol;
+    edgeSobel(grey, dRow, dCol);
+    Array<float, 2> mag(gradRange);
     for(int r : gradRange[0]) {
       for(int c : gradRange[1]) {
-        const float gr = float(grey[r + 1][c - 1] + 2 * grey[r + 1][c] + grey[r + 1][c + 1]
-                                - grey[r - 1][c - 1] - 2 * grey[r - 1][c] - grey[r - 1][c + 1]);
-        const float gc = float(grey[r - 1][c + 1] + 2 * grey[r][c + 1] + grey[r + 1][c + 1]
-                                - grey[r - 1][c - 1] - 2 * grey[r][c - 1] - grey[r + 1][c - 1]);
-        dRow[r][c] = gr;
-        dCol[r][c] = gc;
-        mag[r][c] = std::hypot(gr, gc);
+        mag[r][c] = std::hypot(dRow[r][c], dCol[r][c]);
       }
     }
 

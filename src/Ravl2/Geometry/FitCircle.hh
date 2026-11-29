@@ -20,15 +20,16 @@
 #define ONDEBUG(x)
 #endif
 
+#include <limits>
+
 namespace Ravl2
 {
 
   //! @brief Fit points to a circle.
   //! @param circle Circle to fit.
   //! @param points Points to fit.
-  //! @return Residual from the least squares fit, or invalid option if it failed.
-  //! 'residual' is from the least squares fit and can be used to assess
-  //! the quality of the fit.  Returns false if fit failed.
+  //! @return The RMS distance of the points from the fitted circle; std::nullopt for fewer than 3 points or
+  //! points with no unique circle (collinear or coincident).
   template <typename RealT>
   std::optional<RealT> fit(Circle<RealT> &circle, const std::vector<Point<RealT, 2>> &points)
   {
@@ -49,18 +50,26 @@ namespace Ravl2
       i++;
     });
 
-    //auto [x, residual, rank, s] = xt::linalg::lstsq(A, B);
-    //SPDLOG_INFO("A:{} \n B:{}", A,B);
     auto solver = A.template bdcSvd<Eigen::ComputeThinU | Eigen::ComputeThinV>();
+    // Collinear (or coincident) points leave A rank deficient: no unique circle.
+    solver.setThreshold(std::numeric_limits<RealT>::epsilon() * RealT(numSamples) * RealT(8));
+    if(solver.rank() < 3)
+      return std::nullopt;
     auto x = solver.solve(B);
 
     const RealT X = x[0] / -2;
     const RealT Y = x[1] / -2;
-    const RealT radius = std::sqrt(((X * X) + (Y * Y)) - x[2]);
+    const RealT radiusSqr = ((X * X) + (Y * Y)) - x[2];
+    if(!(radiusSqr > 0))
+      return std::nullopt;
+    const RealT radius = std::sqrt(radiusSqr);
     scale = 1 / scale;
     circle = Circle<RealT>((toPoint<RealT>(X, Y) * scale) + mean, radius * scale);
-    //SPDLOG_INFO("Circle2dC::FitLSQ() Center={} Radius={}", circle.Centre(), circle.Radius());
-    return 0;//residual() * scale;
+    // RMS distance of the points from the circle, in the points' units.
+    RealT sumSq = 0;
+    for(const auto &p : points)
+      sumSq += sqr((p - circle.Centre()).norm() - circle.Radius());
+    return std::sqrt(sumSq / RealT(numSamples));
   }
 
 }// namespace Ravl2

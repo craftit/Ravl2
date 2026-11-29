@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <concepts>
+#include <type_traits>
 #include <cereal/cereal.hpp>
 
 namespace Ravl2
@@ -19,10 +20,11 @@ namespace Ravl2
   template <typename DataT, unsigned N>
   class ArrayAccess;
 
-  //! Define types that can be used as an index
+  //! Types that can be used as an index: integers (int, unsigned, size_t, ...).
+  //! (A requires-expression of 'std::is_convertible_v<...>' only checks that the expression is valid, so the old
+  //! definition accepted any type.)
   template <typename DataT>
-  concept IndexType = requires(DataT data)
-  { std::is_convertible_v<DataT, int>; };
+  concept IndexType = std::integral<std::remove_cvref_t<DataT>>;
 
   //! Iterable container with a size() method
   //! Where

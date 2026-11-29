@@ -30,8 +30,8 @@ namespace Ravl2
       out = Array<DataOutT, 3>(outRange);
     for(int r : outRange[0]) {
       for(int c : outRange[1]) {
-        out[r][c][0] = img[r + 1][c - 1] + img[r + 1][c] * 2 + img[r + 1][c + 1] - img[r - 1][c - 1] - img[r - 1][c] * 2 - img[r - 1][c + 1];
-        out[r][c][1] = img[r - 1][c + 1] + img[r][c + 1] * 2 + img[r + 1][c + 1] - img[r - 1][c - 1] - img[r][c - 1] * 2 - img[r + 1][c - 1];
+        out[r][c][0] = DataOutT(img[r + 1][c - 1] + img[r + 1][c] * 2 + img[r + 1][c + 1] - img[r - 1][c - 1] - img[r - 1][c] * 2 - img[r - 1][c + 1]);
+        out[r][c][1] = DataOutT(img[r - 1][c + 1] + img[r][c + 1] * 2 + img[r + 1][c + 1] - img[r - 1][c - 1] - img[r][c - 1] * 2 - img[r + 1][c - 1]);
       }
     }
   }
@@ -47,8 +47,8 @@ namespace Ravl2
       outCol = Array<DataOutT, 2>(outRange);
     for(int r : outRange[0]) {
       for(int c : outRange[1]) {
-        outRow[r][c] = img[r + 1][c - 1] + img[r + 1][c] * 2 + img[r + 1][c + 1] - img[r - 1][c - 1] - img[r - 1][c] * 2 - img[r - 1][c + 1];
-        outCol[r][c] = img[r - 1][c + 1] + img[r][c + 1] * 2 + img[r + 1][c + 1] - img[r - 1][c - 1] - img[r][c - 1] * 2 - img[r + 1][c - 1];
+        outRow[r][c] = DataOutT(img[r + 1][c - 1] + img[r + 1][c] * 2 + img[r + 1][c + 1] - img[r - 1][c - 1] - img[r - 1][c] * 2 - img[r - 1][c + 1]);
+        outCol[r][c] = DataOutT(img[r - 1][c + 1] + img[r][c + 1] * 2 + img[r + 1][c + 1] - img[r - 1][c - 1] - img[r][c - 1] * 2 - img[r + 1][c - 1]);
       }
     }
   }

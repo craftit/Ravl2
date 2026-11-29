@@ -36,6 +36,10 @@ TEST_CASE("base64")
     std::vector<std::byte> dat = Ravl2::base64Decode(testStr);
     ASSERT_EQ(dat.size(), 0);
 
+    // Bytes outside the alphabet, 0xFF included, are skipped like whitespace.
+    testStr = std::string("QUJD") + char(0xFF);
+    CHECK(Ravl2::base64DecodeToString(testStr) == "ABC");
+
     testStr = "====";
     dat = Ravl2::base64Decode(testStr);
     ASSERT_EQ(dat.size(), 1);

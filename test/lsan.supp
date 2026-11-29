@@ -1,0 +1,4 @@
+# LeakSanitizer suppressions for the test runs (set through LSAN_OPTIONS in test/CMakeLists.txt).
+# NVIDIA's driver leaks a little in cuInit when a second NVDEC decoder is opened; not ours to fix.
+leak:libcuda.so
+leak:libnvcuvid.so

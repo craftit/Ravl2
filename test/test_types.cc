@@ -4,6 +4,7 @@
 
 #include "Ravl2/Catch2checks.hh"
 #include "Ravl2/Types.hh"
+#include "Ravl2/Concepts.hh"
 
 namespace Ravl2
 {
@@ -41,5 +42,21 @@ namespace Ravl2
     objPtr = &objBase;
     CHECK(typeName(*objPtr) == "Test::Base");
   }
+
+  TEST_CASE("fromString<bool> accepts words in any case")
+  {
+    CHECK(fromString<bool>("True"));
+    CHECK(fromString<bool>("TRUE"));
+    CHECK(fromString<bool>("1"));
+    CHECK_FALSE(fromString<bool>("False"));
+    CHECK_FALSE(fromString<bool>("0"));
+  }
+
+  // IndexType accepts integers only.
+  static_assert(IndexType<int>);
+  static_assert(IndexType<const unsigned &>);
+  static_assert(IndexType<std::size_t>);
+  static_assert(!IndexType<float>);
+  static_assert(!IndexType<std::string>);
 
 }

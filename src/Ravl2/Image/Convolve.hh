@@ -5,6 +5,9 @@
 #pragma once
 
 #include <cassert>
+#include <cmath>
+#include <limits>
+#include <type_traits>
 #include <span>
 #include <vector>
 #include "Ravl2/Array.hh"
@@ -37,6 +40,26 @@ namespace Ravl2
     return kernel;
   }
 
+  namespace detail
+  {
+    //! Store a convolution sum: rounded to nearest and saturated for integer outputs from floating sums
+    //! (a plain cast truncates towards zero and wraps out-of-range values).
+    template <typename OutT, typename AccT>
+    constexpr OutT convolveResult(AccT sum)
+    {
+      if constexpr(std::is_integral_v<OutT> && std::is_floating_point_v<AccT>) {
+        const AccT rounded = std::round(sum);
+        if(rounded <= AccT(std::numeric_limits<OutT>::lowest()))
+          return std::numeric_limits<OutT>::lowest();
+        if(rounded >= AccT(std::numeric_limits<OutT>::max()))
+          return std::numeric_limits<OutT>::max();
+        return OutT(rounded);
+      } else {
+        return OutT(sum);
+      }
+    }
+  }// namespace detail
+
   //! @brief Correlate image rows with a 1D kernel (along the contiguous column dimension).
   //! out[r][c] = sum_i kernel[i] * img[r][c + i - radius], radius = kernel.size()/2.
   //! Note these are correlation semantics: the kernel is not flipped. This makes no
@@ -63,7 +86,7 @@ namespace Ravl2
         for(size_t i = 0; i < kernel.size(); ++i) {
           sum += kernel[i] * AccT(rowPtr[int(i) - radius]);
         }
-        *outPtr = OutT(sum);
+        *outPtr = detail::convolveResult<OutT>(sum);
       }
     }
   }
@@ -94,7 +117,7 @@ namespace Ravl2
         for(size_t i = 0; i < kernel.size(); ++i) {
           sum += kernel[i] * AccT(*(rowPtrs[i]++));
         }
-        *outPtr = OutT(sum);
+        *outPtr = detail::convolveResult<OutT>(sum);
       }
     }
   }

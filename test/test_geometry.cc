@@ -450,55 +450,55 @@ namespace Ravl2
       CHECK(std::abs(Angle<RealT, 1>(ang).diff(Angle<RealT, 1>(0))) < 1e-5f);
 
     }
-#if 0
     SECTION("Fitting Orientations")
     {
-      using RealT = float;
-
-      // Generates series of ellipses with orientations from 0 to pi
-      size_t numSteps = 10;
-      RealT angleStep = std::numbers::pi_v<RealT>/RealT(numSteps);
-      for(size_t j = 0;j < numSteps;j++) {
-        RealT tangle = RealT(j) * angleStep;
-        Point<RealT,2> gtc = toPoint<RealT>(50,50);
-        // Generate ellipse
-        Ellipse<RealT> ellipse(gtc,RealT(40),RealT(20),tangle);
-        // Generate set of points on ellipse
-        RealT step = std::numbers::pi_v<RealT>/5;
-        std::vector<Point<RealT,2>> points;
-        points.reserve(10);
-        size_t i = 0;
-        for(RealT a = 0;i < 10;a += step,i++) {
-          points.push_back(ellipse.point(a));
+      using RealT = double;
+      // Ellipses with orientations from 0 to pi; points on part of each, with and without noise.
+      std::mt19937 rng(3);
+      std::normal_distribution<RealT> noise(0.0, 0.05);
+      for(int j = 0; j < 10; j++) {
+        const RealT tangle = RealT(j) * std::numbers::pi_v<RealT> / 10;
+        const Point<RealT,2> gtc = toPoint<RealT>(50, 50);
+        Ellipse<RealT> ellipse(gtc, RealT(40), RealT(20), tangle);
+        std::vector<Point<RealT,2>> exact, noisy;
+        for(int i = 0; i < 12; i++) {
+          const auto p = ellipse.point(RealT(i) * std::numbers::pi_v<RealT> / 8);// three quarters of the ellipse
+          exact.push_back(p);
+          noisy.push_back(p + toPoint<RealT>(noise(rng), noise(rng)));
         }
-        // Fit set of points to ellipse as conic
         Conic2<RealT> conic;
-        CHECK(fitEllipse(conic, points));
-        //cerr << "Conic=" << conic.C() << "\n";
+        REQUIRE(fitEllipse(conic, exact).has_value());
+        for(const auto &p : exact)
+          CHECK(conic.isOnCurve(p, 1e-6));
+        auto fitted = toEllipse(conic);
+        REQUIRE(fitted.has_value());
         Point<RealT,2> centre;
-        RealT min,maj,ang;
-        conic.ellipseParameters(centre, maj, min, ang);
-        SPDLOG_INFO("Conic representation parameters={} {} {} {}   Diff={}", centre, maj, min, ang, Angle<RealT, 1>(ang).diff(Angle<RealT, 1>(tangle)));
-        CHECK(xt::sum(xt::abs(centre - gtc))() < 0.00000001f);
-#if 0
-        if(std::abs(maj - 40) > 0.000000001) return __LINE__;
-        if(std::abs(min - 20) > 0.000000001) return __LINE__;
-        if(std::abs(Angle(ang,std::numbers::pi_v<RealT>).Diff(Angle(tangle,std::numbers::pi_v<RealT>))) > 0.000001) return __LINE__;
-        // Fit same set of points to ellipse as Ellipse
-        Ellipse ellipse2;
-        CHECK(FitEllipse(points,ellipse2));
-        // Check that fitted ellipse has same params as original
-        ellipse2.EllipseParameters(centre,maj,min,ang);
-        //cerr << "Ellipse representation parameters=" << centre << " " << maj << " " << min << " " << ang << "  Diff=" << Angle(ang,std::numbers::pi_v<RealT>).Diff(Angle(tangle,std::numbers::pi_v<RealT>)) << "\n";
-        if((centre - gtc).SumOfstd::abs() > 0.00000001) return __LINE__;
-        if(std::abs(maj - 40) > 0.000000001) return __LINE__;
-        if(std::abs(min - 20) > 0.000000001) return __LINE__;
-        //cerr << "param angle vs orig: " << ang << " " << tangle << endl;
-        if(std::abs(Angle(ang,std::numbers::pi_v<RealT>).diff(Angle(tangle,std::numbers::pi_v<RealT>))) > 0.000001) return __LINE__;
-#endif
+        RealT maj, min, ang;
+        fitted->ellipseParameters(centre, maj, min, ang);
+        CHECK((centre - gtc).norm() < 1e-6);
+        CHECK(std::abs(maj - 40) < 1e-6);
+        CHECK(std::abs(min - 20) < 1e-6);
+
+        // With noise it is still an ellipse, close to the original.
+        REQUIRE(fitEllipse(conic, noisy).has_value());
+        fitted = toEllipse(conic);
+        REQUIRE(fitted.has_value());
+        fitted->ellipseParameters(centre, maj, min, ang);
+        CHECK((centre - gtc).norm() < 1.0);
+        CHECK(std::abs(maj - 40) < 1.0);
+        CHECK(std::abs(min - 20) < 1.0);
       }
+      // Collinear points have no ellipse.
+      std::vector<Point<RealT,2>> line;
+      for(int i = 0; i < 6; i++)
+        line.push_back(toPoint<RealT>(i, 2 * i));
+      Conic2<RealT> conic;
+      CHECK_FALSE(fitEllipse(conic, line).has_value());
+      CHECK_FALSE(fit(conic, line).has_value());
+      Circle<RealT> circle;
+      CHECK_FALSE(fit(circle, line).has_value());
+      CHECK_THROWS_AS(Circle<float>(std::vector<Point<float,2>> {toPoint<float>(0, 0), toPoint<float>(1, 1), toPoint<float>(2, 2)}), std::invalid_argument);
     }
-#endif
   }
 
 
@@ -597,6 +597,34 @@ namespace Ravl2
 
 
 
+
+  TEST_CASE("FitSimilarity scale with noise matches Eigen::umeyama")
+  {
+    using RealT = double;
+    std::mt19937 rng(7);
+    std::normal_distribution<RealT> noise(0.0, 0.3);
+    std::uniform_real_distribution<RealT> coord(-5.0, 5.0);
+    std::vector<Point<RealT,3>> from, to;
+    Eigen::Matrix<RealT, 3, Eigen::Dynamic> src(3, 30), dst(3, 30);
+    const auto rot = Eigen::AngleAxis<RealT>(0.4, Vector<RealT,3>(1, 2, 3).normalized()).toRotationMatrix();
+    for(int i = 0; i < 30; ++i) {
+      Point<RealT,3> p(coord(rng), coord(rng), coord(rng));
+      Point<RealT,3> q = rot * p * 2.0 + Point<RealT,3>(1, -2, 3) + Point<RealT,3>(noise(rng), noise(rng), noise(rng));
+      from.push_back(p);
+      to.push_back(q);
+      src.col(i) = p;
+      dst.col(i) = q;
+    }
+    Matrix<RealT,3,3> rotation;
+    Vector<RealT,3> translation;
+    RealT scale = 0;
+    REQUIRE(fitSimilarity<RealT,3>(rotation, translation, scale, to, from, false));
+    const Eigen::Matrix<RealT, 4, 4> reference = Eigen::umeyama(src, dst, true);
+    const RealT referenceScale = reference.block<3, 3>(0, 0).col(0).norm();
+    CHECK(std::abs(scale - referenceScale) < 1e-9);
+    CHECK((rotation * scale - reference.block<3, 3>(0, 0)).cwiseAbs().maxCoeff() < 1e-9);
+    CHECK((translation - reference.block<3, 1>(0, 3)).cwiseAbs().maxCoeff() < 1e-9);
+  }
 
   TEST_CASE("FitSimilarity")
   {

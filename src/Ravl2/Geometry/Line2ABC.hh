@@ -113,20 +113,27 @@ namespace Ravl2
       return isNearZero(B()) ? 0 : (-A() * x - C()) / B();
     }
     
+    //! Tolerance on cross(normal, line.normal) for "parallel": relative to the normals' lengths, so it's the
+    //! same angle (about epsilon radians) however the lines are scaled.
+    [[nodiscard]] RealT parallelTolerance(const Line2ABC &line) const
+    {
+      return std::numeric_limits<RealT>::epsilon() * this->normal().norm() * line.normal().norm();
+    }
+
     //! Returns true if the lines are parallel.
-    [[nodiscard]] inline constexpr bool isParallel(const Line2ABC &line) const
+    [[nodiscard]] inline bool isParallel(const Line2ABC &line) const
     {
       RealT crossSize = cross(this->normal(), line.normal());
-      return isNearZero(crossSize);
+      return isNearZero(crossSize, parallelTolerance(line));
     }
 
     //! Find the intersection of two lines.
     //! If the intersection doesn't exist, the function returns false.
     //! The intersection is assigned to 'here'.
-    inline constexpr bool intersection(const Line2ABC &line, Point<RealT, 2> &here) const
+    inline bool intersection(const Line2ABC &line, Point<RealT, 2> &here) const
     {
       RealT crossSize = cross(this->normal(), line.normal());
-      if(isNearZero(crossSize))
+      if(isNearZero(crossSize, parallelTolerance(line)))
         return false;
       here = toPoint<RealT>((line.C() * B() - line.B() * C()) / crossSize,
                             (line.A() * C() - line.C() * A()) / crossSize);
@@ -136,10 +143,10 @@ namespace Ravl2
     //! Returns the intersection of both lines.
     //! If the intersection
     //! doesn't exist, the function returns Point<RealT,2>(0,0).
-    [[nodiscard]] inline constexpr Point<RealT, 2> intersection(const Line2ABC &line) const
+    [[nodiscard]] inline Point<RealT, 2> intersection(const Line2ABC &line) const
     {
       RealT crossSize = cross(this->normal(), line.normal());
-      if(isNearZero(crossSize))
+      if(isNearZero(crossSize, parallelTolerance(line)))
         return toPoint<RealT>(0.0, 0.0);
       return toPoint<RealT>((line.C() * B() - line.B() * C()) / crossSize,
                             (line.A() * C() - line.C() * A()) / crossSize);

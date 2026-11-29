@@ -22,6 +22,33 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- **Breaking:** `fit(Line2ABC&, points)` is a total least squares fit (perpendicular distances, points centred
+  first) and returns `std::optional<RealT>`: the RMS distance of the points from the line, or `std::nullopt` for
+  fewer than two distinct points. It was a y-on-x (or x-on-y) regression from raw moments, which lost precision
+  far from the origin, and it returned the correlation coefficient.
+- `fitSimilarity` (and its `Affine` overload) uses Umeyama's least-squares scale. The old ratio of the
+  point spreads was only right without noise and over-estimated the scale as noise grew. Results now match
+  `Eigen::umeyama`.
+- `fit(Circle&, points)` returns the RMS distance of the points from the circle (it returned 0), and
+  `std::nullopt` for collinear points. `fit(Conic2&, points)` and `fitProjection` fail on degenerate points
+  instead of returning an arbitrary solution (`LeastSquaresEq0Mag1` checks the null space is one-dimensional).
+- `computeMeanVariance` uses two passes with compensation, accumulated in at least double precision; the one-pass
+  formula lost all precision when the mean was large compared with the spread.
+- Integer outputs of `convolveHorizontal`/`convolveVertical`/`gaussianBlur` are rounded to nearest and saturated
+  (they were truncated and wrapped).
+- `SobolSequence`'s default bit count is the type's mantissa capped at 30: 24 for float (whose points could
+  round up to 1.0), 30 for double (the old default of 62 shifted past 32 bits: undefined behaviour). Float
+  sequences now end after 2^24 - 1 points.
+- The quasi-random sample generator (`SobolSampleGenerator`, registered as "Sobol") is documented as the Halton
+  sequence it is, and uses a distinct prime for every dimension; from the 16th dimension on, coordinates used to
+  copy earlier ones.
+- Parallel and singularity tests in `Line2ABC`, `Line3PV` and `Plane3ABCD` are relative to the vectors' lengths
+  (an angle), so they no longer depend on how the lines or planes are scaled. `Line2ABC::isParallel` and
+  `intersection` are no longer `constexpr`.
+- `fromString<bool>` accepts "true"/"false" in any case.
+- **Breaking:** the `IndexType` concept accepts integer types only; it accepted any type.
+- `base64Decode` skips byte 0xFF like other non-alphabet bytes (it decoded it as 'A').
+
 - **Breaking:** one end-of-stream rule for `StreamIterator` (see `next()`): when there is no next frame, `next()`
   returns `EndOfStream` and the iterator is then at the end, with `isAtEnd()` true and `currentFrame()` null.
   The in-memory iterator used to return success on stepping past the last frame and report the end on the call
@@ -229,6 +256,12 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `leastSquaresQR` and `leastSquaresFixedRank` (`Math/LeastSquares.hh`), returning `std::nullopt` for rank
+  deficient systems.
+- `fitEllipse(Conic2&, points)`: Halir and Flusser's direct ellipse fit, which always gives an ellipse.
+- `Circle(points)` fits a circle (it asserted "not implemented").
+- The FFT accepts any length: sizes with a prime factor above 2053 used to throw. The forward transform's 1/n
+  scaling is documented.
 - `Ravl2RealSense` (optional, built when librealsense2 is found, including ROS installs under `/opt/ros/*`, or
   with `-Drealsense2_DIR=...`; `RAVL2_WITH_REALSENSE`): `RealSense::Camera` streams
   synchronised colour, depth (with the device's depth scale) and infrared from a D4xx or a `.bag` recording,

@@ -46,7 +46,8 @@ namespace Ravl2
       auto axb = cross(this->Direction(), line.Direction());
       RealT axbNorm = sumOfSqr(axb);
 
-      if(isNearZero(axbNorm))
+      // Relative to the directions' lengths: the same angle however they're scaled.
+      if(isNearZero(axbNorm, std::numeric_limits<RealT>::epsilon() * sumOfSqr(this->Direction()) * sumOfSqr(line.Direction())))
         throw std::runtime_error("LinePV<RealT,3>::ShortestLine(): the lines are almost parallel");
       Vector<RealT, 3> pmr(this->FirstPoint() - line.FirstPoint());
       Point<RealT, 3> p1(this->FirstPoint()

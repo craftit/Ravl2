@@ -8,6 +8,7 @@
 #pragma once
 
 #include <numbers>
+#include <type_traits>
 #include <iostream>
 #include <vector>
 #include <cereal/cereal.hpp>
@@ -120,19 +121,30 @@ namespace Ravl2
   template <typename RealT>
   constexpr MeanVariance<RealT> computeMeanVariance(const std::vector<RealT> &data, SampleStatisticsT sampleStatistics)
   {
+    // Two passes: the mean, then the squared deviations from it. (The one-pass sum(x^2) - sum(x)^2/n cancels
+    // catastrophically when the mean is large compared with the spread, and can even go negative.)
+    // Sums are accumulated in at least double precision.
+    using AccT = std::conditional_t<(sizeof(RealT) < sizeof(double)), double, RealT>;
     auto n = data.size();
-    RealT var = 0;
-    RealT sum = 0;
+    if(n == 0)
+      return MeanVariance<RealT>(0, 0, 0);
+    AccT sum = 0;
     for(auto it : data) {
-      sum += it;
-      var += sqr(it);
+      sum += AccT(it);
     }
-    const RealT rn = RealT(n);
-    const RealT mean = sum / rn;
-    RealT sn = rn;
+    const AccT rn = AccT(n);
+    const AccT mean = sum / rn;
+    AccT sumSq = 0;
+    AccT sumDev = 0;// compensates for rounding in the mean
+    for(auto it : data) {
+      const AccT d = AccT(it) - mean;
+      sumSq += d * d;
+      sumDev += d;
+    }
+    AccT sn = rn;
     if(sampleStatistics == SampleStatisticsT::SAMPLE) sn--;
-    var = (var - sqr(sum) / rn) / sn;
-    return MeanVariance<RealT>(n, mean, var);
+    const RealT var = sn > 0 ? RealT((sumSq - sumDev * sumDev / rn) / sn) : RealT(0);
+    return MeanVariance<RealT>(n, RealT(mean), var);
   }
 
   //: Add another MeanVariance to this one.

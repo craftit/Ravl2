@@ -76,7 +76,7 @@ namespace Ravl2
 
     //! @brief Add an element to the queue, blocking if the queue is full.
     //! @param data the element to add to the queue
-    void push(const DataT &&data)
+    void push(DataT &&data)
     {
       std::unique_lock<std::mutex> lock(m_mutex);
       while(m_queue.size() >= m_maxSize) {

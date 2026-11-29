@@ -78,9 +78,6 @@ namespace Ravl2
       return false;
     }
 
-    // Compute the scaling. With forceUnitScale the scale is 1, so callers can always apply 'scale'.
-    scale = forceUnitScale ? RealT(1) : std::sqrt(ps2/ps1);
-
     // Compute the rotation from the covariance matrix.
     covar /= n;
 
@@ -101,6 +98,11 @@ namespace Ravl2
     }
 
     rotation = u * s * v.transpose();
+
+    // Umeyama's least-squares scale: trace(D S) / variance of the 'from' points (eq. 42). (sqrt(ps2/ps1), the
+    // ratio of the spreads, is only right without noise: it over-estimates the scale as noise grows.)
+    // With forceUnitScale the scale is 1, so callers can always apply 'scale'.
+    scale = forceUnitScale ? RealT(1) : d.sum() / (ps1 / n);
 
     // Compute the translation.
     if(forceUnitScale) {

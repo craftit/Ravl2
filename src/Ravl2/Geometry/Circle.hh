@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include <stdexcept>
+#include <vector>
 #include "Ravl2/Assert.hh"
 #include "Ravl2/Math.hh"
 #include "Ravl2/Geometry/Geometry.hh"
@@ -17,6 +19,12 @@
 namespace Ravl2
 {
   //! Circle in 2-D space.
+
+  template <typename RealT>
+  class Circle;
+
+  template <typename RealT>
+  std::optional<RealT> fit(Circle<RealT> &circle, const std::vector<Point<RealT, 2>> &points);
 
   template <typename RealT>
   class Circle
@@ -41,13 +49,13 @@ namespace Ravl2
       *this = *fitted;
     }
 
-    //! Fit circle to a set of points.
-    constexpr explicit Circle(const std::vector<Point<RealT, 2>> &points)
+    //! Fit a circle to a set of points by least squares (see fit() in FitCircle.hh, which must be included
+    //! for types other than float).
+    //! @throws std::invalid_argument if the points don't define a circle (fewer than 3, or collinear).
+    explicit Circle(const std::vector<Point<RealT, 2>> &points)
     {
-      (void)points;
-      //RealT tmp;
-      //FitLSQ(points, tmp);
-      RavlAssertMsg(false, "not implemented");
+      if(!Ravl2::fit(*this, points))
+        throw std::invalid_argument("Circle: the points don't define a circle (fewer than 3, or collinear)");
     }
 
     //! Fit a circle from 3 points on its circumference
@@ -133,9 +141,8 @@ namespace Ravl2
 
   };
 
-  //! @brief Fit points to a circle.
-  //! 'residual' is from the least squares fit and can be used to assess
-  //! the quality of the fit.  Returns false if fit failed.
+  //! @brief Fit points to a circle (defined in FitCircle.hh).
+  //! @return The RMS distance of the points from the circle; std::nullopt if the points don't define one.
   template <typename RealT>
   std::optional<RealT> fit(Circle<RealT> &circle, const std::vector<Point<RealT, 2>> &points);
 

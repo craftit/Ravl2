@@ -154,10 +154,11 @@ namespace Ravl2
     CostDomain<RealT> mDomain;//!< Current domain
   };
 
-  //! Sobol quasi-random sequence generator
+  //! Quasi-random (low-discrepancy) sequence generator.
   //!
-  //! Generates low-discrepancy sequences using a simplified Sobol-like approach
-  //! based on van der Corput sequences with different prime bases per dimension.
+  //! Despite the name (kept for configuration compatibility: it's registered as "Sobol"), this is a Halton
+  //! sequence: a van der Corput sequence in a different prime base for each dimension. For a true Sobol
+  //! sequence of up to 6 dimensions see Ravl2/Math/SobolSequence.hh.
   class SobolSampleGenerator : public SampleGenerator
   {
   public:

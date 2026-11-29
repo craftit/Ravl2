@@ -16,6 +16,12 @@
 
 namespace Ravl2
 {
+  // Conventions for all the transforms below:
+  //  - The forward transform is scaled by 1/n: X[k] = (1/n) * sum_j x[j] * exp(-2*pi*i*j*k/n).
+  //    The inverse is not scaled: x[j] = sum_k X[k] * exp(+2*pi*i*j*k/n). So inverse(forward(x)) == x, but
+  //    X[0] is the mean of x, not its sum (numpy, FFTW and OpenCV's dft leave the forward transform unscaled).
+  //  - Any length works. The cost is O(n * sum of n's prime factors), so lengths with only small factors are
+  //    fast and a large prime length is O(n^2).
 
   //! @brief Compute the Fast Fourier Transform of a real signal.
   //! @param result The output of the FFT, must be the same size as the input signal.

@@ -162,9 +162,12 @@ catch_discover_tests(
   .xml
   # Catch2 exits with 4 when everything it ran was skipped (e.g. no camera for the capture test): report that
   # as skipped, not failed.
+  # Sanitizer builds: ignore leaks inside NVIDIA's driver (see lsan.supp). Harmless in other builds.
   PROPERTIES
   SKIP_RETURN_CODE
-  4)
+  4
+  ENVIRONMENT
+  "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/lsan.supp")
 
 # Add a file containing a set of constexpr tests
 add_executable(constexpr_tests constexpr_tests.cpp)

@@ -40,8 +40,8 @@ namespace Ravl2
   static const std::byte *buildDecodeTable()
   {
     static std::byte dtable[256];
-    uint8_t i;
-    for(i = 0; i < 255; i++)
+    unsigned i;
+    for(i = 0; i < 256; i++)// every byte, including 0xFF, is invalid until set below
       dtable[i] = std::byte(0x80);
     for(i = 'A'; i <= 'I'; i++)
       dtable[i] = std::byte(0 + (i - 'A'));

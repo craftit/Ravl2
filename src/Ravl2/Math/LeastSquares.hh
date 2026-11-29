@@ -11,6 +11,9 @@
 //! file="Ravl/Math/LinearAlgebra/General/LeastSquares.hh"
 
 #pragma once
+#include <algorithm>
+#include <limits>
+#include <optional>
 #include "Ravl2/Math/LinearAlgebra.hh"
 
 namespace Ravl2
@@ -79,53 +82,67 @@ namespace Ravl2
   template <typename RealT>
   bool LeastSquaresEq0Mag1(const MatrixT<RealT> &X, VectorT<RealT> &rv)
   {
+    // The solution is the right singular vector of the smallest singular value. It's only unique if X has
+    // rank cols - 1: fewer rows than that, or a second near-zero singular value (degenerate data, such as
+    // collinear points for a conic), leaves a family of solutions, and we return false.
+    const auto cols = X.cols();
+    if(cols == 0 || X.rows() < cols - 1)
+      return false;
     auto svd = X.template jacobiSvd<Eigen::ComputeFullV>();
-
-    //auto [U, S, V] = xt::linalg::svd(X);
-    // The result matrix V is transposed from what we would expect.
-    // rv = xt::view(V, xt::all(), -1);
+    const auto &sv = svd.singularValues();// descending
+    const RealT tol = std::numeric_limits<RealT>::epsilon() * RealT(std::max(X.rows(), cols)) * RealT(8) * sv[0];
+    if(cols >= 2 && (sv[0] <= RealT(0) || sv[cols - 2] <= tol))
+      return false;
     auto V = svd.matrixV();
-    // Get the last column of V.
-    rv = V.col(V.cols() - 1);
+    rv = V.col(cols - 1);
     return true;
   }
 
-#if 0
-    //! @brief Find a least squares solution to A*x = b
-    //! This destroys the contents of A, and replaces b with the solution vector.
-    //! The residual is assigned to 'residual'.
-    //! Returns false if the rank of 'A' is insufficient.
-    template<typename RealT>
-    bool LeastSquaresQR_IP(MatrixC &A, VectorC &b, RealT &residual)
-    {
-      int f = 0;
-      residual = qrlsq(&(A[0][0]),&(b[0]),A.Size1(),A.Size2(),&f);
-      b = VectorC(SArray1dC<RealT>(b,A.Size2()));
-      return f == 0 && residual >= 0;
+  //! @brief Least squares solution of A * x = b by column-pivoted QR.
+  //! @param residual Set to |A * x - b|^2.
+  //! @return std::nullopt if A has fewer independent columns than unknowns (rank deficient, judged relative to
+  //! the largest pivot), or if A and b don't match.
+  template <typename RealT>
+  [[nodiscard]] std::optional<VectorT<RealT>> leastSquaresQR(const MatrixT<RealT> &A, const VectorT<RealT> &b, RealT &residual)
+  {
+    if(A.rows() != b.size() || A.rows() < A.cols() || A.cols() == 0)
+      return std::nullopt;
+    Eigen::ColPivHouseholderQR<MatrixT<RealT>> qr(A);
+    qr.setThreshold(std::numeric_limits<RealT>::epsilon() * RealT(std::max(A.rows(), A.cols())) * RealT(8));
+    if(qr.rank() < A.cols())
+      return std::nullopt;
+    VectorT<RealT> x = qr.solve(b);
+    residual = (A * x - b).squaredNorm();
+    return x;
+  }
+
+  //! @brief Least squares solution of A * x = b by column-pivoted QR; see the overload with a residual.
+  template <typename RealT>
+  [[nodiscard]] std::optional<VectorT<RealT>> leastSquaresQR(const MatrixT<RealT> &A, const VectorT<RealT> &b)
+  {
+    RealT residual = 0;
+    return leastSquaresQR(A, b, residual);
+  }
+
+  //! @brief Least squares solution of A * x = b, restricted to the 'rank' largest singular directions of A.
+  //! The smaller singular values are treated as zero, so noise in a matrix known to have that rank doesn't
+  //! dominate the solution. From Appendix 5 of Multiple View Geometry (2nd edition), Hartley and Zisserman.
+  //! @return std::nullopt if A and b don't match, or rank exceeds A's dimensions or its numerical rank.
+  template <typename RealT>
+  [[nodiscard]] std::optional<VectorT<RealT>> leastSquaresFixedRank(const MatrixT<RealT> &A, const VectorT<RealT> &b, Eigen::Index rank)
+  {
+    if(A.rows() != b.size() || rank < 0 || rank > std::min(A.rows(), A.cols()))
+      return std::nullopt;
+    Eigen::JacobiSVD<MatrixT<RealT>> svd(A, Eigen::ComputeThinU | Eigen::ComputeThinV);
+    const auto &d = svd.singularValues();
+    VectorT<RealT> b1 = svd.matrixU().transpose() * b;
+    VectorT<RealT> y = VectorT<RealT>::Zero(svd.matrixV().cols());
+    for(Eigen::Index i = 0; i < rank; ++i) {
+      if(d[i] <= std::numeric_limits<RealT>::epsilon() * d[0] * RealT(A.cols()))
+        return std::nullopt;
+      y[i] = b1[i] / d[i];
     }
-
-
-    VectorC LeastSquaresQR(const MatrixC &A, const VectorC &b, RealT &residual);
-    //: Find a least squares solution to A*x = b
-    // Uses the QR algorithm.  Returns false if the rank of 'A' is insufficient.
-    // The residual is assigned to 'residual'.
-
-    inline VectorC LeastSquaresQR(const MatrixC &A, const VectorC &b)
-    {
-      RealT tmp;
-      return LeastSquaresQR(A, b, tmp);
-    }
-    //: Find a least squares solution to A*x = b
-    // Uses the QR algorithm.  Returns false if the rank of 'A' is insufficient.
-
-    VectorC LeastSquaresFixedRank(const MatrixC &A, const VectorC &b, UIntT rank);
-    //: Find least squares solution for x where A*x = b, with reduced rank.
-    //!param: A - Matrix
-    //!param: b - Vector.
-    //!param: rank - Limit to rank of solution.
-    // From Appendix 5 of the Second edition of Multiple View Geometry by
-    // R. Hartly and A.Zisserman.
-
-#endif
+    return VectorT<RealT>(svd.matrixV() * y);
+  }
 
 }// namespace Ravl2

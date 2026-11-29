@@ -228,7 +228,7 @@ namespace Ravl2
     RealT twoPi = std::numbers::pi_v<RealT> * 2;
 
     //std::random_device dev;
-    std::mt19937 rng(static_cast<std::mt19937::result_type>(random()));
+    std::mt19937 rng(42);// fixed seed: reproducible runs
     std::uniform_real_distribution<RealT> random50(-50.0, 50.0);
     std::normal_distribution<RealT> randomGauss(0.0, 1.0);
 
@@ -247,8 +247,9 @@ namespace Ravl2
 
       Line2ABC<RealT> line;
       auto res = fit(line, points);
-      CHECK(res >= 0);
-      CHECK(res < 5);
+      REQUIRE(res.has_value());
+      CHECK(*res >= 0);
+      CHECK(*res < 5);
       //cerr << "Line=" << line << " Res=" << res <<"\n";
       for(unsigned i = 0;i < points.size();++i) {
         RealT dist = line.distance(points[i]);
@@ -260,6 +261,25 @@ namespace Ravl2
       }
       a += step;
     }
+  }
+
+  TEST_CASE("Fit LineABC far from the origin and degenerate input")
+  {
+    using RealT = float;
+    // A vertical line at x = 1e5: the raw-moment fit lost every digit here.
+    std::vector<Point<RealT,2>> points;
+    for(int i = 0; i < 10; ++i)
+      points.push_back(toPoint<RealT>(1e5f + ((i % 2) ? 0.01f : -0.01f), RealT(i)));
+    Line2ABC<RealT> line;
+    auto res = fit(line, points);
+    REQUIRE(res.has_value());
+    CHECK(*res < 0.02f);
+    for(const auto &p : points)
+      CHECK(line.distance(p) < 0.02f);
+
+    std::vector<Point<RealT,2>> same(5, toPoint<RealT>(3, 4));
+    CHECK_FALSE(fit(line, same).has_value());
+    CHECK_FALSE(fit(line, std::vector<Point<RealT,2>> {toPoint<RealT>(1, 1)}).has_value());
   }
 
   TEST_CASE("Line2ABC Construction")

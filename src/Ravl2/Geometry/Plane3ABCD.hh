@@ -100,7 +100,7 @@ namespace Ravl2
     [[nodiscard]] Point<RealT, 3> intersection(const LinePV<RealT, 3> &l) const
     {
       RealT nu = this->mNormal.dot(l.Direction());
-      if(isNearZero(nu))
+      if(isNearZero(nu, std::numeric_limits<RealT>::epsilon() * this->mNormal.norm() * l.Direction().norm()))
         throw std::runtime_error("PlaneABCD3dC::intersection(): the line is almost parallel to the plane.");
       return l.at(-this->residuum(l.FirstPoint()) / nu);
     }
@@ -112,7 +112,7 @@ namespace Ravl2
     {
       Vector<RealT, 3> n1xn2(cross(this->normal(), planeB.normal()));
       RealT tripleSP = n1xn2.dot(planeC.normal());
-      if(isNearZero(tripleSP))
+      if(isNearZero(tripleSP, std::numeric_limits<RealT>::epsilon() * this->normal().norm() * planeB.normal().norm() * planeC.normal().norm()))
         throw std::runtime_error("PlaneABCD3dC::intersection(): the planes are almost parallel");
       Vector<RealT, 3> n2xn3(cross(planeB.normal(), planeC.normal()));
       Vector<RealT, 3> n3xn1(cross(planeC.normal(), this->normal()));
@@ -127,7 +127,7 @@ namespace Ravl2
     {
       Vector<RealT, 3> direction(cross(this->normal(), plane.normal()));
       RealT den = sumOfSqr(direction);
-      if(isNearZero(den))
+      if(isNearZero(den, std::numeric_limits<RealT>::epsilon() * sumOfSqr(this->normal()) * sumOfSqr(plane.normal())))
         throw std::runtime_error("PlaneABCD3dC::intersection(): the planes are almost parallel");
       Vector<RealT, 3> n212(cross(plane.normal(), direction));
       Vector<RealT, 3> n121(cross(direction, this->normal()));

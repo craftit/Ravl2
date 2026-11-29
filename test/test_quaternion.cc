@@ -166,8 +166,7 @@ namespace Ravl2
       Vector3d testVec;
       Vector3d position;
       // Create a random number generator
-      std::random_device rd;
-      std::mt19937 gen(rd());
+      std::mt19937 gen(42);// fixed seed: reproducible runs
       std::uniform_real_distribution<double> dis(-1.0, 1.0);
 
       for(int i = 0; i < 10; i++) {
@@ -185,8 +184,7 @@ namespace Ravl2
 
     SECTION("Rotation matrix")
     {
-      std::random_device rd;
-      std::mt19937 gen(rd());
+      std::mt19937 gen(42);// fixed seed: reproducible runs
       std::uniform_real_distribution<RealT> dis(-1.0, 1.0);
 
       for(int i = 0;i < 5;++i) {

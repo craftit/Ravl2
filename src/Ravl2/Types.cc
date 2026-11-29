@@ -5,6 +5,8 @@
 #include "nlohmann/json.hpp"
 #include <spdlog/spdlog.h>
 #include <cxxabi.h>
+#include <iostream>
+#include <mutex>
 
 namespace Ravl2
 {
@@ -50,6 +52,13 @@ namespace Ravl2
   }
 
   namespace {
+    //! Names are registered from static initialisers in any thread and read at any time: guard with a mutex.
+    std::mutex &typeNameMutex()
+    {
+      static std::mutex mutex;
+      return mutex;
+    }
+
     std::unordered_map<std::type_index,std::string> &typeNameMap()
     {
       static std::unordered_map<std::type_index, std::string> map;
@@ -60,24 +69,32 @@ namespace Ravl2
   //! Register an alternative name for a type.
   bool registerTypeName(const std::type_info &type, const std::string &name)
   {
-    std::unordered_map<std::type_index,std::string> &typeMap = typeNameMap();
-    auto at = typeMap.find(type);
-    if(at != typeMap.end()) {
-      //std::("Type '{}' already has a name '{}' ,  requested '{}' ", demangle(type.name()), at->second, name);
-      std::cerr << "Type '" << demangle(type.name()) << "' already has a name '" << at->second << "', requested '" << name << "'\n";
-      return false;
+    std::string existing;
+    {
+      std::lock_guard lock(typeNameMutex());
+      auto [at, inserted] = typeNameMap().emplace(type, name);
+      if(inserted)
+        return true;
+      existing = at->second;
     }
-    typeMap[type] = name;
-    return true;
+    // std::cerr, not spdlog, on purpose. Names are registered from global constructors, before the application
+    // has configured logging. spdlog would send the message to its default logger, bypassing whatever sinks,
+    // format and level the application sets up later, and with spdlog these messages were missed in practice.
+    // std::cerr always reaches stderr.
+    std::cerr << "Type '" << demangle(type.name()) << "' already has a name '" << existing << "', requested '" << name << "'\n";
+    return false;
   }
 
   //! Get a human-readable name for a type.
   std::string typeName(const std::type_index &type)
   {
-    const auto &typeMap = typeNameMap();
-    auto at = typeMap.find(type);
-    if(at != typeMap.end()) {
-      return at->second;
+    {
+      std::lock_guard lock(typeNameMutex());
+      const auto &typeMap = typeNameMap();
+      auto at = typeMap.find(type);
+      if(at != typeMap.end()) {
+        return at->second;
+      }
     }
     return demangle(type.name());
   }

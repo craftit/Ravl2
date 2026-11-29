@@ -195,8 +195,11 @@ namespace Ravl2
   template <>
   inline bool fromString<bool>(const std::string &text)
   {
-    if(text == "true" || text == "1") { return true; }
-    if(text == "false" || text == "0") { return false; }
+    std::string lower = text;
+    for(auto &c : lower)
+      c = char(std::tolower(static_cast<unsigned char>(c)));
+    if(lower == "true" || lower == "1") { return true; }
+    if(lower == "false" || lower == "0") { return false; }
     // Fall back to a boolalpha stream parse for anything unexpected.
     bool val = false;
     std::istringstream is(text);

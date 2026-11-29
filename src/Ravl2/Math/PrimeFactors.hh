@@ -24,9 +24,9 @@ namespace Ravl2
   //       return value: n' = integer factored (n' <= n)
   //
   //
-  //          All prime factors < 101 are considered, with n' decremented
-  //          if a factorization fails. The dimension 32 for the factor
-  //          array kk is sufficient to hold all factors of 32-bit integers.
+  //          Factors are found by trial division, so every n factors (n' == n), the factors in ascending
+  //          order. Only an n with more than 31 prime factors (possible for the size_t version) fails, and
+  //          then n' is the next smaller number that factors. The int version returns 0 for n > INT_MAX.
 
   size_t pfac(size_t n, size_t *kk, int fe);
 

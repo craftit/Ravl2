@@ -164,6 +164,25 @@ namespace Ravl2
     }
   }
 
+  TEST_CASE("SobolSampleGenerator gives every dimension its own base", "[SampleGenerators]")
+  {
+    // 20 dimensions: more than the 15 primes the generator once cycled through, which made dimension 15 a
+    // copy of dimension 0.
+    CostDomain<float> domain(VectorT<float>::Zero(20), VectorT<float>::Ones(20));
+    SobolSampleGenerator generator;
+    generator.reset(domain);
+    auto points = generator.generatePoints(50);
+    REQUIRE(points.size() == 50);
+    for(int a = 0; a < 20; ++a) {
+      for(int b = a + 1; b < 20; ++b) {
+        int same = 0;
+        for(const auto &p : points)
+          same += (p[a] == p[b]) ? 1 : 0;
+        CHECK(same < 5);
+      }
+    }
+  }
+
   TEST_CASE("RandomSearchOptimise with custom generator", "[RandomSearchOptimise]")
   {
     CostDomain<float> domain({0.0f, 0.0f}, {2.0f, 2.0f});

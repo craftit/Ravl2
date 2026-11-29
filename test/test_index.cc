@@ -235,9 +235,7 @@ namespace Ravl2
     SECTION("Random 1d RangeSet operations")
     {
       // Add a random set of 1d ranges.
-      std::random_device rd;
-      // Use catch2 random number generator.
-      std::mt19937 gen(rd());
+      std::mt19937 gen(42);// fixed seed: reproducible runs
       int maxRange = 30;
       std::uniform_int_distribution<> dis(0, maxRange);
       for(int k = 0;k < 100;k++) {

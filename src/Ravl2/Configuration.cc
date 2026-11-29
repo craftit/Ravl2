@@ -265,6 +265,9 @@ namespace Ravl2
     return ret;
   }
 
+  //! A plain ConfigNode has no external source: every field it holds was created by the code asking for it,
+  //! so none can be unused. Sources that read a file (ConfigNodeJSON) override this to report the file's
+  //! unrecognised fields.
   void ConfigNode::checkAllFieldsUsed() const
   {
   }

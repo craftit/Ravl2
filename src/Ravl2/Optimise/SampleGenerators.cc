@@ -154,14 +154,29 @@ namespace Ravl2
     std::vector<VectorT<RealT>> points;
     points.reserve(numPoints);
 
-    // Use different prime bases for each dimension
-    std::vector<size_t> bases = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47};
+    // A different prime base for each dimension. (A fixed list of 15 primes reused its bases from the 16th
+    // dimension on, making those coordinates identical to earlier ones.)
+    std::vector<size_t> bases;
+    bases.reserve(size_t(mDomain.dim()));
+    for(size_t candidate = 2; bases.size() < size_t(mDomain.dim()); ++candidate) {
+      bool isPrime = true;
+      for(size_t p : bases) {
+        if(p * p > candidate)
+          break;
+        if(candidate % p == 0) {
+          isPrime = false;
+          break;
+        }
+      }
+      if(isPrime)
+        bases.push_back(candidate);
+    }
 
     // Generate points starting from current position
     for(size_t i = 0; i < numPoints; ++i) {
       VectorT<RealT> point(mDomain.size());
       for(Eigen::Index j = 0; j < mDomain.dim(); ++j) {
-        size_t base = bases[static_cast<size_t>(j) % bases.size()];
+        size_t base = bases[static_cast<size_t>(j)];
         // Use mPosition + i + 1 to continue the sequence from the current position
         double u = vanDerCorput(mPosition + i + 1, base);
         point[j] = mDomain.min(j) + static_cast<RealT>(u) * (mDomain.max(j) - mDomain.min(j));

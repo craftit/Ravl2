@@ -8,6 +8,8 @@
 #include "Ravl2/Math/FastFourierTransform.hh"
 #include "Ravl2/Math/Sums1d2.hh"
 #include "Ravl2/Math/PrimeFactors.hh"
+#include "Ravl2/Math/SobolSequence.hh"
+#include "Ravl2/Math/LeastSquares.hh"
 #include <array>
 #include <complex>
 #include <span>
@@ -214,4 +216,96 @@ namespace Ravl2
     CHECK(pfac(size_t(12), kk.data(), 'o') == 12);
     CHECK(kk[0] == 3);// 2 * 2 * 3
   }
+  TEST_CASE("FFT of any length matches a direct DFT, forward scaled by 1/n")
+  {
+    using RealT = double;
+    // 2063 is a prime above the old factor table's 2053; 2 * 2063 mixes factors.
+    for(size_t n : {size_t(7), size_t(2063), size_t(2 * 2063)}) {
+      std::vector<RealT> data(n);
+      for(size_t i = 0; i < n; ++i)
+        data[i] = std::sin(RealT(i) * 0.37) + RealT(i % 5);
+      std::vector<std::complex<RealT>> result(n);
+      fastFourierTransform(std::span(result), std::span<const RealT>(data));
+      for(size_t k : {size_t(0), size_t(1), n / 3, n - 1}) {
+        std::complex<RealT> expected(0, 0);
+        for(size_t j = 0; j < n; ++j)
+          expected += data[j] * std::polar(RealT(1), -2 * std::numbers::pi * RealT(j) * RealT(k) / RealT(n));
+        expected /= RealT(n);
+        CHECK(std::abs(result[k] - expected) < 1e-9);
+      }
+      std::vector<std::complex<RealT>> back(n);
+      inverseFastFourierTransform(std::span(back), std::span<const std::complex<RealT>>(result));
+      for(size_t j = 0; j < n; j += 97)
+        CHECK(std::abs(back[j].real() - data[j]) < 1e-9);
+    }
+    std::array<int, 32> kk {};
+    CHECK(pfac(size_t(2063), kk.data(), 'o') == 2063);
+    CHECK(kk[0] == 1);
+  }
+
+  TEST_CASE("computeMeanVariance is accurate with a large mean")
+  {
+    // The one-pass sum-of-squares formula loses every significant digit here (and can go negative in float).
+    std::vector<float> data;
+    for(int i = 0; i < 1000; ++i)
+      data.push_back(1e6f + float(i % 3));// variance of {0,1,2} repeated: 2/3 (population)
+    auto mv = computeMeanVariance(data, SampleStatisticsT::POPULATION);
+    CHECK(std::abs(mv.mean() - (1e6f + 0.999f)) < 0.05f);
+    CHECK(std::abs(mv.variance() - 2.0f / 3.0f) < 0.01f);
+  }
+
+  TEST_CASE("SobolSequence for double and float stays below 1")
+  {
+    // The old default of sizeof(RealT)*8 - 2 bits shifted past 32 bits for double (undefined behaviour) and
+    // let float coordinates round up to 1.0.
+    SobolSequence<double, 2> seqD;
+    SobolSequence<float, 3> seqF;
+    for(int i = 0; i < 1000 && seqD.valid() && seqF.valid(); ++i, ++seqD, ++seqF) {
+      for(int d = 0; d < 2; ++d) {
+        CHECK(seqD.data()[d] >= 0.0);
+        CHECK(seqD.data()[d] < 1.0);
+      }
+      for(int d = 0; d < 3; ++d)
+        CHECK(seqF.data()[d] < 1.0f);
+    }
+    // First points of the 2-D Sobol sequence (Numerical Recipes' Gray-code order): (0.5,0.5), (0.25,0.75).
+    SobolSequence<double, 2> seq;
+    CHECK(seq.data()[0] == 0.5);
+    CHECK(seq.data()[1] == 0.5);
+    ++seq;
+    CHECK(seq.data()[0] == 0.25);
+    CHECK(seq.data()[1] == 0.75);
+  }
+
+  TEST_CASE("leastSquaresQR and leastSquaresFixedRank")
+  {
+    using RealT = double;
+    // Fit y = 2 + 3x exactly.
+    MatrixT<RealT> A(4, 2);
+    VectorT<RealT> b(4);
+    for(int i = 0; i < 4; ++i) {
+      A(i, 0) = 1;
+      A(i, 1) = RealT(i);
+      b[i] = 2 + 3 * RealT(i);
+    }
+    RealT residual = -1;
+    auto x = leastSquaresQR(A, b, residual);
+    REQUIRE(x.has_value());
+    CHECK(std::abs((*x)[0] - 2) < 1e-12);
+    CHECK(std::abs((*x)[1] - 3) < 1e-12);
+    CHECK(residual < 1e-20);
+
+    // Rank deficient: two identical columns.
+    MatrixT<RealT> D(4, 2);
+    D.col(0) = A.col(1);
+    D.col(1) = A.col(1);
+    CHECK_FALSE(leastSquaresQR(D, b).has_value());
+    // Restricted to rank 1, the minimum-norm solution splits the weight between the two columns.
+    auto y = leastSquaresFixedRank(D, VectorT<RealT>(A.col(1) * 4), 1);
+    REQUIRE(y.has_value());
+    CHECK(std::abs((*y)[0] - 2) < 1e-12);
+    CHECK(std::abs((*y)[1] - 2) < 1e-12);
+    CHECK_FALSE(leastSquaresFixedRank(D, b, 2).has_value());
+  }
+
 }

@@ -10,6 +10,7 @@
 //! date="15/03/1999"
 #pragma once
 
+#include <limits>
 #include <vector>
 #include "Ravl2/Types.hh"
 #include "Ravl2/Array.hh"
@@ -21,8 +22,12 @@ namespace Ravl2
 	//! Generate a Sobol sequence.
 	//! Re-implementation from numerical recipies 2nd edition. pg 312
 
-	template<typename RealT, IndexSizeT N, IndexSizeT bits = (sizeof(RealT) * 8 - 2)>
-		requires std::is_floating_point<RealT>::value && (bits > 0) && (N <= 6)
+	//! 'bits' is the number of bits per coordinate, so the sequence has 2^bits - 1 points. The default is the
+	//! type's mantissa (24 for float, so no point rounds to 1.0) capped at 30, which keeps every shift inside
+	//! the 32-bit direction numbers. (The old default, sizeof(RealT)*8 - 2, gave 62 for double: undefined shifts.)
+	template<typename RealT, IndexSizeT N,
+	         IndexSizeT bits = (std::numeric_limits<RealT>::digits < 30 ? IndexSizeT(std::numeric_limits<RealT>::digits) : IndexSizeT(30))>
+		requires std::is_floating_point<RealT>::value && (bits > 0) && (bits <= 31) && (N <= 6)
 	class SobolSequence
 	{
 	public:
@@ -115,7 +120,7 @@ namespace Ravl2
 
 		IndexT s = 0; // Position in sequence.
 		bool done = false;
-		const RealT frac = 1.0 / (1 << bits);
+		const RealT frac = RealT(1) / RealT(1u << bits);
 		Vector<unsigned, N> work = Vector<unsigned, N>::Zero();
 		Point<RealT, N> result;
 		Matrix<unsigned, bits, N> vx;
