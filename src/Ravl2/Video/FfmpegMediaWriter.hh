@@ -27,7 +27,8 @@ namespace Ravl2::Video
     struct Impl;
     //! Open a media file writer. Video dimensions are determined from the first frame.
     //! @param path Output file path.
-    //! @param options JSON options including fps, codec, crf, preset, audio and hwAccel.
+    //! @param options JSON options including fps, codec, crf, preset, pixelFormat, audio, hwAccel and timeOrigin
+    //!   (see Video/ReadMe.md).
     //! @return A writer on success, or a video error code.
     [[nodiscard]] static VideoResult<std::shared_ptr<FfmpegMediaWriter>> open(const std::string &path,
                                                                                const nlohmann::json &options = nlohmann::json::object());
@@ -50,6 +51,12 @@ namespace Ravl2::Video
     [[nodiscard]] bool writeVideo(const YCbCr420Image<uint8_t, YCbCrFamily::BT709> &image, std::optional<MediaTime> timestamp = std::nullopt);
     [[nodiscard]] bool writeVideo(const YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited> &image, std::optional<MediaTime> timestamp = std::nullopt);
     [[nodiscard]] bool writeVideo(const YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited> &image, std::optional<MediaTime> timestamp = std::nullopt);
+
+    //! Write a single channel image losslessly: 16-bit (e.g. depth in mm) or 8-bit (e.g. IR) grey. Unless the
+    //! "codec" option says otherwise these are written with FFV1 as gray16le / gray, which needs a container
+    //! that takes FFV1 (.mkv, .nut, .avi; not .mp4). A 16-bit image the encoder can't store exactly is refused.
+    [[nodiscard]] bool writeVideo(const Array<uint16_t, 2> &image, std::optional<MediaTime> timestamp = std::nullopt);
+    [[nodiscard]] bool writeVideo(const Array<uint8_t, 2> &image, std::optional<MediaTime> timestamp = std::nullopt);
 
     //! Write a timestamped frame. Supported image and audio payloads are documented in Video/ReadMe.md.
     [[nodiscard]] bool writeFrame(const Frame &frame);
@@ -77,6 +84,8 @@ namespace Ravl2::Video
     [[nodiscard]] bool writeAudioInt16(const Array<int16_t, 2> &audio, std::optional<MediaTime> timestamp, int sampleRate);
     [[nodiscard]] bool writePacked(const uint8_t *data, int width, int height, int lineSize, int pixelFormat,
                                   std::optional<MediaTime> timestamp);
+    template <typename CompT>
+    [[nodiscard]] bool writeGrey(const Array<CompT, 2> &image, std::optional<MediaTime> timestamp);
     template <YCbCrFamily family>
     [[nodiscard]] bool writePlanar420(const YCbCr420Image<uint8_t, family> &image, std::optional<MediaTime> timestamp);
 

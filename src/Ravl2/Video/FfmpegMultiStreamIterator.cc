@@ -128,7 +128,8 @@ namespace Ravl2::Video
       YUV444_8, //!< YCbCr444Image<uint8_t, family>
       YUYV,     //!< Array<PixelYUYV8, 2>
       UYVY,     //!< Array<PixelUYVY8, 2>
-      Gray8     //!< Array<PixelI8, 2>
+      Gray8,    //!< Array<PixelI8, 2>
+      Gray16    //!< Array<uint16_t, 2>: 16-bit grey (e.g. depth in mm) exactly as stored; 9-15 bit grey is scaled
     };
 
     //! The pixel format frames are converted to (if they aren't in it already) for each delivered type.
@@ -144,12 +145,13 @@ namespace Ravl2::Video
         case VideoDelivery::YUYV: return AV_PIX_FMT_YUYV422;
         case VideoDelivery::UYVY: return AV_PIX_FMT_UYVY422;
         case VideoDelivery::Gray8: return AV_PIX_FMT_GRAY8;
+        case VideoDelivery::Gray16: return AV_PIX_FMT_GRAY16;// native byte order
       }
       return AV_PIX_FMT_YUV420P;
     }
 
     //! Choose what to deliver for a decoder's pixel format. Formats without a direct type are converted with
-    //! sws_scale: alpha to RGBA, grey to 8-bit grey, other RGB/palette to RGB, YUV above 8 bits to 10-bit 4:2:0,
+    //! sws_scale: alpha to RGBA, grey to 8 or (above 8 bits) 16-bit grey, other RGB/palette to RGB, YUV above 8 bits to 10-bit 4:2:0,
     //! other YUV to 8-bit 4:2:0. (Unlisted formats used to throw, and dataType() asserted.)
     VideoDelivery planVideo(AVPixelFormat format)
     {
@@ -168,6 +170,8 @@ namespace Ravl2::Video
         case AV_PIX_FMT_YUYV422: return VideoDelivery::YUYV;
         case AV_PIX_FMT_UYVY422: return VideoDelivery::UYVY;
         case AV_PIX_FMT_GRAY8: return VideoDelivery::Gray8;
+        case AV_PIX_FMT_GRAY16LE:
+        case AV_PIX_FMT_GRAY16BE: return VideoDelivery::Gray16;
         default: break;
       }
       const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(format);
@@ -177,7 +181,7 @@ namespace Ravl2::Video
       if((desc->flags & AV_PIX_FMT_FLAG_ALPHA) != 0)
         return VideoDelivery::RGBA8;
       if(!rgb && desc->nb_components <= 2)
-        return VideoDelivery::Gray8;
+        return desc->comp[0].depth > 8 ? VideoDelivery::Gray16 : VideoDelivery::Gray8;
       if(rgb)
         return VideoDelivery::RGB8;
       if(desc->comp[0].depth > 8)
@@ -311,6 +315,7 @@ namespace Ravl2::Video
         case VideoDelivery::YUYV: return typeid(Array<PixelYUYV8, 2>);
         case VideoDelivery::UYVY: return typeid(Array<PixelUYVY8, 2>);
         case VideoDelivery::Gray8: return typeid(Array<PixelI8, 2>);
+        case VideoDelivery::Gray16: return typeid(Array<uint16_t, 2>);
       }
       return typeid(void);
     }
@@ -1399,6 +1404,7 @@ namespace Ravl2::Video
             case VideoDelivery::YUYV: return createVideoFrame<Array<PixelYUYV8, 2>>(source, localIndex, id);
             case VideoDelivery::UYVY: return createVideoFrame<Array<PixelUYVY8, 2>>(source, localIndex, id);
             case VideoDelivery::Gray8: return createVideoFrame<Array<PixelI8, 2>>(source, localIndex, id);
+            case VideoDelivery::Gray16: return createVideoFrame<Array<uint16_t, 2>>(source, localIndex, id);
           }
           return nullptr;
         }
@@ -2246,5 +2252,6 @@ namespace Ravl2::Video
     [[maybe_unused]] bool reg7 = registerTypeName(typeid(Ravl2::Video::FrameData<Ravl2::Array<PixelYUYV8,2>>), "Ravl2::Video::FrameData<Ravl2::Array<Ravl2::PixelYUYV8,2>>");
     [[maybe_unused]] bool reg8 = registerTypeName(typeid(Ravl2::Video::FrameData<Ravl2::Array<PixelUYVY8,2>>), "Ravl2::Video::FrameData<Ravl2::Array<Ravl2::PixelUYVY8,2>>");
     [[maybe_unused]] bool reg9 = registerTypeName(typeid(Ravl2::Video::FrameData<Ravl2::Array<PixelI8,2>>), "Ravl2::Video::FrameData<Ravl2::Array<Ravl2::PixelI8,2>>");
+    [[maybe_unused]] bool reg10 = registerTypeName(typeid(Ravl2::Video::FrameData<Ravl2::Array<uint16_t,2>>), "Ravl2::Video::FrameData<Ravl2::Array<uint16_t,2>>");
   }
 } // namespace Ravl2::Video

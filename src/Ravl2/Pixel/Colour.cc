@@ -152,6 +152,8 @@ namespace Ravl2
     [[maybe_unused]] bool g_reg37 = registerConversion(convert<Array<PixelRGB16, 2>, Array<PixelRGBA16, 2>>, 0.9f);
     // BGRA (OpenCV's 4-channel order) to RGBA; only the other direction was registered, so 4-channel loads lost alpha.
     [[maybe_unused]] bool g_reg38 = registerConversion(convert<Array<PixelRGBA8, 2>, Array<PixelBGRA8, 2>>, 1.0f);
+    // 8-bit grey video (PixelI8) as a plain array, e.g. IR read back as Array<uint8_t, 2>.
+    [[maybe_unused]] bool g_reg39 = registerConversion(convert<Array<uint8_t, 2>, Array<PixelI8, 2>>, 1.0f);
 
   }// namespace
 

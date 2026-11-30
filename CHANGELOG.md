@@ -26,6 +26,7 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- 16-bit (and 9-15 bit) grey video is delivered as `Array<uint16_t, 2>`; it was reduced to 8-bit `Array<PixelI8, 2>`.
 - RavlIO video streams follow stream positions (frame indices): reading a stream again from `begin()` starts at the
   first frame; it carried on from wherever the last pass stopped (so a second pass found nothing).
 - The video writer resamples audio from each chunk's `sampleRate()`, and without an `audio.sampleRate` option writes
@@ -343,6 +344,10 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Lossless grey video: `FfmpegMediaWriter::writeVideo(Array<uint16_t, 2>)` (depth) and `(Array<uint8_t, 2>)` (IR),
+  written with FFV1 as gray16le / gray by default (in .mkv/.nut/.avi), also through `openOutputStream`. 16-bit grey
+  reads back as `Array<uint16_t, 2>`, exactly. A `timeOrigin` writer option sets the time zero, so separate files
+  (colour and depth) keep matching timestamps.
 - `previous()` on FFmpeg stream iterators (it returned NotImplemented): steps back one frame by decoding forward from
   the keyframe before it; from past the end it goes to the last frame. `getFrameById` searches backwards too.
 - RavlIO reads audio: `openInputStream<Video::AudioChunk<float>>(file)` (or `int16_t`, ...) gives the first audio

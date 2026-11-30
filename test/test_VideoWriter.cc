@@ -230,7 +230,7 @@ namespace Ravl2::Video
       {"ffv1", "yuv420p", typeid(YCbCr420L)},
       {"mjpeg", "yuvj420p", typeid(YUV420Image<uint8_t>)},// webcam MJPEG: full-range yuvj
       {"ffv1", "yuv444p", typeid(YCbCr444Image<uint8_t, YCbCrFamily::BT601Limited>)},
-      {"ffv1", "gray16le", typeid(Array<PixelI8, 2>)},
+      {"ffv1", "gray16le", typeid(Array<uint16_t, 2>)},// all 16 bits (e.g. depth)
       {"ffv1", "gbrp10le", typeid(Array<PixelRGB8, 2>)},
       {"ffv1", "bgra", typeid(Array<PixelRGBA8, 2>)},
       {"ffv1", "yuva420p", typeid(Array<PixelRGBA8, 2>)},
@@ -573,4 +573,113 @@ namespace Ravl2::Video
     std::filesystem::remove(path);
   }
 
+
+  TEST_CASE("Depth and IR video round trip exactly with their timestamps", "[Video][IO]")
+  {
+    initIO();
+    auto depthImage = [](int frame) {
+      Array<uint16_t, 2> image({24, 40});
+      for(int r = 0; r < 24; ++r)
+        for(int c = 0; c < 40; ++c)
+          image[r][c] = static_cast<uint16_t>((r * 40 + c) * 61 + frame * 977);
+      image[0][0] = 0;     // no depth
+      image[1][1] = 65535; // the largest value
+      return image;
+    };
+    auto irImage = [](int frame) {
+      Array<uint8_t, 2> image({24, 40});
+      for(int r = 0; r < 24; ++r)
+        for(int c = 0; c < 40; ++c)
+          image[r][c] = static_cast<uint8_t>(r * 7 + c * 3 + frame * 11);
+      return image;
+    };
+    // Capture times (microseconds) a long way from 0, at an uneven rate; matroska stores milliseconds.
+    const MediaTime origin(5'000'000'000);
+    const std::vector<MediaTime> times {origin + MediaTime(12'000), origin + MediaTime(45'000), origin + MediaTime(79'000),
+                                        origin + MediaTime(111'000)};
+    const auto depthPath = temporaryVideoPath("-depth.mkv");
+    const auto irPath = temporaryVideoPath("-ir.mkv");
+    {
+      // Both files measure time from the same origin, so they line up.
+      const nlohmann::json options {{"timeOrigin", origin.count()}};
+      auto depth = FfmpegMediaWriter::open(depthPath.string(), options);
+      auto ir = FfmpegMediaWriter::open(irPath.string(), options);
+      REQUIRE(depth.isSuccess());
+      REQUIRE(ir.isSuccess());
+      for(std::size_t i = 0; i < times.size(); ++i) {
+        REQUIRE(depth.value()->writeVideo(depthImage(int(i)), times[i]));
+        REQUIRE(ir.value()->writeVideo(irImage(int(i)), times[i]));
+      }
+      REQUIRE(depth.value()->close());
+      REQUIRE(ir.value()->close());
+    }
+    {
+      auto stream = openInputStream<TimedImage<Array<uint16_t, 2>>>(depthPath.string(), defaultLoadFormatHint(false));
+      REQUIRE(stream.valid());
+      std::size_t i = 0;
+      for(const auto &frame : stream) {
+        REQUIRE(i < times.size());
+        CHECK(frame.timestamp == times[i] - origin);
+        const auto expected = depthImage(int(i));
+        REQUIRE(frame.image.range() == expected.range());
+        int differences = 0;
+        for(int r : expected.range(0))
+          for(int c : expected.range(1))
+            differences += frame.image[r][c] != expected[r][c] ? 1 : 0;
+        CHECK(differences == 0);
+        ++i;
+      }
+      CHECK(i == times.size());
+    }
+    {
+      auto stream = openInputStream<TimedImage<Array<uint8_t, 2>>>(irPath.string(), defaultLoadFormatHint(false));
+      REQUIRE(stream.valid());
+      std::size_t i = 0;
+      for(const auto &frame : stream) {
+        REQUIRE(i < times.size());
+        CHECK(frame.timestamp == times[i] - origin);
+        const auto expected = irImage(int(i));
+        REQUIRE(frame.image.range() == expected.range());
+        int differences = 0;
+        for(int r : expected.range(0))
+          for(int c : expected.range(1))
+            differences += frame.image[r][c] != expected[r][c] ? 1 : 0;
+        CHECK(differences == 0);
+        ++i;
+      }
+      CHECK(i == times.size());
+    }
+    // Through RavlIO too (into .nut), without a detour through RGB.
+    {
+      const auto nutPath = temporaryVideoPath("-depth.nut");
+      {
+        auto output = openOutputStream<Array<uint16_t, 2>>(nutPath.string(), {{"fps", 30}});
+        output.put(depthImage(3));
+        REQUIRE(output.close());
+      }
+      auto stream = openInputStream<Array<uint16_t, 2>>(nutPath.string(), defaultLoadFormatHint(false));
+      REQUIRE(stream.valid());
+      const auto image = stream.get();
+      const auto expected = depthImage(3);
+      REQUIRE(image.range() == expected.range());
+      int differences = 0;
+      for(int r : expected.range(0))
+        for(int c : expected.range(1))
+          differences += image[r][c] != expected[r][c] ? 1 : 0;
+      CHECK(differences == 0);
+      std::filesystem::remove(nutPath);
+    }
+    // A codec that can't store 16-bit grey exactly is refused rather than losing depth.
+    {
+      const auto lossyPath = temporaryVideoPath("-lossy.mkv");
+      {
+        auto writer = FfmpegMediaWriter::open(lossyPath.string(), nlohmann::json {{"codec", "mpeg4"}});
+        REQUIRE(writer.isSuccess());
+        CHECK_FALSE(writer.value()->writeVideo(depthImage(0)));
+      }
+      std::filesystem::remove(lossyPath);
+    }
+    std::filesystem::remove(depthPath);
+    std::filesystem::remove(irPath);
+  }
 } // namespace Ravl2::Video

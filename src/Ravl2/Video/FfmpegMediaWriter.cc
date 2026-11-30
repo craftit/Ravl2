@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <span>
 #include <string_view>
@@ -282,6 +283,8 @@ namespace Ravl2::Video
     AVPixelFormat videoScalerSource = AV_PIX_FMT_NONE; //!< Input format videoScaler converts from.
     int videoScalerSourceKey = 0;                      //!< ... and its range and matrix (see videoConverter).
     std::optional<bool> requestedBt709;                //!< "colourMatrix" option; unset to follow the first frame
+    bool explicitCodec = false;                        //!< "codec" option given
+    bool explicitPixelFormat = false;                  //!< "pixelFormat" option given
     bool outputBt709 = false;                          //!< YCbCr output matrix: BT.709, else BT.601
     const AVCodec *audioEncoder = nullptr;
     AVCodecContextPtr audioCodec;
@@ -421,12 +424,26 @@ namespace Ravl2::Video
     }
 
     //! 'sourceBt709': the first frame is YCbCr in BT.709, which the output then uses unless the "colourMatrix"
-    //! option says otherwise (other input is written BT.601).
-    bool initializeVideo(FfmpegMediaWriter::Impl &impl, int width, int height, bool sourceBt709 = false)
+    //! option says otherwise (other input is written BT.601). 'sourceGrey': the first frame is grey in this
+    //! format; without "codec" and "pixelFormat" options it's written losslessly, with FFV1 in that format.
+    bool initializeVideo(FfmpegMediaWriter::Impl &impl, int width, int height, bool sourceBt709 = false,
+                         AVPixelFormat sourceGrey = AV_PIX_FMT_NONE)
     {
       if(impl.videoInitialized)
         return width == impl.videoWidth && height == impl.videoHeight;
       impl.outputBt709 = impl.requestedBt709.value_or(sourceBt709);
+      if(sourceGrey != AV_PIX_FMT_NONE) {
+        if(!impl.explicitCodec) {
+          if(const AVCodec *ffv1 = avcodec_find_encoder(AV_CODEC_ID_FFV1)) {
+            impl.videoEncoder = ffv1;
+            impl.hardware = false;
+          } else {
+            SPDLOG_WARN("FFmpeg has no FFV1 encoder; grey video for '{}' uses '{}'", impl.path, impl.videoEncoder->name);
+          }
+        }
+        if(!impl.explicitPixelFormat)
+          impl.pixelFormatName = av_get_pix_fmt_name(sourceGrey);
+      }
       if(width <= 0 || height <= 0) {
         SPDLOG_ERROR("FFmpeg cannot encode invalid image dimensions {}x{}", width, height);
         return false;
@@ -466,6 +483,12 @@ namespace Ravl2::Video
           impl.videoCodec->color_trc = AVCOL_TRC_BT709;
         }
       }
+      if(sourceGrey != AV_PIX_FMT_NONE && av_pix_fmt_desc_get(sourceGrey)->comp[0].depth > 8
+         && impl.videoCodec->pix_fmt != sourceGrey) {
+        SPDLOG_ERROR("FFmpeg encoder '{}' can't store 16-bit grey exactly (it would be written as {}); use FFV1",
+                     impl.videoEncoder->name, av_get_pix_fmt_name(impl.videoCodec->pix_fmt));
+        return false;
+      }
       if(impl.videoCodec->pix_fmt == AV_PIX_FMT_YUV420P && ((width & 1) != 0 || (height & 1) != 0)) {
         SPDLOG_ERROR("FFmpeg yuv420p encoding requires even dimensions; got {}x{}", width, height);
         return false;
@@ -482,6 +505,14 @@ namespace Ravl2::Video
         av_opt_set(impl.videoCodec->priv_data, "preset", impl.preset.c_str(), AV_OPT_SEARCH_CHILDREN);
         const std::string crf = std::to_string(impl.crf);
         av_opt_set(impl.videoCodec->priv_data, "crf", crf.c_str(), AV_OPT_SEARCH_CHILDREN);
+        if(impl.videoEncoder->id == AV_CODEC_ID_FFV1) {
+          // Version 3: slices encoded in parallel, each with a CRC. The range coder is the one that can code
+          // more than 8 bits (FFmpeg switches to it anyway, with a notice).
+          av_opt_set(impl.videoCodec->priv_data, "slicecrc", "1", 0);
+          impl.videoCodec->level = 3;
+          if(av_pix_fmt_desc_get(impl.videoCodec->pix_fmt)->comp[0].depth > 8)
+            av_opt_set(impl.videoCodec->priv_data, "coder", "range_def", 0);
+        }
       }
       int result = avcodec_open2(impl.videoCodec.get(), impl.videoEncoder, nullptr);
       if(result < 0 && impl.hardware && impl.options.value("hwAccel", std::string("none")) == "auto") {
@@ -761,6 +792,14 @@ namespace Ravl2::Video
       impl->videoBitrate = impl->options.value("bitrate", int64_t {0});
       impl->preset = impl->options.value("preset", std::string("medium"));
       impl->pixelFormatName = impl->options.value("pixelFormat", std::string("yuv420p"));
+      impl->explicitPixelFormat = impl->options.contains("pixelFormat");
+      impl->explicitCodec = !impl->options.value("codec", std::string {}).empty();
+      if(impl->options.contains("timeOrigin")) {
+        // Timestamps are written relative to this time (microseconds, as MediaTime) instead of the first one
+        // written, so files written with the same origin (e.g. colour and depth) line up.
+        impl->mediaStartTime = MediaTime(impl->options.at("timeOrigin").get<int64_t>());
+        impl->hasMediaStart = true;
+      }
       if(impl->options.contains("colourMatrix")) {
         const std::string matrix = impl->options.value("colourMatrix", std::string());
         if(matrix == "bt709")
@@ -844,6 +883,57 @@ namespace Ravl2::Video
     int height = 0;
     auto pixels = packedPixels(image, width, height);
     return writePacked(pixels.data(), width, height, width * 3, AV_PIX_FMT_BGR24, timestamp);
+  }
+
+  bool FfmpegMediaWriter::writeVideo(const Array<uint16_t, 2> &image, std::optional<MediaTime> timestamp)
+  {
+    return writeGrey(image, timestamp);
+  }
+
+  bool FfmpegMediaWriter::writeVideo(const Array<uint8_t, 2> &image, std::optional<MediaTime> timestamp)
+  {
+    return writeGrey(image, timestamp);
+  }
+
+  template <typename CompT>
+  bool FfmpegMediaWriter::writeGrey(const Array<CompT, 2> &image, std::optional<MediaTime> timestamp)
+  {
+    static_assert(std::is_same_v<CompT, uint8_t> || std::is_same_v<CompT, uint16_t>);
+    if(!mImpl || mImpl->closed)
+      return false;
+    const AVPixelFormat source = sizeof(CompT) == 1 ? AV_PIX_FMT_GRAY8 : AV_PIX_FMT_GRAY16;
+    const auto range = image.range();
+    const int height = range.size(0);
+    const int width = range.size(1);
+    if(!initializeVideo(*mImpl, width, height, false, source))
+      return false;
+    if(av_frame_make_writable(mImpl->videoFrame.get()) < 0)
+      return false;
+    if(mImpl->videoCodec->pix_fmt == source) {
+      // Stored as given: copy the rows, no conversion.
+      for(int r = 0; r < height; ++r)
+        std::memcpy(mImpl->videoFrame->data[0] + static_cast<std::ptrdiff_t>(r) * mImpl->videoFrame->linesize[0],
+                    &image[range.min(0) + r][range.min(1)], static_cast<std::size_t>(width) * sizeof(CompT));
+    } else {
+      // 8-bit grey into another format (e.g. yuv420p for H.264), through swscale.
+      std::vector<uint8_t> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * sizeof(CompT)
+                                  + AV_INPUT_BUFFER_PADDING_SIZE);
+      for(int r = 0; r < height; ++r)
+        std::memcpy(pixels.data() + static_cast<std::size_t>(r) * static_cast<std::size_t>(width) * sizeof(CompT),
+                    &image[range.min(0) + r][range.min(1)], static_cast<std::size_t>(width) * sizeof(CompT));
+      if(videoConverter(*mImpl, width, height, source) == nullptr) {
+        SPDLOG_ERROR("FFmpeg could not create a pixel format converter");
+        return false;
+      }
+      const uint8_t *sourceData[4] {pixels.data(), nullptr, nullptr, nullptr};
+      const int sourceStride[4] {width * static_cast<int>(sizeof(CompT)), 0, 0, 0};
+      const int rows = sws_scale(mImpl->videoScaler.get(), sourceData, sourceStride, 0, height,
+                                 mImpl->videoFrame->data, mImpl->videoFrame->linesize);
+      if(rows != height)
+        return false;
+    }
+    mImpl->videoFrame->pts = videoPts(*mImpl, timestamp);
+    return encodeFrame(*mImpl, mImpl->videoCodec.get(), mImpl->videoStream, mImpl->videoFrame.get());
   }
 
   bool FfmpegMediaWriter::writePacked(const uint8_t *data, int width, int height, int lineSize, int pixelFormat,
@@ -1009,6 +1099,19 @@ namespace Ravl2::Video
       return writeVideo(std::any_cast<const YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited> &>(data), timestamp);
     if(frame.dataType() == typeid(YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>))
       return writeVideo(std::any_cast<const YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited> &>(data), timestamp);
+    if(frame.dataType() == typeid(Array<uint16_t, 2>))
+      return writeVideo(std::any_cast<const Array<uint16_t, 2> &>(data), timestamp);
+    if(frame.dataType() == typeid(Array<uint8_t, 2>))
+      return writeVideo(std::any_cast<const Array<uint8_t, 2> &>(data), timestamp);
+    if(frame.dataType() == typeid(Array<PixelI8, 2>)) {
+      // 8-bit grey as read back from a grey video.
+      const auto &grey = std::any_cast<const Array<PixelI8, 2> &>(data);
+      Array<uint8_t, 2> plain(grey.range());
+      for(int r : grey.range(0))
+        for(int c : grey.range(1))
+          plain[r][c] = grey[r][c].template get<ImageChannel::Intensity>();
+      return writeVideo(plain, timestamp);
+    }
     if(frame.dataType() == typeid(AudioChunk<float>))
       return writeAudio(std::any_cast<const AudioChunk<float> &>(data), timestamp);
     if(frame.dataType() == typeid(AudioChunk<int16_t>))

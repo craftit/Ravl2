@@ -115,8 +115,8 @@ When FFmpeg support is enabled, RavlIO can write video files through
 `libx264`), with CRF 23 and a medium preset; MPEG-4 is used when H.264 is not
 available or the selected container defaults to another codec. The first
 image determines the output dimensions. Supported direct inputs are
-`Array<PixelRGB8, 2>`, `Array<PixelBGR8, 2>`, and `YCbCr420Image<uint8_t, family>` (including
-`YUV420Image<uint8_t>`) through `FfmpegMediaWriter`; other
+`Array<PixelRGB8, 2>`, `Array<PixelBGR8, 2>`, `YCbCr420Image<uint8_t, family>` (including
+`YUV420Image<uint8_t>`), and grey `Array<uint16_t, 2>` / `Array<uint8_t, 2>` through `FfmpegMediaWriter`; other
 image types are accepted when the type-conversion registry can convert them to
 RGB8.
 
@@ -134,15 +134,40 @@ Use `FrameData<ImageT>` with `StreamType::Video` for video, and
 `FrameData<AudioChunk<float>>` or `FrameData<AudioChunk<int16_t>>` with
 `StreamType::Audio` for audio. Audio arrays are organized as samples by
 channels. The first timestamp encountered establishes a shared media time
-origin; video and audio timestamps are preserved relative to it. Plain image
-streams use the configured fixed frame rate.
+origin; video and audio timestamps are preserved relative to it, unless the
+`timeOrigin` option (microseconds, in the timestamps' clock) sets the origin:
+files written with the same `timeOrigin` (e.g. colour and depth from one camera)
+read back with matching timestamps. Plain image streams use the configured fixed
+frame rate. Matroska (.mkv) stores times in milliseconds; .mp4 and .nut keep
+finer times.
+
+### Depth and other grey video
+
+`writeVideo(Array<uint16_t, 2>)` (e.g. depth in mm) and `writeVideo(Array<uint8_t, 2>)` (e.g. IR) write
+losslessly: unless `codec` or `pixelFormat` are given, with FFV1 (version 3, with slice CRCs) as `gray16le` /
+`gray`. FFV1 needs a container that takes it: .mkv, .nut or .avi, not .mp4. A 16-bit image the chosen codec
+can't store exactly is refused. Read back, 16-bit grey video arrives as `Array<uint16_t, 2>` with every value
+(including 0) as written, and 8-bit grey as `Array<PixelI8, 2>` (or ask for `Array<uint8_t, 2>`):
+
+```cpp
+auto depth = Video::FfmpegMediaWriter::open("depth.mkv", {{"timeOrigin", firstCaptureTime.count()}}).value();
+depth->writeVideo(depthImage, captureTime);
+...
+for(const auto &frame : openInputStream<Video::TimedImage<Array<uint16_t, 2>>>("depth.mkv"))
+  use(frame.image, frame.timestamp);// timestamp: captureTime - firstCaptureTime
+```
+
+The writer has one video stream: colour and depth go in separate files with the same `timeOrigin`.
 
 The JSON format hint accepts `fps`, `codec`, `crf`, `bitrate`, `preset`, `gop`,
-`pixelFormat`, `colourMatrix` (`"bt601"` or `"bt709"`: the YCbCr matrix written; by default the
+`pixelFormat`, `timeOrigin`, `colourMatrix` (`"bt601"` or `"bt709"`: the YCbCr matrix written; by default the
 matrix of the first frame if it's a YCbCr image, else BT.601), and `hwAccel` (`"none"` by default, or `"auto"` to try FFmpeg's
 VideoToolbox, NVENC, QSV, or AMF encoders before falling back to software). Set
 `audio` to `true` or to an object containing `codec`, `sampleRate`, `channels`,
-and `bitrate` to declare an audio stream. AAC is the default audio codec.
+and `bitrate` to declare an audio stream. AAC is the default audio codec. Audio
+is resampled from each chunk's `sampleRate()` to the output rate, which is
+`sampleRate` if given, else the first chunk's rate. A writer that declared audio
+but got none writes the file without an audio stream.
 Calling `close()` flushes delayed packets and writes the container trailer;
 destruction also closes the stream as a fallback.
 

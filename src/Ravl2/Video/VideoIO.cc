@@ -278,6 +278,7 @@ namespace Ravl2::Video
       if (auto p = makePlanForType<Array<PixelYUYV8,2>>(ctx, container, iterator, latestOnly)) return p;
       if (auto p = makePlanForType<Array<PixelUYVY8,2>>(ctx, container, iterator, latestOnly)) return p;
       if (auto p = makePlanForType<Array<PixelI8,2>>(ctx, container, iterator, latestOnly)) return p;
+      if (auto p = makePlanForType<Array<uint16_t,2>>(ctx, container, iterator, latestOnly)) return p;
 
       // Fallback: not a type we currently adapt explicitly.
       if(ctx.mVerbose) {
@@ -290,7 +291,7 @@ namespace Ravl2::Video
     // Priority kept modest (-2) so that specialised handlers can override if needed.
     [[maybe_unused]] bool g_regFfmpegVideo = inputFormatMap().add(std::make_shared<InputFormatCall>(
       "FFmpeg",
-      "mp4,mov,m4v,avi,mkv,webm,flv,ts,mpg,mpeg,wav,mp3,m4a,aac,flac,ogg,opus",
+      "mp4,mov,m4v,avi,mkv,webm,nut,flv,ts,mpg,mpeg,wav,mp3,m4a,aac,flac,ogg,opus",
       "file",
       -2,
       [](const ProbeInputContext &ctx) -> std::optional<StreamInputPlan>
@@ -518,7 +519,7 @@ namespace Ravl2::Video
     }
 
     [[maybe_unused]] bool g_regFfmpegOutput = outputFormatMap().add(std::make_shared<OutputFormatCall>(
-      "FFmpeg", "mp4,mov,m4v,mkv,avi,webm", "file", -2,
+      "FFmpeg", "mp4,mov,m4v,mkv,avi,webm,nut", "file", -2,
       [](const ProbeOutputContext &ctx) -> std::optional<StreamOutputPlan> {
         if(ctx.mSourceType == typeid(std::shared_ptr<Frame>)) {
           auto stream = makeFfmpegOutput<std::shared_ptr<Frame>>(ctx,
@@ -546,6 +547,21 @@ namespace Ravl2::Video
         if(ctx.mSourceType == typeid(Array<PixelBGR8, 2>)) {
           auto stream = makeFfmpegOutput<Array<PixelBGR8, 2>>(ctx,
             [](FfmpegMediaWriter &writer, const Array<PixelBGR8, 2> &image) { return writer.writeVideo(image); });
+          if(stream)
+            return StreamOutputPlan {stream, {}, 1.0f};
+          return std::nullopt;
+        }
+        // Grey (depth, IR) is written losslessly as it is (FFV1 by default), not through RGB.
+        if(ctx.mSourceType == typeid(Array<uint16_t, 2>)) {
+          auto stream = makeFfmpegOutput<Array<uint16_t, 2>>(ctx,
+            [](FfmpegMediaWriter &writer, const Array<uint16_t, 2> &image) { return writer.writeVideo(image); });
+          if(stream)
+            return StreamOutputPlan {stream, {}, 1.0f};
+          return std::nullopt;
+        }
+        if(ctx.mSourceType == typeid(Array<uint8_t, 2>)) {
+          auto stream = makeFfmpegOutput<Array<uint8_t, 2>>(ctx,
+            [](FfmpegMediaWriter &writer, const Array<uint8_t, 2> &image) { return writer.writeVideo(image); });
           if(stream)
             return StreamOutputPlan {stream, {}, 1.0f};
           return std::nullopt;
