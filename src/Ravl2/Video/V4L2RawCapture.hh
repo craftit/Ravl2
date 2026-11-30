@@ -55,22 +55,24 @@ namespace Ravl2::Video
     [[nodiscard]] int height() const { return mHeight; }
 
   private:
+    void close() noexcept;
+
+    int mWidth = 0;
+    int mHeight = 0;
+#ifdef __linux__// the rest is used only by the Linux implementation (elsewhere the constructor throws)
     struct Buffer {
       void *start = nullptr;
       std::size_t length = 0;
     };
-    void close() noexcept;
-
     int mFd = -1;
     std::string mPath;
     std::string mFormat;
-    int mWidth = 0;
-    int mHeight = 0;
     std::size_t mStride = 0;
     float mTimeout = 5.0f;
     bool mStreaming = false;
     bool mStalled = false;
     std::vector<Buffer> mBuffers;
+#endif
   };
 
 }// namespace Ravl2::Video

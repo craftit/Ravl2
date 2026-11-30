@@ -266,6 +266,14 @@ namespace Ravl2::Video
   {
     namespace fs = std::filesystem;
 
+    fs::path canonicalOrSelf(const fs::path &path)
+    {
+      std::error_code ec;
+      auto result = fs::canonical(path, ec);
+      return ec ? path : result;
+    }
+
+#ifdef __linux__// sysfs readers, used only by the Linux discovery code
     //! First line of a small sysfs attribute file, trimmed; empty if it can't be read.
     std::string readAttribute(const fs::path &path)
     {
@@ -275,13 +283,6 @@ namespace Ravl2::Video
       while(!line.empty() && std::isspace(static_cast<unsigned char>(line.back())))
         line.pop_back();
       return line;
-    }
-
-    fs::path canonicalOrSelf(const fs::path &path)
-    {
-      std::error_code ec;
-      auto result = fs::canonical(path, ec);
-      return ec ? path : result;
     }
 
     //! The USB device directory above a sysfs device path (the first with an idVendor), or empty.
@@ -297,6 +298,7 @@ namespace Ravl2::Video
       }
       return {};
     }
+#endif
 
     //! Number in "videoN", for ordering; -1 if not of that form.
     int videoNumber(const std::string &node)

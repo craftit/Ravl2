@@ -60,7 +60,7 @@ namespace Ravl2
     // OpenCV intrinsics, extrinsics and distortion (k1, k2, p1, p2, k3), as cv::calibrateCamera returns them.
     const double fx = 610, fy = 605, cx = 330, cy = 236;
     const std::array<double, 5> dist {-0.31, 0.11, 0.0012, -0.0009, -0.018};
-    cv::Mat K = (cv::Mat_<double>(3, 3) << fx, 0, cx, 0, fy, cy, 0, 0, 1);
+    cv::Mat K(cv::Matx33d(fx, 0, cx, 0, fy, cy, 0, 0, 1));// (Mat_ << values isn't in OpenCV 5)
     cv::Mat distMat(1, 5, CV_64F, const_cast<double *>(dist.data()));
     const cv::Vec3d rvec(0.05, -0.1, 0.02);
     const cv::Vec3d tvec(0.1, -0.05, 0.4);
@@ -99,7 +99,7 @@ namespace Ravl2
     // A GoPro-like calibration: K and D as cv::fisheye::calibrate returns them (skew fixed at 0).
     const double fx = 870, fy = 868, cx = 960, cy = 540;
     const std::array<double, 4> D {0.052, -0.021, 0.0068, -0.0012};
-    cv::Mat K = (cv::Mat_<double>(3, 3) << fx, 0, cx, 0, fy, cy, 0, 0, 1);
+    cv::Mat K(cv::Matx33d(fx, 0, cx, 0, fy, cy, 0, 0, 1));// (Mat_ << values isn't in OpenCV 5)
     cv::Mat Dmat(1, 4, CV_64F, const_cast<double *>(D.data()));
     const cv::Vec3d rvec(0.03, 0.08, -0.01);
     const cv::Vec3d tvec(0.05, 0.02, 0.1);

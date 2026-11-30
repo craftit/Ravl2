@@ -246,9 +246,9 @@ namespace Ravl2
     [[nodiscard]] static constexpr Quaternion<RealT> fromEulerAnglesXYZ(const Vector<Real2T, 3> &angles)
     {
       // We should simplify this out.
-      auto ret = fromAngleAxis(static_cast<RealT>(angles[0]), {1.0f, 0.0f, 0.0f}) *
-                 fromAngleAxis(static_cast<RealT>(angles[1]), {0.0f, 1.0f, 0.0f}) *
-                 fromAngleAxis(static_cast<RealT>(angles[2]), {0.0f, 0.0f, 1.0f});
+      auto ret = fromAngleAxis(static_cast<RealT>(angles[0]), Vector<RealT, 3>::UnitX()) *
+                 fromAngleAxis(static_cast<RealT>(angles[1]), Vector<RealT, 3>::UnitY()) *
+                 fromAngleAxis(static_cast<RealT>(angles[2]), Vector<RealT, 3>::UnitZ());
       ret.normalise();
       return ret;
     }

@@ -240,7 +240,8 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
   `YUV420Image` converts), and the writer's audio rate follows the first chunk without `audio.sampleRate`.
 - [x] **libc++ `make_shared<T[]>` under-allocation** (`d2d3018`): verified on the Mac (Apple clang 21, libc++ 22.1.6)
   under ASan and Guard Malloc; the rosbag2 test that failed about 1 run in 8 passes every run.
-- [ ] **Mac (Apple clang) build of Ravl2's own tests** (reported by EnkiVision_Mac):
+- [ ] **Mac (Apple clang) build of Ravl2's own tests** (reported by EnkiVision_Mac; the first two fixed, to be
+  confirmed on the Mac):
   - warnings as errors: `-Wdouble-promotion` in `PinholeCamera0.hh:626` and `Quaternion.hh:250-251` (from
     `4fe8c1e`); `-Wunused-function` for `readAttribute` / `usbDeviceDir` in `CaptureDevice.cc`; and
     `-Wunused-private-field` in `V4L2RawCapture.hh` (Linux-only members not guarded on macOS);

@@ -623,7 +623,7 @@ namespace Ravl2
     Matrix<RealT, 3, 3> m_R = Matrix<RealT, 3, 3>::Identity();
     Vector<RealT, 3> m_t = Vector<RealT,3>::Zero();
     IndexRange<2> m_frame;
-    RealT mNearPlane = 1e-2f;
+    RealT mNearPlane = RealT(1e-2);
     bool m_hasCoordSwap = false;  //!< True when m_R includes the (row,col)↔(x,y) swap from fromParameters().
   };
 
