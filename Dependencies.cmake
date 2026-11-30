@@ -217,6 +217,18 @@ function(RAVL2_setup_dependencies)
         "BGFX_INSTALL OFF"
     )
 
+    # bgfx's build-time tools (shaderc, which compiles the Display shaders, and the shader compilers it bundles)
+    # aren't part of RAVL2's libraries: build them without warnings (their code predates C++20 and warns as C++23)
+    # and without sanitizer instrumentation, which they don't survive (fcpp's preprocessor overflows a stack
+    # buffer under ASan) when sanitizers are set for the whole build. bgfx, bx and bimg are left alone.
+    foreach(tool shaderc fcpp glslang glsl-optimizer spirv-cross spirv-opt tint geometryc geometryv texturec texturev)
+      if(TARGET ${tool})
+        target_compile_options(${tool} PRIVATE
+          $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>
+          $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-sanitize=all>)
+      endif()
+    endforeach()
+
     # Backend preference cache var (default Vulkan)
     set(RAVL2_BGFX_BACKEND "Vulkan" CACHE STRING "Default bgfx backend: Auto, Vulkan, Metal, D3D12, D3D11, OpenGL")
     set_property(CACHE RAVL2_BGFX_BACKEND PROPERTY STRINGS Auto Vulkan Metal D3D12 D3D11 OpenGL)
