@@ -167,25 +167,25 @@ if(TARGET shaderc)
   add_custom_command(
     OUTPUT ${VS_GLSL}
     COMMAND $<TARGET_FILE:shaderc> -f ${VS_SRC} -o ${VS_GLSL} --type vertex --platform linux --profile 430 --varyingdef ${VARYING_DEF} -i ${RAVL2_SHADER_SRC_DIR} ${BGFX_SHADER_INC_ARGS}
-    DEPENDS ${VS_SRC} ${VARYING_DEF}
+    DEPENDS ${VS_SRC} ${VARYING_DEF} shaderc# the target: re-run when shaderc is rebuilt
     VERBATIM
   )
   add_custom_command(
     OUTPUT ${FS_GLSL}
     COMMAND $<TARGET_FILE:shaderc> -f ${FS_SRC} -o ${FS_GLSL} --type fragment --platform linux --profile 430 --varyingdef ${VARYING_DEF} -i ${RAVL2_SHADER_SRC_DIR} ${BGFX_SHADER_INC_ARGS}
-    DEPENDS ${FS_SRC} ${VARYING_DEF}
+    DEPENDS ${FS_SRC} ${VARYING_DEF} shaderc# the target: re-run when shaderc is rebuilt
     VERBATIM
   )
   add_custom_command(
     OUTPUT ${VS_SPV}
     COMMAND $<TARGET_FILE:shaderc> -f ${VS_SRC} -o ${VS_SPV} --type vertex --platform linux --profile spirv --varyingdef ${VARYING_DEF} -i ${RAVL2_SHADER_SRC_DIR} ${BGFX_SHADER_INC_ARGS}
-    DEPENDS ${VS_SRC} ${VARYING_DEF}
+    DEPENDS ${VS_SRC} ${VARYING_DEF} shaderc# the target: re-run when shaderc is rebuilt
     VERBATIM
   )
   add_custom_command(
     OUTPUT ${FS_SPV}
     COMMAND $<TARGET_FILE:shaderc> -f ${FS_SRC} -o ${FS_SPV} --type fragment --platform linux --profile spirv --varyingdef ${VARYING_DEF} -i ${RAVL2_SHADER_SRC_DIR} ${BGFX_SHADER_INC_ARGS}
-    DEPENDS ${FS_SRC} ${VARYING_DEF}
+    DEPENDS ${FS_SRC} ${VARYING_DEF} shaderc# the target: re-run when shaderc is rebuilt
     VERBATIM
   )
 
