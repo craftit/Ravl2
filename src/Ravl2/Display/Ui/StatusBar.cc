@@ -10,6 +10,15 @@
 
 namespace Ravl2::DebugDisplay::Ui::StatusBar
 {
+  namespace
+  {
+    std::string g_hoverInfo;// GUI thread only
+  }
+
+  void setHoverInfo(std::string text)
+  {
+    g_hoverInfo = std::move(text);
+  }
 
   void build(const std::unordered_map<std::string, SDL_FRect> &lastRects,
              const std::unordered_map<std::string, SDL_FPoint> &imageOrigins,
@@ -26,10 +35,11 @@ namespace Ravl2::DebugDisplay::Ui::StatusBar
     ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x, 0.0f), ImGuiCond_Always);
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize;
     if(ImGui::Begin("Status", nullptr, flags)) {
-      // Use ImGui mouse position to match ImGui screen-space rects recorded in ChannelWindows
-      // ImVec2 mp = ImGui::GetMousePos();
-      // We should put the extra
-      ImGui::TextUnformatted("Hover an image to inspect pixels… NOT IMPLEMENTED");
+      // Filled in by the channel windows, which do the hit test as they draw each image.
+      if(g_hoverInfo.empty())
+        ImGui::TextDisabled("Hover over an image to inspect its pixels");
+      else
+        ImGui::TextUnformatted(g_hoverInfo.c_str());
     }
     ImGui::End();
   }

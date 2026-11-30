@@ -10,6 +10,12 @@
 namespace Ravl2::DebugDisplay
 {
 
+  // Environment variables:
+  //   RAVL2_HEADLESS=1           no window or GUI thread (as setHeadless(true))
+  //   RAVL2_DISPLAY_VSYNC=1      wait for the monitor's vertical blank when presenting (default off: the display
+  //                              paces itself at ~30 fps, and with vsync it stops updating when no monitor shows it)
+  //   RAVL2_DISPLAY_SCREENSHOT=f save the window to 'f' (PPM) about 2 seconds after the display starts
+
   //! Initialise the display subsystem. Must be called on the main thread.
   //! On macOS, this initialises SDL which must happen on the main thread.
   void initDisplay();
@@ -39,6 +45,12 @@ namespace Ravl2::DebugDisplay
   //! Ensure the debug display subsystem is started (lazy init).
   //! Thread-safe. Safe to call multiple times.
   void ensureStarted(const InitOptions &opts = {});
+
+  //! @brief Save the next rendered frame of the display window to 'path', as a binary PPM (P6) image.
+  //! Thread-safe. Does nothing without a renderer (headless, or the SDL fallback).
+  //! Setting the environment variable RAVL2_DISPLAY_SCREENSHOT to a path saves one frame about 2 seconds after
+  //! the display starts, for automated checks.
+  void requestScreenshot(const std::string &path);
 
   //! Enqueue a typed render command (command carries its own context, e.g., channel).
   //! Thread-safe.

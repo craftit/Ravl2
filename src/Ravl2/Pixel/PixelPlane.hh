@@ -617,18 +617,66 @@ namespace Ravl2
       return result;
     }
 
+    //! Planar to packed, row by row: each plane's row and column positions are worked out once, not per pixel
+    //! through bounds-checked lookups (a 1080p 4:2:0 frame took ~2 s that way in a debug build). Each pixel is
+    //! assembled from the planes and assigned, so any channel conversion (YCbCr to RGB, ...) applies.
+    template <typename PackedPixelT, typename... PlaneTypes>
+    Array<PackedPixelT, 2> convertToPackedRows(const PlanarImage<2, PlaneTypes...> &planarImage)
+    {
+      using SrcCompT = typename std::tuple_element_t<0, std::tuple<PlaneTypes...>>::value_type;
+      using SrcPixelT = Pixel<SrcCompT, PlaneTypes::getChannelType()...>;
+      constexpr std::size_t numPlanes = sizeof...(PlaneTypes);
+      const auto range = planarImage.range();
+      Array<PackedPixelT, 2> result(range);
+      if(range.empty())
+        return result;
+      const int c0 = range.min(1);
+      const int n = range.size(1);
+      return [&]<std::size_t... Ps>(std::index_sequence<Ps...>) {
+        // Column offset into each plane's row, per master column.
+        std::array<std::vector<int>, numPlanes> colMaps;
+        auto makeColMap = [&](const auto &plane) {
+          using PlaneT = std::remove_cvref_t<decltype(plane)>;
+          std::vector<int> map(static_cast<std::size_t>(n));
+          const int planeMin = plane.data().range(1).min();
+          for(int i = 0; i < n; ++i)
+            map[std::size_t(i)] = PlaneT::scale_type::masterToPlane(Index<2>(range.min(0), c0 + i))[1] - planeMin;
+          return map;
+        };
+        ((colMaps[Ps] = makeColMap(planarImage.template plane<Ps>())), ...);
+        for(int r : range[0]) {
+          auto rowOf = [&](const auto &plane) {
+            using PlaneT = std::remove_cvref_t<decltype(plane)>;
+            const int pr = PlaneT::scale_type::masterToPlane(Index<2>(r, c0))[0];
+            return &plane.data()[pr][plane.data().range(1).min()];
+          };
+          const std::array<const SrcCompT *, numPlanes> rows {rowOf(planarImage.template plane<Ps>())...};
+          PackedPixelT *out = &result[r][c0];
+          for(int i = 0; i < n; ++i) {
+            const SrcPixelT src(rows[Ps][colMaps[Ps][std::size_t(i)]]...);
+            assign(out[i], src);
+          }
+        }
+        return result;
+      }(std::make_index_sequence<numPlanes> {});
+    }
+
     // NEW: helper for fully instantiated pixel types (e.g. PixelRGB8)
     template <unsigned Dims, typename PackedPixelT, typename PlanarT, std::size_t... Is>
     auto convertToPackedInstantiatedImpl(const PlanarT &planarImage, std::index_sequence<Is...>)
     {
       using ComponentT = typename PackedPixelT::value_type;
-      Array<PackedPixelT, Dims> result(planarImage.range());
-      for(auto it = result.begin(); it != result.end(); ++it) {
-        const auto &idx = it.index();
-        *it = planarImage.template createPackedPixel<Pixel, ComponentT,
-                                                     PackedPixelT::template getChannelAtIndex<Is>()...>(idx);
+      if constexpr(Dims == 2 && std::is_integral_v<ComponentT>) {
+        return convertToPackedRows<PackedPixelT>(planarImage);
+      } else {
+        Array<PackedPixelT, Dims> result(planarImage.range());
+        for(auto it = result.begin(); it != result.end(); ++it) {
+          const auto &idx = it.index();
+          *it = planarImage.template createPackedPixel<Pixel, ComponentT,
+                                                       PackedPixelT::template getChannelAtIndex<Is>()...>(idx);
+        }
+        return result;
       }
-      return result;
     }
 
     template <typename PlanarT>

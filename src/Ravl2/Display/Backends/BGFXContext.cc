@@ -1,6 +1,9 @@
 #include "Ravl2/Display/Backends/BGFXContext.hh"
 #include <spdlog/spdlog.h>
 #include <atomic>
+#include <cstdlib>
+#include <fstream>
+#include <vector>
 
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
@@ -56,13 +59,51 @@ namespace Ravl2::DebugDisplay
     bool cacheRead(uint64_t /*id*/, void * /*data*/, uint32_t /*size*/) override { return false; }
     void cacheWrite(uint64_t /*id*/, const void * /*data*/, uint32_t /*size*/) override {}
 
-    void screenShot(const char * /*filePath*/, uint32_t /*width*/, uint32_t /*height*/, uint32_t /*pitch*/,
-                    const void * /*data*/, uint32_t /*size*/, bool /*yflip*/) override {}
+    //! Save a frame read back by bgfx::requestScreenShot() as a binary PPM. bgfx gives BGRA rows 'pitch' bytes
+    //! apart, bottom-up when 'yflip'.
+    void screenShot(const char *filePath, uint32_t width, uint32_t height, uint32_t pitch,
+                    const void *data, uint32_t size, bool yflip) override
+    {
+      if(filePath == nullptr || data == nullptr || size < pitch * height) {
+        SPDLOG_ERROR("BGFXContext: bad screenshot data");
+        return;
+      }
+      std::ofstream out(filePath, std::ios::binary);
+      if(!out) {
+        SPDLOG_ERROR("BGFXContext: can't write screenshot '{}'", filePath);
+        return;
+      }
+      out << "P6\n" << width << ' ' << height << "\n255\n";
+      std::vector<char> row(size_t(width) * 3);
+      const auto *bytes = static_cast<const uint8_t *>(data);
+      for(uint32_t y = 0; y < height; ++y) {
+        const uint8_t *src = bytes + size_t(yflip ? height - 1 - y : y) * pitch;
+        for(uint32_t x = 0; x < width; ++x) {
+          row[size_t(x) * 3 + 0] = char(src[x * 4 + 2]);
+          row[size_t(x) * 3 + 1] = char(src[x * 4 + 1]);
+          row[size_t(x) * 3 + 2] = char(src[x * 4 + 0]);
+        }
+        out.write(row.data(), std::streamsize(row.size()));
+      }
+      SPDLOG_INFO("BGFXContext: screenshot saved to '{}' ({}x{})", filePath, width, height);
+    }
 
     void captureBegin(uint32_t /*width*/, uint32_t /*height*/, uint32_t /*pitch*/, bgfx::TextureFormat::Enum /*format*/, bool /*yflip*/) override {}
     void captureEnd() override {}
     void captureFrame(const void * /*data*/, uint32_t /*size*/) override {}
   };
+
+  //! bgfx reset flags: no vsync unless RAVL2_DISPLAY_VSYNC=1. With vsync, presenting waits for the monitor's
+  //! vertical blank, so with no monitor showing the window (switched off, asleep, or a machine used remotely) the
+  //! render thread blocked on its first frame and the display never updated. The GUI loop paces itself (~30 fps)
+  //! anyway; vsync only stops tearing.
+  static uint32_t resetFlags() noexcept
+  {
+    const char *env = std::getenv("RAVL2_DISPLAY_VSYNC");
+    if(env != nullptr && env[0] == '1')
+      return BGFX_RESET_VSYNC;
+    return BGFX_RESET_NONE;
+  }
 
   static bgfx::RendererType::Enum toBgfxType(BGFXContext::Backend b) noexcept
   {
@@ -106,7 +147,7 @@ namespace Ravl2::DebugDisplay
       init.vendorId = BGFX_PCI_ID_NONE;
       init.resolution.width = static_cast<uint32_t>(params.width);
       init.resolution.height = static_cast<uint32_t>(params.height);
-      init.resolution.reset = BGFX_RESET_VSYNC;
+      init.resolution.reset = resetFlags();
       init.callback = &s_callback;
 
 #ifdef __APPLE__
@@ -146,12 +187,28 @@ namespace Ravl2::DebugDisplay
       SEL selSetPixelFormat = sel_registerName("setPixelFormat:");
       reinterpret_cast<void (*)(id, SEL, unsigned long)>(objc_msgSend)(layer, selSetPixelFormat, static_cast<unsigned long>(80));
       init.platformData.nwh = static_cast<void *>(layer);
-#elif defined(SDL_VIDEO_DRIVER_X11)
-      init.platformData.ndt = wmi.info.x11.display;
-      init.platformData.nwh = reinterpret_cast<void *>(wmi.info.x11.window);
-#elif defined(SDL_VIDEO_DRIVER_WAYLAND)
-      init.platformData.ndt = wmi.info.wl.display;
-      init.platformData.nwh = wmi.info.wl.surface;
+#elif defined(SDL_VIDEO_DRIVER_X11) || defined(SDL_VIDEO_DRIVER_WAYLAND)
+      // SDL built with both picks one at run time: use the window system it reports. (Compile-time selection always
+      // took X11, handing bgfx X11 handles for a Wayland window.)
+      switch(wmi.subsystem) {
+#if defined(SDL_VIDEO_DRIVER_WAYLAND)
+        case SDL_SYSWM_WAYLAND:
+          init.platformData.ndt = wmi.info.wl.display;
+          init.platformData.nwh = wmi.info.wl.surface;
+          init.platformData.type = bgfx::NativeWindowHandleType::Wayland;
+          break;
+#endif
+#if defined(SDL_VIDEO_DRIVER_X11)
+        case SDL_SYSWM_X11:
+          init.platformData.ndt = wmi.info.x11.display;
+          init.platformData.nwh = reinterpret_cast<void *>(wmi.info.x11.window);
+          break;
+#endif
+        default:
+          SPDLOG_ERROR("BGFXContext: unsupported SDL window system {}", int(wmi.subsystem));
+          init.platformData.nwh = nullptr;
+          break;
+      }
 #elif defined(__ANDROID__)
       init.platformData.nwh = wmi.info.android.window;
 #else
@@ -235,7 +292,7 @@ namespace Ravl2::DebugDisplay
     m_params.width = width;
     m_params.height = height;
     if(!m_initialized) return;
-    bgfx::reset(static_cast<uint32_t>(width), static_cast<uint32_t>(height), BGFX_RESET_VSYNC);
+    bgfx::reset(static_cast<uint32_t>(width), static_cast<uint32_t>(height), resetFlags());
     bgfx::setViewRect(0, 0, 0, static_cast<uint16_t>(width), static_cast<uint16_t>(height));
     SPDLOG_DEBUG("BGFXContext: resize to {}x{}", width, height);
   }

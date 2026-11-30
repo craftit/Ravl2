@@ -47,7 +47,8 @@ namespace Ravl2::DebugDisplay
       }
 
       if(!data.empty()) {
-        node->setData(data.data(), width, height);
+        // Hand the pixels over rather than copy them: a command is applied once.
+        node->setData(std::move(data), width, height);
         SPDLOG_DEBUG("DebugDisplay: Updated image {}x{} on channel '{}'", width, height, channel);
       }
     }

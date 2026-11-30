@@ -39,6 +39,7 @@ namespace Ravl2::DebugDisplay
     uint32_t color = 0;        //!< RGBA color (0 = use ImPlot default palette)
     float lineWidth = 1.0f;    //!< Line thickness (0 = use ImPlot default)
     bool showMarkers = false;  //!< Display point markers on line
+    bool warnedTrimmed = false;//!< Warned that Append mode hit PlotState::maxAppendPoints
   };
 
   //! Plot state for time series and 1D data visualisation.
@@ -57,6 +58,9 @@ namespace Ravl2::DebugDisplay
     bool autoFitAxes = true;                             //!< Auto-scale axes to fit data
     bool followMode = false;                             //!< Auto-scroll to show latest data
     size_t maxHistoryPoints = 10000;                     //!< Ring buffer size limit (0 = unlimited)
+    //! Append mode's limit (0 = unlimited): past it the oldest points go, so a long-running stream can't use up
+    //! memory. (Append used to grow without bound.)
+    size_t maxAppendPoints = 1000000;
 
     // Optional explicit axis limits (when autoFitAxes = false)
     double xMin = 0.0, xMax = 1.0;
@@ -81,6 +85,7 @@ namespace Ravl2::DebugDisplay
     struct Flags {
       bool wantsFocus3D = false;  //!< Request focus on 3D window next frame (for camera controls)
       bool showViewToggle = false;//!< Developer toggle to expose 2D/3D radios (hidden by default)
+      bool fitted2D = false;      //!< The first image has been fitted to the window
     } flags;
 
     // 2D view transform: scale (per-axis) and translate in pixels.

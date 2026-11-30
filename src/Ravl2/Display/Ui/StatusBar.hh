@@ -16,4 +16,8 @@ namespace Ravl2::DebugDisplay::Ui::StatusBar
              const std::unordered_map<std::string, SDL_FPoint> &imageOrigins,
              ChannelRegistry &channels);
 
+  //! The pixel under the mouse, as the channel windows found it this frame (GUI thread only); empty when the
+  //! mouse isn't over an image.
+  void setHoverInfo(std::string text);
+
 }// namespace Ravl2::DebugDisplay::Ui::StatusBar

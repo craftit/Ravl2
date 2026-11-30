@@ -1,3 +1,5 @@
+#include <cstring>
+#include <type_traits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -42,6 +44,9 @@ namespace Ravl2::DebugDisplay
 #endif
 
     if(SDL_WasInit(0) == 0) {
+      // Leave SIGINT/SIGTERM to the program: SDL's handlers turned them into a quit event for the display only,
+      // so Ctrl-C or kill closed the window and the program carried on.
+      SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
       if(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
         SPDLOG_ERROR("DebugDisplay: SDL_Init failed on main thread: {}", SDL_GetError());
         return;
@@ -90,50 +95,52 @@ namespace Ravl2::DebugDisplay
       }
     };
 
+    //! Copy an image into a command's packed pixel buffer, row by row from the image's own first pixel. (Pixel by
+    //! pixel, indexed from (0, 0), it read the wrong pixels of a view not starting there, and took ~1 s per 1080p
+    //! frame in a debug build.)
+    template <typename CmdT, typename PixelT>
+    std::shared_ptr<IRenderCommand> makeImageCmd(const Array<PixelT, 2> &img)
+    {
+      static_assert(std::is_standard_layout_v<PixelT>, "pixels are copied as bytes");
+      auto cmd = std::make_shared<CmdT>(std::string {} /*channel set by sink from URL*/);
+      const auto range = img.range();
+      cmd->width = range.size(1);
+      cmd->height = range.size(0);
+      cmd->data.resize(static_cast<size_t>(cmd->width) * static_cast<size_t>(cmd->height));
+      if(range.empty())
+        return cmd;
+      if(img.stride(1) != 1) {// columns not adjacent (a strided view): copy pixel by pixel
+        auto out = cmd->data.begin();
+        for(int r : range[0])
+          for(int c : range[1])
+            *out++ = img(r, c);
+        return cmd;
+      }
+      const auto rowBytes = static_cast<size_t>(cmd->width) * sizeof(PixelT);
+      for(int y = 0; y < cmd->height; ++y) {
+        const PixelT *src = &img[range.min(0) + y][range.min(1)];
+        std::memcpy(static_cast<void *>(cmd->data.data() + size_t(y) * size_t(cmd->width)), static_cast<const void *>(src), rowBytes);
+      }
+      return cmd;
+    }
+
     // Converters: Array<uint8_t,2> -> shared_ptr<IRenderCommand>
 
     std::shared_ptr<IRenderCommand> makeCmdFromU8Array(const Array<uint8_t, 2> &img)
     {
-      auto cmd = std::make_shared<SetBaseImage2D_U8>(std::string {} /*channel set by sink from URL*/);
-      cmd->width = img.range()[1].size();
-      cmd->height = img.range()[0].size();
-      cmd->data.resize(static_cast<size_t>(cmd->width) * static_cast<size_t>(cmd->height));
-      for(int y = 0; y < cmd->height; ++y) {
-        for(int x = 0; x < cmd->width; ++x) {
-          cmd->data[size_t(y) * size_t(cmd->width) + size_t(x)] = img[{y, x}];
-        }
-      }
-      return cmd;
+      return makeImageCmd<SetBaseImage2D_U8>(img);
     }
 
     // Converters: Array<float,2> -> shared_ptr<IRenderCommand>
     std::shared_ptr<IRenderCommand> makeCmdFromF32Array(const Array<float, 2> &img)
     {
-      auto cmd = std::make_shared<SetBaseImage2D_F32>(std::string {} /*channel set by sink from URL*/);
-      cmd->width = img.range()[1].size();
-      cmd->height = img.range()[0].size();
-      cmd->data.resize(static_cast<size_t>(cmd->width) * static_cast<size_t>(cmd->height));
-      for(int y = 0; y < cmd->height; ++y) {
-        for(int x = 0; x < cmd->width; ++x) {
-          cmd->data[size_t(y) * size_t(cmd->width) + size_t(x)] = img[{y, x}];
-        }
-      }
-      return cmd;
+      return makeImageCmd<SetBaseImage2D_F32>(img);
     }
 
     // Converter: Array<PixelRGB8,2> -> shared_ptr<IRenderCommand>
     std::shared_ptr<IRenderCommand> makeCmdFromRGB8Array(const Array<PixelRGB8, 2> &img)
     {
-      auto cmd = std::make_shared<SetBaseImage2D_RGB8>(std::string {} /*channel set by sink from URL*/);
-      cmd->width = img.range()[1].size();
-      cmd->height = img.range()[0].size();
-      cmd->data.resize(static_cast<size_t>(cmd->width) * static_cast<size_t>(cmd->height));
-      for(int y = 0; y < cmd->height; ++y) {
-        for(int x = 0; x < cmd->width; ++x) {
-          cmd->data[size_t(y) * size_t(cmd->width) + size_t(x)] = img[{y, x}];
-        }
-      }
-      return cmd;
+      return makeImageCmd<SetBaseImage2D_RGB8>(img);
     }
 
 #if 0

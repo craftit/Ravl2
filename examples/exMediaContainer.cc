@@ -35,7 +35,8 @@ int RAVL2_MAIN(int argc, char *argv[])
   bool verbose = false;
   bool show_version = false;
   bool seq = false;
-  using PixelT = Ravl2::PixelYUV8;
+  // RGB, which FFmpeg converts to directly (deliverRgb below) in the file's own colour matrix.
+  using PixelT = Ravl2::PixelRGB8;
 
   // Define command line options
   app.add_option("file", filePath, "Input media file path");
@@ -67,7 +68,9 @@ int RAVL2_MAIN(int argc, char *argv[])
 
 
   // Open the media container
-  auto result = Ravl2::Video::FfmpegMediaContainer::openFile(filePath);
+  Ravl2::Video::FfmpegMediaContainer::FileOptions fileOptions;
+  fileOptions.deliverRgb = true;
+  auto result = Ravl2::Video::FfmpegMediaContainer::openFile(filePath, fileOptions);
   if (!result.isSuccess()) {
     SPDLOG_ERROR("Failed to open file. Error code: {}", static_cast<int>(result.error()));
     return EXIT_FAILURE;

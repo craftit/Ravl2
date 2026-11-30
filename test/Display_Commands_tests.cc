@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "Ravl2/Display/AddPolylineOverlay2D.hh"
+#include "Ravl2/Display/AddSeriesData.hh"
 #include "Ravl2/Display/Channel.hh"
 #include "Ravl2/Display/CompositeNode.hh"
 #include "Ravl2/Display/Image2DNode.hh"
@@ -107,4 +108,22 @@ namespace Ravl2::DebugDisplay
     CHECK(node->vertices()[0].x == 7.0f);// column
     CHECK(node->vertices()[0].y == 2.0f);// row
   }
-}// namespace Ravl2::DebugDisplay
+  TEST_CASE("Appended plot series are capped")
+  {
+    ChannelRegistry channels;
+    auto append = [&channels](int count) {
+      auto cmd = std::make_shared<AddSeriesData>("plot", "s");
+      cmd->y.assign(std::size_t(count), 1.0f);
+      cmd->apply(channels);
+    };
+    append(10);
+    auto &plot = *channels.getOrCreateChannel("plot").plotState;
+    plot.maxAppendPoints = 25;
+    append(10);
+    append(10);
+    // 30 points, capped at 25: the oldest go, the x values keep counting.
+    REQUIRE(plot.series.at("s").y.size() == 25);
+    CHECK(plot.series.at("s").x.back() == 29.0f);
+    CHECK(plot.series.at("s").x.front() == 5.0f);
+  }
+}

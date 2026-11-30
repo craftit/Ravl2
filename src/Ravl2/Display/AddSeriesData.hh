@@ -119,12 +119,24 @@ namespace Ravl2::DebugDisplay
           SPDLOG_DEBUG("DebugDisplay: Replaced series '{}' with {} points", seriesName, series.x.size());
           break;
 
-        case SeriesUpdateMode::Append:
+        case SeriesUpdateMode::Append: {
           series.x.insert(series.x.end(), xData.begin(), xData.end());
           series.y.insert(series.y.end(), y.begin(), y.end());
+          const size_t limit = plotState.maxAppendPoints;
+          if(limit > 0 && series.x.size() > limit) {
+            const size_t excess = series.x.size() - limit;
+            series.x.erase(series.x.begin(), series.x.begin() + static_cast<long>(excess));
+            series.y.erase(series.y.begin(), series.y.begin() + static_cast<long>(excess));
+            if(!series.warnedTrimmed) {
+              SPDLOG_WARN("DebugDisplay: series '{}' reached {} points; dropping the oldest (use RingBuffer mode for a smaller window)",
+                          seriesName, limit);
+              series.warnedTrimmed = true;
+            }
+          }
           SPDLOG_DEBUG("DebugDisplay: Appended {} points to series '{}' (total: {})",
                        y.size(), seriesName, series.x.size());
           break;
+        }
 
         case SeriesUpdateMode::RingBuffer: {
           // Append new data

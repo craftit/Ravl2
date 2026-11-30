@@ -239,6 +239,18 @@ namespace Ravl2::DebugDisplay
   // Headless/test mode toggle
   static std::atomic_bool g_headless {false};
 
+  namespace
+  {
+    std::mutex g_screenshotMutex;
+    std::string g_screenshotPath;// requested, not yet passed to bgfx
+  }// namespace
+
+  void requestScreenshot(const std::string &path)
+  {
+    std::lock_guard lock(g_screenshotMutex);
+    g_screenshotPath = path;
+  }
+
   void setHeadlessForTests(bool on) noexcept
   {
     g_headless.store(on, std::memory_order_release);
@@ -344,6 +356,72 @@ namespace Ravl2::DebugDisplay
     static inline void getMouseScreenPos(int &mx, int &my) noexcept;
 
     // Minimal SDL wrapper (Step 5): encapsulates init/shutdown/event processing without changing globals
+#if defined(RAVL2_WITH_BGFX)
+    //! ImGui key for an SDL keycode (the keys ImGui widgets and shortcuts use); ImGuiKey_None for others.
+    static ImGuiKey toImGuiKey(SDL_Keycode key)
+    {
+      if(key >= SDLK_a && key <= SDLK_z)
+        return static_cast<ImGuiKey>(ImGuiKey_A + (key - SDLK_a));
+      if(key >= SDLK_0 && key <= SDLK_9)
+        return static_cast<ImGuiKey>(ImGuiKey_0 + (key - SDLK_0));
+      if(key >= SDLK_F1 && key <= SDLK_F12)
+        return static_cast<ImGuiKey>(ImGuiKey_F1 + (key - SDLK_F1));
+      switch(key) {
+        case SDLK_TAB: return ImGuiKey_Tab;
+        case SDLK_LEFT: return ImGuiKey_LeftArrow;
+        case SDLK_RIGHT: return ImGuiKey_RightArrow;
+        case SDLK_UP: return ImGuiKey_UpArrow;
+        case SDLK_DOWN: return ImGuiKey_DownArrow;
+        case SDLK_PAGEUP: return ImGuiKey_PageUp;
+        case SDLK_PAGEDOWN: return ImGuiKey_PageDown;
+        case SDLK_HOME: return ImGuiKey_Home;
+        case SDLK_END: return ImGuiKey_End;
+        case SDLK_INSERT: return ImGuiKey_Insert;
+        case SDLK_DELETE: return ImGuiKey_Delete;
+        case SDLK_BACKSPACE: return ImGuiKey_Backspace;
+        case SDLK_SPACE: return ImGuiKey_Space;
+        case SDLK_RETURN: return ImGuiKey_Enter;
+        case SDLK_KP_ENTER: return ImGuiKey_KeypadEnter;
+        case SDLK_ESCAPE: return ImGuiKey_Escape;
+        case SDLK_MINUS: return ImGuiKey_Minus;
+        case SDLK_EQUALS: return ImGuiKey_Equal;
+        case SDLK_PERIOD: return ImGuiKey_Period;
+        case SDLK_COMMA: return ImGuiKey_Comma;
+        case SDLK_SLASH: return ImGuiKey_Slash;
+        case SDLK_LCTRL: return ImGuiKey_LeftCtrl;
+        case SDLK_RCTRL: return ImGuiKey_RightCtrl;
+        case SDLK_LSHIFT: return ImGuiKey_LeftShift;
+        case SDLK_RSHIFT: return ImGuiKey_RightShift;
+        case SDLK_LALT: return ImGuiKey_LeftAlt;
+        case SDLK_RALT: return ImGuiKey_RightAlt;
+        case SDLK_LGUI: return ImGuiKey_LeftSuper;
+        case SDLK_RGUI: return ImGuiKey_RightSuper;
+        default: return ImGuiKey_None;
+      }
+    }
+
+    //! Keyboard to ImGui. The bgfx ImGui integration reads keys only through bgfx's 'entry' framework, which RAVL2
+    //! doesn't use, so text fields and keyboard shortcuts got nothing.
+    static void forwardKeyboardToImGui(const SDL_Event &e)
+    {
+      if(!g_imguiInitialized)
+        return;
+      ImGuiIO &io = ImGui::GetIO();
+      if(e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
+        const SDL_Keymod mod = static_cast<SDL_Keymod>(e.key.keysym.mod);
+        io.AddKeyEvent(ImGuiMod_Ctrl, (mod & KMOD_CTRL) != 0);
+        io.AddKeyEvent(ImGuiMod_Shift, (mod & KMOD_SHIFT) != 0);
+        io.AddKeyEvent(ImGuiMod_Alt, (mod & KMOD_ALT) != 0);
+        io.AddKeyEvent(ImGuiMod_Super, (mod & KMOD_GUI) != 0);
+        const ImGuiKey key = toImGuiKey(e.key.keysym.sym);
+        if(key != ImGuiKey_None)
+          io.AddKeyEvent(key, e.type == SDL_KEYDOWN);
+      } else if(e.type == SDL_TEXTINPUT) {
+        io.AddInputCharactersUTF8(e.text.text);
+      }
+    }
+#endif
+
     struct SdlApp {
       bool init()
       {
@@ -559,6 +637,8 @@ namespace Ravl2::DebugDisplay
 #if !defined(RAVL2_WITH_BGFX)
           // Forward events to ImGui (SDL backend)
           ImGui_ImplSDL2_ProcessEvent(&e);
+#else
+          forwardKeyboardToImGui(e);
 #endif
           if(e.type == SDL_QUIT) {
             // Signal quit - return false to break main loop
@@ -969,6 +1049,23 @@ namespace Ravl2::DebugDisplay
 
         // Submit bgfx frame boundary (only if initialised)
         if(g_bgfx.initialized()) {
+          // A screenshot asked for by RAVL2_DISPLAY_SCREENSHOT, once, after ~2 s of frames.
+          static const char *envShot = std::getenv("RAVL2_DISPLAY_SCREENSHOT");
+          static const auto envShotAt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+          static bool envShotDone = false;
+          if(envShot != nullptr && envShot[0] != '\0' && !envShotDone && std::chrono::steady_clock::now() >= envShotAt) {
+            envShotDone = true;
+            requestScreenshot(envShot);
+          }
+          std::string shot;
+          {
+            std::lock_guard lock(g_screenshotMutex);
+            shot.swap(g_screenshotPath);
+          }
+          if(!shot.empty()) {
+            SPDLOG_INFO("DebugDisplay: screenshot requested: '{}'", shot);
+            bgfx::requestScreenShot(BGFX_INVALID_HANDLE, shot.c_str());// written by BGFXContext's callback
+          }
           g_bgfx.frame();
         }
       }
@@ -1065,6 +1162,9 @@ namespace Ravl2::DebugDisplay
       // This is done outside RenderCommandSink::initDisplay since we need it before app thread
       if(SDL_WasInit(0) == 0) {
         SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "0");
+        // Leave SIGINT/SIGTERM to the program: SDL's handlers turned them into a quit event for the display only,
+        // so Ctrl-C or kill closed the window and the program carried on.
+        SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
         if(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
           SPDLOG_ERROR("DebugDisplay: SDL_Init failed on main thread: {}", SDL_GetError());
           return 1;

@@ -26,6 +26,14 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- Display windows open beside the Controls panel, filling the window, and a channel's first image is fitted to its
+  window below the Reset/Fit buttons (they opened over the Controls panel, at 1:1, drawn over the buttons).
+- Display plot series in Append mode keep at most `PlotState::maxAppendPoints` (1,000,000) points, dropping the
+  oldest with a warning; they grew without bound.
+- The display doesn't wait for vsync by default (`RAVL2_DISPLAY_VSYNC=1` turns it on). With vsync, a display with
+  no monitor showing it (switched off, asleep, or used remotely) rendered one frame and then froze.
+- Programs using the display stop on Ctrl-C and SIGTERM: SDL's signal handlers turned them into a "close window"
+  event, which closed the display while the program carried on.
 - **Breaking:** `TriMesh::Vertices()` (non-const) returns `std::span<Vertex<RealT>>`: vertices can be changed in
   place but not added or removed, which reallocated the vector and left every face pointing at freed memory.
 - `BayesianOptimise` batches are spread out: candidates closer than half the local search radius to one already
@@ -196,6 +204,13 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- Display: the Fit button compounded with the current zoom and pan (it multiplied the scale and added the
+  translation); the status bar's pixel inspector was a stub ("NOT IMPLEMENTED") and shows the pixel under the
+  mouse; ImGui got no keyboard input on the bgfx path (text fields and shortcuts did nothing); on Linux, bgfx was
+  always given X11 window handles, even for a Wayland window.
+- Display: each image was copied pixel by pixel twice per frame, indexed from (0, 0) (so a view not starting there
+  showed the wrong pixels); now one row copy, handed to the GPU node. Planar to packed conversion (e.g. video
+  `YCbCr420Image` to RGB) works row by row instead of through a bounds-checked lookup per pixel and plane.
 - Images not starting at (0, 0), and empty or thin ones (IMP-1; regression tests in `test/test_offset_origins.cc`):
   - `DrawFilledPolygon` (and filled circles) clipped each row's columns to the image's rows: too little was filled
     in wide images, and narrow ones were written past the end of each row.
@@ -323,6 +338,8 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `DebugDisplay::requestScreenshot(path)` saves the display window as a PPM; `RAVL2_DISPLAY_SCREENSHOT=path`
+  saves one about 2 s after the display starts.
 - `initOptimise()` (`Optimise/Optimise.hh`) makes every optimiser and sample generator available by name in
   static builds, where only referenced files are linked and each registers itself. It existed but wasn't declared
   and covered only Powell and Bobyqa, so a static program creating optimisers from a config file found none.

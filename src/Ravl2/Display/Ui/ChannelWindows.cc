@@ -1,4 +1,5 @@
 #include "Ravl2/Display/Ui/ChannelWindows.hh"
+#include "Ravl2/Display/Ui/StatusBar.hh"
 #include "Ravl2/Display/DebugDisplay.hh"
 
 #if defined(RAVL2_WITH_BGFX)
@@ -52,6 +53,7 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
     contentRects.clear();
     hoveredChannelOut.clear();
     hoveredImageChannelOut.clear();
+    StatusBar::setHoverInfo({});
     // In headless mode we don't render any UI. Returning early keeps
     // bookkeeping maps cleared so tests can run without a window.
     if(DebugDisplay::isHeadless()) {
@@ -60,7 +62,20 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
     RenderContext rc {};
     rc.framebufferWidth = fbw;
     rc.framebufferHeight = fbh;
+    int windowIndex = 0;
     channels.forEachChannel([&](ChannelState &ch) {
+      // First appearance: beside the Controls panel (10, 10, 360 wide), filling the rest of the work area above the
+      // status bar, each later channel cascaded. (They opened at ImGui's default spot, over the Controls panel.)
+      {
+        const ImGuiViewport *vp = ImGui::GetMainViewport();
+        const float left = vp->WorkPos.x + 380.0f + 30.0f * float(windowIndex);
+        const float top = vp->WorkPos.y + 10.0f + 30.0f * float(windowIndex);
+        ImGui::SetNextWindowPos(ImVec2(left, top), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(std::max(200.0f, vp->WorkPos.x + vp->WorkSize.x - left - 10.0f),
+                                        std::max(150.0f, vp->WorkPos.y + vp->WorkSize.y - top - 40.0f)),
+                                 ImGuiCond_FirstUseEver);
+        ++windowIndex;
+      }
       // Disable scrollbars to avoid interaction with image pan/zoom.
       ImGuiWindowFlags wflags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
       if(!ImGui::Begin(ch.name.c_str(), nullptr, wflags)) {
@@ -201,6 +216,8 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
         }
         ImGui::SameLine();
         bool doFit = ImGui::Button("Fit");
+        // The image goes below the toolbar (it was drawn from the top of the content, over the buttons).
+        const float toolbarHeight = ImGui::GetCursorScreenPos().y - origin.y;
 
         if(ch.sceneContent) {
           // Prepare the scene content (could be Image2DNode or CompositeNode)
@@ -219,22 +236,20 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
 
 #if defined(RAVL2_WITH_BGFX)
           if(imageNode && imageNode->width > 0 && imageNode->height > 0 && imageNode->textureHandleIdx != UINT16_MAX) {
-            if(doFit) {
-              // Compute fit using the full content region size, not the remaining avail after the toolbar
+            // Fit when asked, and once when the channel's first image arrives.
+            if(doFit || !ch.flags.fitted2D) {
+              ch.flags.fitted2D = true;
               const float contentW = cRect.w;
-              const float contentH = cRect.h;
+              const float contentH = cRect.h - toolbarHeight;
               if(contentW > 1.0f && contentH > 1.0f) {
                 const float imgWf = static_cast<float>(imageNode->width);
                 const float imgHf = static_cast<float>(imageNode->height);
                 const float sFit = std::max(0.0001f, std::min(contentW / imgWf, contentH / imgHf));
-                auto v = ch.view2D.scaleVector();
-                v[0] = sFit;
-                v[1] = sFit;
-                ch.view2D.scale(v);
-                auto tr = ch.view2D.translation();
-                tr[0] = (contentW - imgWf * sFit) * 0.5f;
-                tr[1] = (contentH - imgHf * sFit) * 0.5f;
-                ch.view2D.translate(tr);
+                // Set the view outright: scale() multiplies and translate() adds, so a second Fit (or one after
+                // zooming) used to compound.
+                ch.view2D = ScaleTranslate<float, 2>(toVector<float>(sFit, sFit),
+                                                     toVector<float>((contentW - imgWf * sFit) * 0.5f,
+                                                                     toolbarHeight + (contentH - imgHf * sFit) * 0.5f));
                 invalidated.store(true, std::memory_order_release);
               }
             }
@@ -273,6 +288,10 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
                 // Query pixel information
                 PixelQueryResult queryResult = ch.sceneContent->queryPixelInfo(ix, iy);
                 if(queryResult.valid) {
+                  std::string status = ch.name + "   " + queryResult.coordinateText + "   " + queryResult.valueText;
+                  if(queryResult.extraInfo)
+                    status += "   " + *queryResult.extraInfo;
+                  StatusBar::setHoverInfo(std::move(status));
                   ImGui::BeginTooltip();
                   ImGui::Text("%s", queryResult.coordinateText.c_str());
                   ImGui::Text("%s", queryResult.valueText.c_str());
