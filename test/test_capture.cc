@@ -254,6 +254,7 @@ namespace Ravl2::Video
     };
   }// namespace
 
+#ifdef __linux__// reads a fake sysfs tree; device discovery from sysfs is Linux only
   TEST_CASE("Capture device identities come from sysfs", "[Video][Capture]")
   {
     FakeDevices fake;
@@ -320,6 +321,7 @@ namespace Ravl2::Video
     CHECK(request.device.devicePath.empty());
     CHECK(request.device.width == 1280);
   }
+#endif
 
   TEST_CASE("Live camera identity", "[Video][Capture][Device]")
   {
@@ -451,6 +453,7 @@ namespace Ravl2::Video
     }
   }
 
+#ifdef __linux__// reads a fake sysfs tree; device discovery from sysfs is Linux only
   TEST_CASE("Media devices are discovered from sysfs", "[Video][Capture]")
   {
     FakeDevices fake;
@@ -466,6 +469,7 @@ namespace Ravl2::Video
     CHECK(cam->parts[2].kind == MediaDevicePart::Kind::AudioInput);
     CHECK(cam->parts[2].node == "hw:CARD=StreamCam");
   }
+#endif
 
   TEST_CASE("Raw depth and stereo infrared frames unpack", "[Video][Capture]")
   {

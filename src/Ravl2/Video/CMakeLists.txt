@@ -57,7 +57,8 @@ add_library(Ravl2Video ${VIDEO_SOURCES})
 if(WITH_FFMPEG AND FFMPEG_FOUND)
     target_compile_definitions(Ravl2Video PUBLIC HAVE_FFMPEG=1)
     # Add include directories for FFmpeg
-    target_include_directories(Ravl2Video PUBLIC ${FFMPEG_INCLUDE_DIRS})
+    # SYSTEM: FFmpeg's headers aren't warning-clean (Homebrew's aren't in a system directory, so they'd fail -Werror)
+    target_include_directories(Ravl2Video SYSTEM PUBLIC ${FFMPEG_INCLUDE_DIRS})
     # Add link directories for FFmpeg if needed
     target_link_directories(Ravl2Video PUBLIC ${FFMPEG_LIBRARY_DIRS})
 endif()
@@ -87,7 +88,7 @@ if(WITH_FFMPEG)
         PRIVATE
             ${FFMPEG_LIBRARIES}
     )
-    target_include_directories(Ravl2Video
+    target_include_directories(Ravl2Video SYSTEM
         PRIVATE
             ${FFMPEG_INCLUDE_DIRS}
     )

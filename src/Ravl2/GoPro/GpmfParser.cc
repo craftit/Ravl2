@@ -765,7 +765,7 @@ namespace Ravl2::GoPro
           v = BYTESWAP32(v);
           float f = 0;
           std::memcpy(&f, &v, sizeof(f));
-          value = f;
+          value = static_cast<double>(f);
         } break;
         default:
           SPDLOG_WARN("getScaleDivisors: unsupported SCAL type '{}'", char(GPMF_Type(&tempStream)));

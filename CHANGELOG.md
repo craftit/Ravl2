@@ -211,8 +211,13 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- `warpSubsample` (`WarpScale.hh`) read one pixel past the end of a source row (on the last row, past the end of
+  the image's buffer) when a result pixel ended exactly on the image's edge. The value wasn't used, but the read
+  could fault; found by ASan on macOS.
 - Builds with Apple clang and warnings as errors (float promotions in `PinholeCamera0`/`Quaternion`, Linux-only
-  helpers and members unused on macOS), and the OpenCV tests compile against OpenCV 5.
+  helpers and members unused on macOS, a GPMF float promotion; FFmpeg's headers are included as system headers, as
+  Homebrew's aren't in a system directory), and the OpenCV tests compile against OpenCV 5. The tests of sysfs
+  device discovery run on Linux only.
 - Display: the Fit button compounded with the current zoom and pan (it multiplied the scale and added the
   translation); the status bar's pixel inspector was a stub ("NOT IMPLEMENTED") and shows the pixel under the
   mouse; ImGui got no keyboard input on the bgfx path (text fields and shortcuts did nothing); on Linux, bgfx was

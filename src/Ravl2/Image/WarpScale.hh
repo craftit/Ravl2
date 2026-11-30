@@ -39,6 +39,7 @@ namespace Ravl2
       double t = srcColR - srcColI;
 
       const InT *srcPtr = &(img)[srcRowI][srcColI];
+      const int lastCol = img.range(1).max();
 
       InT pixVal = *srcPtr;
       //cerr << "pixVal:" << pixVal << endl;
@@ -57,9 +58,9 @@ namespace Ravl2
           srcPtr++;
         }
 
-        //last partial pixel
+        //last partial pixel. At the end of the row it can lie just past the image, with t ~ 0, and isn't read.
         t = srcLastColR - srcLastColI;
-        pixVal = *srcPtr;
+        pixVal = srcLastColI <= lastCol ? *srcPtr : InT {};
         srcPtr++;
         //cerr << "t:" << t << endl;
         if(t > 1e-5) {
@@ -85,6 +86,7 @@ namespace Ravl2
       double t = srcColR - srcColI;
 
       const InT *srcPtr = &(img)[srcRowI][srcColI];
+      const int lastCol = img.range(1).max();
 
       InT pixVal = *srcPtr;
       srcPtr++;
@@ -101,9 +103,9 @@ namespace Ravl2
           srcPtr++;
         }
 
-        //last partial pixel
+        //last partial pixel. At the end of the row it can lie just past the image, with t ~ 0, and isn't read.
         t = srcLastColR - srcLastColI;
-        pixVal = *srcPtr;//this could read outside the row, but the value will not be used
+        pixVal = srcLastColI <= lastCol ? *srcPtr : InT {};
         srcPtr++;
         if(t > 1e-5) {
           resPixel += OutT(pixVal) * t;

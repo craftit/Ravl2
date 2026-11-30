@@ -240,8 +240,12 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
   `YUV420Image` converts), and the writer's audio rate follows the first chunk without `audio.sampleRate`.
 - [x] **libc++ `make_shared<T[]>` under-allocation** (`d2d3018`): verified on the Mac (Apple clang 21, libc++ 22.1.6)
   under ASan and Guard Malloc; the rosbag2 test that failed about 1 run in 8 passes every run.
-- [ ] **Mac (Apple clang) build of Ravl2's own tests** (reported by EnkiVision_Mac; the first two fixed, to be
-  confirmed on the Mac):
+- [ ] **Mac (Apple clang) build of Ravl2's own tests** (reported by EnkiVision_Mac). `f7f5e85` fixed the first
+  list; the Mac then found FFmpeg's Homebrew headers failing -Werror (now SYSTEM includes), a GPMF float promotion,
+  a read past the row end in `WarpScale.hh` (ASan; Linux ASan doesn't see it), and three sysfs tests that need
+  Linux (now Linux only); all fixed, to be confirmed on the Mac. Catch2's XML writer trips ASan's
+  container-overflow check through the system libc++ (not instrumented): run with `detect_container_overflow=0`.
+  Original list:
   - warnings as errors: `-Wdouble-promotion` in `PinholeCamera0.hh:626` and `Quaternion.hh:250-251` (from
     `4fe8c1e`); `-Wunused-function` for `readAttribute` / `usbDeviceDir` in `CaptureDevice.cc`; and
     `-Wunused-private-field` in `V4L2RawCapture.hh` (Linux-only members not guarded on macOS);
