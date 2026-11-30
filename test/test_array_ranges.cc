@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "Ravl2/Array.hh"
+#include "Ravl2/Pixel/Pixel.hh"
 #include "Ravl2/ScanWindow.hh"
 
 namespace Ravl2
@@ -136,5 +137,48 @@ namespace Ravl2
       ++expected;
     }
     CHECK(expected == 8);
+  }
+
+  // Apple's libc++ allocated std::make_shared<T[]>(n) up to 7 bytes short when n * sizeof(T) isn't a multiple of 8
+  // (see detail::arrayBufferElements()). Fill odd-sized arrays to the last element; under ASan on Apple clang this
+  // failed without the padding.
+  TEST_CASE("Odd sized arrays can be written to the last element")
+  {
+    STATIC_CHECK(sizeof(PixelRGB8) == 3);
+    for(int n : {1, 2, 3, 5, 6, 7, 9, 13, 17}) {
+      CHECK(detail::arrayBufferElements<PixelRGB8>(std::size_t(n)) >= std::size_t(n));
+#ifdef _LIBCPP_VERSION
+      CHECK(detail::arrayBufferElements<PixelRGB8>(std::size_t(n)) * sizeof(PixelRGB8) % alignof(std::max_align_t) == 0);
+      CHECK(detail::arrayBufferElements<uint16_t>(std::size_t(n)) * sizeof(uint16_t) % alignof(std::max_align_t) == 0);
+#endif
+      // Every constructor that allocates.
+      Array<PixelRGB8, 2> rgb({n, n});
+      Array<PixelRGB8, 2> rgbFilled({n, n}, PixelRGB8(1, 2, 3));
+      Array<PixelRGB8, 2> rgbRange(IndexRange<2>({{-1, n - 2}, {3, n + 2}}));
+      Array<uint16_t, 2> grey(IndexRange<2>({n, n}), uint16_t(7));
+      Array<uint16_t, 1> line(IndexRange<1>(0, n - 1));
+      Array<uint16_t, 1> lineFilled(IndexRange<1>(0, n - 1), uint16_t(9));
+      Array<uint8_t, 1> bytes(std::vector<uint8_t>(std::size_t(n), 5));
+      for(auto &p : rgb)
+        p = PixelRGB8(255, 254, 253);
+      for(auto &p : rgbFilled)
+        p = PixelRGB8(255, 254, 253);
+      for(auto &p : rgbRange)
+        p = PixelRGB8(255, 254, 253);
+      for(auto &v : grey)
+        v = 0xffff;
+      for(auto &v : line)
+        v = 0xffff;
+      for(auto &v : lineFilled)
+        v = 0xffff;
+      for(auto &v : bytes)
+        v = 0xff;
+      CHECK(rgb[n - 1][n - 1] == PixelRGB8(255, 254, 253));
+      CHECK(rgbRange[n - 2][n + 2] == PixelRGB8(255, 254, 253));
+      CHECK(grey[n - 1][n - 1] == 0xffff);
+      CHECK(line[n - 1] == 0xffff);
+      CHECK(lineFilled.range().size() == n);
+      CHECK(bytes[n - 1] == 0xff);
+    }
   }
 }// namespace Ravl2

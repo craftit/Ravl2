@@ -5,6 +5,9 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
+#include <memory>
+#include <numeric>
 #include <cereal/cereal.hpp>
 #include <spdlog/spdlog.h>
 #include "Ravl2/Concepts.hh"
@@ -15,6 +18,42 @@ namespace Ravl2
 {
   //! Global stride for 1 dimensional arrays. Always has a value of 1.
   extern const std::ptrdiff_t gStride1;
+
+  namespace detail
+  {
+    //! @brief Elements to allocate for an array of 'n': 'n', or on libc++ 'n' rounded up so the buffer is a whole
+    //! number of alignof(std::max_align_t) bytes.
+    //! libc++'s std::make_shared<T[]>(n) (__unbounded_array_control_block::__bytes_for) rounds the size to
+    //! alignof(T) instead of the control block's alignment and then truncates to whole 8-byte units, so it
+    //! allocates up to 7 bytes too few whenever n * sizeof(T) isn't a multiple of 8 (e.g. odd-sized RGB8 or uint16
+    //! arrays), and writing the last elements corrupts the heap. Apple's libc++ (Xcode) has the bug; newer LLVM
+    //! releases have the fix. Padding the buffer keeps the arithmetic exact; the array's size is unchanged.
+    template <typename DataT>
+    [[nodiscard]] constexpr std::size_t arrayBufferElements(std::size_t n)
+    {
+#ifdef _LIBCPP_VERSION
+      constexpr std::size_t align = alignof(std::max_align_t);
+      constexpr std::size_t step = align / std::gcd(sizeof(DataT), align);// elements per whole number of 'align' bytes
+      return (n + step - 1) / step * step;
+#else
+      return n;
+#endif
+    }
+
+    //! A buffer for an array of 'n' elements: std::make_shared<DataT[]>, padded on libc++ (see arrayBufferElements()).
+    template <typename DataT>
+    [[nodiscard]] std::shared_ptr<DataT[]> makeArrayBuffer(std::size_t n)
+    {
+      return std::make_shared<DataT[]>(arrayBufferElements<DataT>(n));
+    }
+
+    //! As makeArrayBuffer(n), with every element (padding included) a copy of 'value'.
+    template <typename DataT>
+    [[nodiscard]] std::shared_ptr<DataT[]> makeArrayBuffer(std::size_t n, const DataT &value)
+    {
+      return std::make_shared<DataT[]>(arrayBufferElements<DataT>(n), value);
+    }
+  }// namespace detail
 
   template <typename DataT, unsigned N>
   class Array;
@@ -616,7 +655,7 @@ namespace Ravl2
 
     explicit constexpr Array(const std::vector<DataT> &vec)
         : ArrayView<DataT, 1>(IndexRange<1>(0, int(vec.size()) - 1)),
-          m_buffer(std::make_shared<DataT[]>(vec.size()))
+          m_buffer(detail::makeArrayBuffer<DataT>(vec.size()))
     {
       std::copy(vec.begin(), vec.end(), m_buffer.get());
       this->m_data = m_buffer.get();
@@ -625,14 +664,14 @@ namespace Ravl2
     //! Create an array of the given size.
     explicit constexpr Array(const IndexRange<1> &range)
         : ArrayView<DataT, 1>(range),
-          m_buffer(std::make_shared<DataT[]>(range.elements()))
+          m_buffer(detail::makeArrayBuffer<DataT>(std::size_t(range.elements())))
     {
       this->m_data = &m_buffer.get()[-range.min()];
     }
 
     explicit constexpr Array(const IndexRange<1> &range, const DataT &initialData)
         : ArrayView<DataT, 1>(range),
-          m_buffer(std::make_shared<DataT[]>(range.elements(), initialData))
+          m_buffer(detail::makeArrayBuffer<DataT>(std::size_t(range.elements()), initialData))
     {
       this->m_data = &m_buffer.get()[-range.min()];
     }

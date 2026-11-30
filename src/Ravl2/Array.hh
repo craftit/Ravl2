@@ -770,7 +770,7 @@ namespace Ravl2
     //! Create an array of the given range.
     explicit constexpr Array(const IndexRange<N> &range)
         : ArrayView<DataT, N>(range),
-          m_buffer(std::make_shared<DataT[]>(size_t(range.elements())))
+          m_buffer(detail::makeArrayBuffer<DataT>(size_t(range.elements())))
     {
       this->make_strides(this->m_range);
       this->m_data = &(m_buffer.get()[this->compute_origin_offset(range)]);
@@ -779,7 +779,7 @@ namespace Ravl2
     //! Create an array of the given range.
     explicit constexpr Array(const IndexRange<N> &range, const DataT &initialData)
         : ArrayView<DataT, N>(range),
-          m_buffer(std::make_shared<DataT[]>(size_t(range.elements()), initialData))
+          m_buffer(detail::makeArrayBuffer<DataT>(size_t(range.elements()), initialData))
     {
       this->make_strides(this->m_range);
       this->m_data = &(m_buffer.get()[this->compute_origin_offset(range)]);
@@ -801,7 +801,7 @@ namespace Ravl2
     template<typename RangeInitTypeT>
     constexpr Array(std::initializer_list<RangeInitTypeT> ranges)
         : ArrayView<DataT, N>(IndexRange<N>(ranges)),
-          m_buffer(std::make_shared<DataT[]>(this->m_range.elements()))
+          m_buffer(detail::makeArrayBuffer<DataT>(size_t(this->m_range.elements())))
     {
       this->make_strides(this->m_range);
       this->m_data = &(m_buffer.get()[this->compute_origin_offset(this->m_range)]);
@@ -812,7 +812,7 @@ namespace Ravl2
     template<typename RangeInitTypeT>
     constexpr Array(std::initializer_list<RangeInitTypeT> sizes, const DataT &fillData)
         : ArrayView<DataT, N>(IndexRange<N>(sizes)),
-          m_buffer(std::make_shared<DataT[]>(this->m_range.elements(), fillData))
+          m_buffer(detail::makeArrayBuffer<DataT>(size_t(this->m_range.elements()), fillData))
     {
       this->make_strides(this->m_range);
       this->m_data = &(m_buffer.get()[this->compute_origin_offset(this->m_range)]);
