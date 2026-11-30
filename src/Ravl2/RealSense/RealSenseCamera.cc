@@ -36,6 +36,12 @@ namespace Ravl2::RealSense
       return info;
     }
 
+    //! A frame's capture time: librealsense's milliseconds as MediaTime microseconds.
+    Video::MediaTime captureTime(const rs2::frame &frame)
+    {
+      return Video::MediaTime(static_cast<int64_t>(std::llround(frame.get_timestamp() * 1000.0)));
+    }
+
     std::vector<DeviceInfo> devicesIn(rs2::context &context)
     {
       std::vector<DeviceInfo> devices;
@@ -286,11 +292,13 @@ namespace Ravl2::RealSense
       set.depthScale = depth.get_units();
       set.depthAligned = bool(mAlign);
       set.depthFrameNumber = depth.get_frame_number();
+      set.depthTimestamp = captureTime(depth);
       timeFrame = depth;
     }
     if(auto color = frames.get_color_frame()) {
       set.color = copyFrame<PixelRGB8>(color);
       set.colorFrameNumber = color.get_frame_number();
+      set.colorTimestamp = captureTime(color);
       if(!timeFrame)
         timeFrame = color;
     }
@@ -298,12 +306,13 @@ namespace Ravl2::RealSense
       if(auto left = frames.get_infrared_frame(1)) {
         set.infraredLeft = copyFrame<uint8_t>(left);
         set.infraredFrameNumber = left.get_frame_number();
+        set.infraredTimestamp = captureTime(left);
       }
       if(auto right = frames.get_infrared_frame(2))
         set.infraredRight = copyFrame<uint8_t>(right);
     }
     if(timeFrame) {
-      set.timestamp = Video::MediaTime(static_cast<int64_t>(std::llround(timeFrame.get_timestamp() * 1000.0)));// ms to us
+      set.timestamp = captureTime(timeFrame);
       set.timestampDomain = rs2_timestamp_domain_to_string(timeFrame.get_frame_timestamp_domain());
       set.frameNumber = timeFrame.get_frame_number();
     }

@@ -108,6 +108,11 @@ namespace Ravl2::RealSense
     float depthScale = 0;          //!< Metres per depth unit (0.001 by default on D4xx)
     bool depthAligned = false;     //!< Depth was reprojected into the colour camera
     Video::MediaTime timestamp {0};//!< Capture time of the set (from the depth frame, else colour), microseconds
+    //! Each stream's own frame's capture time (0 if the set has no such frame), in the same clock. The sensors
+    //! aren't synchronised, and a repeated frame keeps its original time, so record each stream at its own time.
+    Video::MediaTime colorTimestamp {0};
+    Video::MediaTime depthTimestamp {0};
+    Video::MediaTime infraredTimestamp {0};
     std::string timestampDomain;   //!< librealsense clock: "Global Time" (host-synchronised), "Hardware Clock", ...
     unsigned long long frameNumber = 0;//!< The depth frame's number (colour's without depth)
     //! Each stream's frame number (0 if the set has no such frame), to see which stream falls behind.
