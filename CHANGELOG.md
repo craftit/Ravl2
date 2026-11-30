@@ -348,7 +348,8 @@ may have relied on or worked around: check code that uses them.
 - RealSense: cameras open by either serial (librealsense's, or the ASIC/USB one `camera://serial=` uses);
   `DeviceInfo` has `asicSerial` and `physicalPort`. `convertCamera()` fits "Inverse Brown Conrady" intrinsics
   (D455 colour) with a `PinholeCamera4`, reporting the fit error, so `toCamera()` gives a camera for them.
-  `FrameSet` has each stream's frame number, capture time and whether its frame is a repeat; `Options::colorAutoExposurePriority`.
+  `FrameSet` has each stream's frame number, capture time and whether its frame is a repeat; `Options::colorAutoExposurePriority`, and `Options::infraredRight = false` streams the left infrared imager
+  only.
 - Lossless grey video: `FfmpegMediaWriter::writeVideo(Array<uint16_t, 2>)` (depth) and `(Array<uint8_t, 2>)` (IR),
   written with FFV1 as gray16le / gray by default (in .mkv/.nut/.avi), also through `openOutputStream`. 16-bit grey
   reads back as `Array<uint16_t, 2>`, exactly. A `timeOrigin` writer option sets the time zero, so separate files

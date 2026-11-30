@@ -59,7 +59,10 @@ namespace Ravl2::RealSense
                                             //!< for librealsense built for ROS 2, such as ROS Jazzy's
     StreamRequest color {true, 1280, 720, 30};
     StreamRequest depth {true, 1280, 720, 30};
-    StreamRequest infrared {false, 0, 0, 0};//!< Both infrared imagers (left and right, Y8)
+    StreamRequest infrared {false, 0, 0, 0};//!< The infrared imagers (Y8): left, and right unless infraredRight is false
+    //! Stream the right infrared imager as well as the left. On a D455 at 1280x720@30, colour + depth + both
+    //! imagers loses frames below librealsense (seen with librealsense's own tools); with the left only it's clean.
+    bool infraredRight = true;
     bool alignDepthToColor = false;         //!< Reproject depth into the colour camera (same size and intrinsics)
   };
 

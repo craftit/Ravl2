@@ -223,12 +223,14 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
   - the "Inverse Brown Conrady" colour model is fitted with OpenCV's forward model (`convertCamera()`: 0.05 px
     worst case for frood's D455); an exact inverse-model camera would be (b) if the fit ever isn't enough.
 - [ ] **D455 follow-ups** from frood:
-  - `Camera::open` with the USB (ASIC) serial: check it finds the camera, and that `DeviceInfo::asicSerial` is the
-    USB serial.
-  - Infrared halves the set rate (15/s with colour, depth and IR at 1280x720@30). Sets with new colour and old
-    depth are now marked (`depthRepeated`, ...) and sets with nothing new are skipped. Not yet known whether
-    librealsense's syncer, colour auto exposure priority (`Options::colorAutoExposurePriority`) or the IR
-    resolution is the cause; per-stream frame numbers in `FrameSet` show which stream lags.
+  - *(Confirmed on frood, 1d86752)* `Camera::open` with the USB (ASIC) serial works; `asicSerial` is the USB
+    serial. Per-stream capture times let the recorder write each stream at its own time.
+  - Colour + depth + both IR imagers at 1280x720@30 loses frames before RAVL2 sees them (frame numbers jump;
+    depth/IR ~15/s, colour ~10/s and stalls). Colour + depth, or depth + IR, alone are clean at 30/s; IR at
+    848x480 fixes depth/IR but colour stalls. Not exposure (auto exposure priority off doesn't help).
+    librealsense's rs-data-collect shows the same loss without RAVL2 (colour YUYV no better), so it's below the
+    API (USB, host or firmware); with the left IR imager only, all streams are clean at 30/s
+    (`Options::infraredRight = false`). Not yet checked: dmesg (no permission on frood), another USB controller.
 - [ ] **Colour on real cameras and files** for `49351e7` (sent to frood, not yet run): (a) StreamCam and the generic webcam read as RGB look right; (b) the same read as `YUV420Image` and converted match (a), and which YCbCr family each camera delivers; (c) an HD/GoPro file read as RGB matches a reference player.
 - [ ] **EnkiVision and IMP-2:** EnkiVision has about ten `inverse()` calls on Affine/Projection/ScaleTranslate (Flecks/GeometryAffine.cc, Reprojection.hh, doFleckMatchBench.cc, several tests). Each needs a decision on what a singular transform means there. Build EnkiVision before moving Foundation's Ravl2 pin past `7c4bd6f`.
 - [ ] **Display input** for `9b10f7e` (untested: no input injection on dragon): typing into ImGui fields (e.g. the
@@ -236,5 +238,13 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
 - [ ] **EnkiVision and newer breaking changes:** besides IMP-2, `TriMesh::Vertices()` now returns a span (no
   push_back), ZigZag/DCT packing changed for odd-sum origins, video arrives in the file's YCbCr family (reading
   `YUV420Image` converts), and the writer's audio rate follows the first chunk without `audio.sampleRate`.
+- [x] **libc++ `make_shared<T[]>` under-allocation** (`d2d3018`): verified on the Mac (Apple clang 21, libc++ 22.1.6)
+  under ASan and Guard Malloc; the rosbag2 test that failed about 1 run in 8 passes every run.
+- [ ] **Mac (Apple clang) build of Ravl2's own tests** (reported by EnkiVision_Mac):
+  - warnings as errors: `-Wdouble-promotion` in `PinholeCamera0.hh:626` and `Quaternion.hh:250-251` (from
+    `4fe8c1e`); `-Wunused-function` for `readAttribute` / `usbDeviceDir` in `CaptureDevice.cc`; and
+    `-Wunused-private-field` in `V4L2RawCapture.hh` (Linux-only members not guarded on macOS);
+  - `test/test_opencv.cc` lines 63 and 102 don't compile against OpenCV 5.1 (`cv::Mat_<double>(3,3) << ...`);
+  - bgfx's shaderc aborts under ASan (stack overflow in its bundled preprocessor): build shaderc without sanitizers.
 - [ ] **Native V4L2 backend:** camera controls (exposure, focus, white balance) and a small fixed buffer count. The native reader for raw formats is a start.
 

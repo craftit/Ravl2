@@ -223,7 +223,8 @@ namespace Ravl2::RealSense
     enable(options.color, RS2_STREAM_COLOR, -1, RS2_FORMAT_RGB8);
     enable(options.depth, RS2_STREAM_DEPTH, -1, RS2_FORMAT_Z16);
     enable(options.infrared, RS2_STREAM_INFRARED, 1, RS2_FORMAT_Y8);
-    enable(options.infrared, RS2_STREAM_INFRARED, 2, RS2_FORMAT_Y8);
+    if(options.infraredRight)
+      enable(options.infrared, RS2_STREAM_INFRARED, 2, RS2_FORMAT_Y8);
     try {
       mProfile = mPipeline.start(config);
     } catch(const rs2::error &e) {
