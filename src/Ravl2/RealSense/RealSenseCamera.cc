@@ -24,9 +24,39 @@ namespace Ravl2::RealSense
 
     DeviceInfo describe(const rs2::device &device)
     {
-      return DeviceInfo {infoOf(device, RS2_CAMERA_INFO_NAME),        infoOf(device, RS2_CAMERA_INFO_SERIAL_NUMBER),
-                         infoOf(device, RS2_CAMERA_INFO_FIRMWARE_VERSION), infoOf(device, RS2_CAMERA_INFO_PRODUCT_LINE),
-                         infoOf(device, RS2_CAMERA_INFO_PRODUCT_ID),  infoOf(device, RS2_CAMERA_INFO_USB_TYPE_DESCRIPTOR)};
+      DeviceInfo info;
+      info.name = infoOf(device, RS2_CAMERA_INFO_NAME);
+      info.serial = infoOf(device, RS2_CAMERA_INFO_SERIAL_NUMBER);
+      info.asicSerial = infoOf(device, RS2_CAMERA_INFO_ASIC_SERIAL_NUMBER);
+      info.physicalPort = infoOf(device, RS2_CAMERA_INFO_PHYSICAL_PORT);
+      info.firmware = infoOf(device, RS2_CAMERA_INFO_FIRMWARE_VERSION);
+      info.productLine = infoOf(device, RS2_CAMERA_INFO_PRODUCT_LINE);
+      info.productId = infoOf(device, RS2_CAMERA_INFO_PRODUCT_ID);
+      info.usbType = infoOf(device, RS2_CAMERA_INFO_USB_TYPE_DESCRIPTOR);
+      return info;
+    }
+
+    std::vector<DeviceInfo> devicesIn(rs2::context &context)
+    {
+      std::vector<DeviceInfo> devices;
+      for(auto &&device : context.query_devices())
+        devices.push_back(describe(device));
+      return devices;
+    }
+
+    //! librealsense's "Inverse Brown Conrady" (rsutil.h's deprojection): distorted normalised point to undistorted.
+    std::array<double, 2> inverseBrownConrady(const std::array<double, 5> &c, double x, double y)
+    {
+      const double r2 = x * x + y * y;
+      const double f = 1 + c[0] * r2 + c[1] * r2 * r2 + c[4] * r2 * r2 * r2;
+      return {x * f + 2 * c[2] * x * y + c[3] * (r2 + 2 * x * x), y * f + 2 * c[3] * x * y + c[2] * (r2 + 2 * y * y)};
+    }
+
+    //! OpenCV's (forward) Brown Conrady, coefficients (k1, k2, p1, p2, k3): undistorted normalised point to distorted.
+    std::array<double, 2> brownConrady(const std::array<double, 5> &c, double x, double y)
+    {
+      // The same polynomial, applied the other way.
+      return inverseBrownConrady(c, x, y);
     }
 
     //! Copy a video frame into an array of PixelT (same bytes per pixel), row by row (frames may be padded).
@@ -71,27 +101,85 @@ namespace Ravl2::RealSense
 
   std::vector<DeviceInfo> listDevices()
   {
-    std::vector<DeviceInfo> devices;
     rs2::context context;
-    for(auto &&device : context.query_devices())
-      devices.push_back(describe(device));
-    return devices;
+    return devicesIn(context);
   }
 
-  std::optional<PinholeCamera4<double>> toCamera(const Intrinsics &intrinsics)
+  std::string librealsenseSerial(const std::string &serial, const std::vector<DeviceInfo> &devices)
+  {
+    for(const auto &device : devices)
+      if(!serial.empty() && (device.serial == serial || device.asicSerial == serial))
+        return device.serial;
+    return serial;
+  }
+
+  std::optional<ConvertedCamera> convertCamera(const Intrinsics &intrinsics)
   {
     const bool zero = std::all_of(intrinsics.coefficients.begin(), intrinsics.coefficients.end(), [](float c) { return c == 0; });
-    // librealsense's Brown Conrady coefficients are OpenCV's (k1, k2, p1, p2, k3); "Inverse Brown Conrady" maps the
-    // other way (distorted to undistorted), which PinholeCamera4 can't represent except with zero coefficients.
-    if(!zero && intrinsics.model != "Brown Conrady")
+    const bool inverse = !zero && intrinsics.model == "Inverse Brown Conrady";
+    // librealsense's Brown Conrady coefficients are OpenCV's (k1, k2, p1, p2, k3).
+    if(!zero && !inverse && intrinsics.model != "Brown Conrady")
       return std::nullopt;
+    std::array<double, 5> given {};
+    for(std::size_t i = 0; i < given.size(); ++i)
+      given[i] = double(intrinsics.coefficients[i]);
+    ConvertedCamera result;
     PinholeCamera4<double>::CoefficientsT coefficients {};
-    if(!zero)
+    if(!zero && !inverse)
+      coefficients = given;
+    if(inverse) {
+      // Fit OpenCV's forward model to the inverse one: for distorted points d over the image, with n = inverse(d)
+      // undistorted, find coefficients c with forward_c(n) = d. forward_c(n) - n is linear in c, so this is
+      // linear least squares.
+      const double fx = double(intrinsics.fx), fy = double(intrinsics.fy);
+      const double cx = double(intrinsics.cx), cy = double(intrinsics.cy);
+      constexpr int steps = 40;
+      std::vector<std::array<double, 2>> distorted, undistorted;
+      for(int i = 0; i <= steps; ++i)
+        for(int j = 0; j <= steps; ++j) {
+          const double u = (intrinsics.width - 1) * double(j) / steps;
+          const double v = (intrinsics.height - 1) * double(i) / steps;
+          const std::array<double, 2> d {(u - cx) / fx, (v - cy) / fy};
+          distorted.push_back(d);
+          undistorted.push_back(inverseBrownConrady(given, d[0], d[1]));
+        }
+      Eigen::MatrixXd A(2 * Eigen::Index(distorted.size()), 5);
+      Eigen::VectorXd b(2 * Eigen::Index(distorted.size()));
+      for(std::size_t k = 0; k < distorted.size(); ++k) {
+        const double x = undistorted[k][0], y = undistorted[k][1];
+        const double r2 = x * x + y * y;
+        const auto row = 2 * Eigen::Index(k);
+        // Columns: k1, k2, p1, p2, k3. Rows weighted by focal length, so the fit minimises pixel error.
+        A.row(row) << fx * x * r2, fx * x * r2 * r2, fx * 2 * x * y, fx * (r2 + 2 * x * x), fx * x * r2 * r2 * r2;
+        A.row(row + 1) << fy * y * r2, fy * y * r2 * r2, fy * (r2 + 2 * y * y), fy * 2 * x * y, fy * y * r2 * r2 * r2;
+        b[row] = fx * (distorted[k][0] - x);
+        b[row + 1] = fy * (distorted[k][1] - y);
+      }
+      const Eigen::VectorXd c = A.colPivHouseholderQr().solve(b);
       for(std::size_t i = 0; i < coefficients.size(); ++i)
-        coefficients[i] = double(intrinsics.coefficients[i]);
-    return PinholeCamera4<double>::fromParameters<CameraCoordinateSystemT::OpenCV>(
+        coefficients[i] = c[Eigen::Index(i)];
+      double sum = 0;
+      for(std::size_t k = 0; k < distorted.size(); ++k) {
+        const auto fitted = brownConrady(coefficients, undistorted[k][0], undistorted[k][1]);
+        const double e = std::hypot(fx * (fitted[0] - distorted[k][0]), fy * (fitted[1] - distorted[k][1]));
+        result.maxErrorPixels = std::max(result.maxErrorPixels, e);
+        sum += e * e;
+      }
+      result.rmsErrorPixels = std::sqrt(sum / double(distorted.size()));
+      result.exact = false;
+    }
+    result.camera = PinholeCamera4<double>::fromParameters<CameraCoordinateSystemT::OpenCV>(
       double(intrinsics.cx), double(intrinsics.cy), double(intrinsics.fx), double(intrinsics.fy), Matrix<double, 3, 3>::Identity(),
       Vector<double, 3>::Zero(), IndexRange<2>({intrinsics.height, intrinsics.width}), coefficients);
+    return result;
+  }
+
+  std::optional<PinholeCamera4<double>> toCamera(const Intrinsics &intrinsics, double maxErrorPixels)
+  {
+    auto converted = convertCamera(intrinsics);
+    if(!converted || converted->maxErrorPixels > maxErrorPixels)
+      return std::nullopt;
+    return converted->camera;
   }
 
   Array<float, 2> FrameSet::depthMetres() const
@@ -117,7 +205,7 @@ namespace Ravl2::RealSense
     if(!options.playbackFile.empty())
       config.enable_device_from_file(options.playbackFile, false);
     else if(!options.serial.empty())
-      config.enable_device(options.serial);
+      config.enable_device(librealsenseSerial(options.serial, devicesIn(mContext)));// either serial
     auto enable = [&](const StreamRequest &request, rs2_stream stream, int index, rs2_format format) {
       if(!request.enabled)
         return;
@@ -134,8 +222,8 @@ namespace Ravl2::RealSense
       mProfile = mPipeline.start(config);
     } catch(const rs2::error &e) {
       std::string attached;
-      for(const auto &d : listDevices())
-        attached += fmt::format("\n  {} serial={} usb={}", d.name, d.serial, d.usbType);
+      for(const auto &d : devicesIn(mContext))
+        attached += fmt::format("\n  {} serial={} (USB serial {}) usb={} port={}", d.name, d.serial, d.asicSerial, d.usbType, d.physicalPort);
       throw std::runtime_error(fmt::format("RealSense: couldn't start {}: {}. Attached devices:{}",
                                            !options.playbackFile.empty() ? options.playbackFile
                                            : options.serial.empty()      ? std::string("the first device")
@@ -143,34 +231,74 @@ namespace Ravl2::RealSense
                                            e.what(), attached.empty() ? std::string(" none") : attached));
     }
     mInfo = describe(mProfile.get_device());
+    if(options.colorAutoExposurePriority && options.playbackFile.empty()) {
+      for(auto &sensor : mProfile.get_device().query_sensors())
+        if(sensor.is<rs2::color_sensor>() && sensor.supports(RS2_OPTION_AUTO_EXPOSURE_PRIORITY))
+          sensor.set_option(RS2_OPTION_AUTO_EXPOSURE_PRIORITY, *options.colorAutoExposurePriority ? 1.0f : 0.0f);
+    }
     if(options.alignDepthToColor && options.color.enabled && options.depth.enabled)
       mAlign = std::make_shared<rs2::align>(RS2_STREAM_COLOR);
   }
 
   FrameSet Camera::next(std::chrono::milliseconds timeout)
   {
+    // librealsense sends a set whenever any stream has a new frame, filling the others with the last frame they
+    // had (so with streams from two sensors, e.g. colour and depth+infrared, a set often has new colour and old
+    // depth). Skip sets with nothing new, and say which streams are repeats.
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
     rs2::frameset frames;
-    if(!mPipeline.try_wait_for_frames(&frames, static_cast<unsigned int>(timeout.count())))
-      throw std::runtime_error(fmt::format("RealSense {}: no frames within {} ms", mInfo.serial, timeout.count()));
+    int repeats = 0;
+    auto numberOf = [](const rs2::frame &frame) { return frame ? std::optional<unsigned long long>(frame.get_frame_number()) : std::nullopt; };
+    std::optional<unsigned long long> depthNumber, colorNumber, infraredNumber;
+    for(;;) {
+      const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+      if(left.count() <= 0 || !mPipeline.try_wait_for_frames(&frames, static_cast<unsigned int>(left.count())))
+        throw std::runtime_error(fmt::format("RealSense {}: no new frames within {} ms", mInfo.serial, timeout.count()));
+      depthNumber = numberOf(frames.get_depth_frame());
+      colorNumber = numberOf(frames.get_color_frame());
+      infraredNumber = mOptions.infrared.enabled ? numberOf(frames.get_infrared_frame(1)) : std::nullopt;
+      const bool anyNew = (depthNumber && depthNumber != mLastDepth) || (colorNumber && colorNumber != mLastColor)
+                          || (infraredNumber && infraredNumber != mLastInfrared);
+      if(anyNew || (!depthNumber && !colorNumber && !infraredNumber))
+        break;
+      ++repeats;
+    }
+    const bool depthRepeated = depthNumber && depthNumber == mLastDepth;
+    const bool colorRepeated = colorNumber && colorNumber == mLastColor;
+    const bool infraredRepeated = infraredNumber && infraredNumber == mLastInfrared;
+    if(depthNumber)
+      mLastDepth = depthNumber;
+    if(colorNumber)
+      mLastColor = colorNumber;
+    if(infraredNumber)
+      mLastInfrared = infraredNumber;
     if(mAlign)
       frames = mAlign->process(frames);
 
     FrameSet set;
+    set.repeatsSkipped = repeats;
+    set.depthRepeated = depthRepeated;
+    set.colorRepeated = colorRepeated;
+    set.infraredRepeated = infraredRepeated;
     rs2::frame timeFrame;
     if(auto depth = frames.get_depth_frame()) {
       set.depth = copyFrame<uint16_t>(depth);
       set.depthScale = depth.get_units();
       set.depthAligned = bool(mAlign);
+      set.depthFrameNumber = depth.get_frame_number();
       timeFrame = depth;
     }
     if(auto color = frames.get_color_frame()) {
       set.color = copyFrame<PixelRGB8>(color);
+      set.colorFrameNumber = color.get_frame_number();
       if(!timeFrame)
         timeFrame = color;
     }
     if(mOptions.infrared.enabled) {
-      if(auto left = frames.get_infrared_frame(1))
+      if(auto left = frames.get_infrared_frame(1)) {
         set.infraredLeft = copyFrame<uint8_t>(left);
+        set.infraredFrameNumber = left.get_frame_number();
+      }
       if(auto right = frames.get_infrared_frame(2))
         set.infraredRight = copyFrame<uint8_t>(right);
     }

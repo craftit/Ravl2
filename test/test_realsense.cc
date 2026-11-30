@@ -5,6 +5,8 @@
 #include <atomic>
 #include <filesystem>
 #include <cmath>
+#include <optional>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
@@ -126,6 +128,21 @@ namespace Ravl2::RealSense
       REQUIRE(frames.color.range() == IndexRange<2>({kHeight, kWidth}));
       CHECK(frames.color[7][9] == PixelRGB8(7, 9, 200));
       CHECK(frames.frameNumber > 0);
+      CHECK(frames.depthFrameNumber == frames.frameNumber);
+      CHECK(frames.colorFrameNumber > 0);
+      // Each set once: the next one has a new frame, and says which streams' frames are old. (Playback runs as
+      // fast as it can, so the first set may already hold the last frames; then there's no next set.)
+      std::optional<FrameSet> second;
+      try {
+        second = camera.next(std::chrono::milliseconds(1000));
+      } catch(const std::runtime_error &) {
+        CHECK(frames.depthFrameNumber == frames.colorFrameNumber);// both at the end of the recording
+      }
+      if(second) {
+        CHECK((second->depthFrameNumber != frames.depthFrameNumber || second->colorFrameNumber != frames.colorFrameNumber));
+        CHECK(second->depthRepeated == (second->depthFrameNumber == frames.depthFrameNumber));
+        CHECK(second->colorRepeated == (second->colorFrameNumber == frames.colorFrameNumber));
+      }
       CHECK(frames.timestamp > Video::MediaTime(0));
       CHECK_FALSE(frames.depthAligned);
 
@@ -144,12 +161,15 @@ namespace Ravl2::RealSense
       const Extrinsics toColor = camera.depthToColor();
       CHECK(std::abs(toColor.translation[0] - 0.059) < 1e-6);
 
-      // An inverse model with non-zero coefficients has no exact PinholeCamera4.
+      // An inverse model with zero coefficients converts exactly; a model RAVL2 doesn't know doesn't convert.
       Intrinsics inverse = *colorIn;
       inverse.model = "Inverse Brown Conrady";
-      CHECK_FALSE(toCamera(inverse));
       inverse.coefficients = {};
-      CHECK(toCamera(inverse));
+      REQUIRE(convertCamera(inverse));
+      CHECK(convertCamera(inverse)->exact);
+      Intrinsics unknown = *colorIn;
+      unknown.model = "Kannala Brandt4";
+      CHECK_FALSE(toCamera(unknown));
     }
     std::filesystem::remove(bag);
   }
@@ -188,5 +208,58 @@ namespace Ravl2::RealSense
     } catch(const std::runtime_error &e) {
       CHECK(std::string(e.what()).find("serial no-such-serial") != std::string::npos);
     }
+  }
+
+  TEST_CASE("RealSense inverse Brown Conrady intrinsics are fitted with a forward model", "[RealSense]")
+  {
+    // A D455 colour camera at 1280x720 (frood's unit's coefficients).
+    Intrinsics in;
+    in.width = 1280;
+    in.height = 720;
+    in.fx = 643.0f;
+    in.fy = 642.0f;
+    in.cx = 646.0f;
+    in.cy = 367.0f;
+    in.model = "Inverse Brown Conrady";
+    in.coefficients = {-0.057f, 0.067f, -0.0008f, 0.0003f, -0.022f};
+    const auto converted = convertCamera(in);
+    REQUIRE(converted);
+    CHECK_FALSE(converted->exact);
+    CHECK(converted->maxErrorPixels < 0.1);
+    CHECK(converted->rmsErrorPixels <= converted->maxErrorPixels);
+    REQUIRE(toCamera(in));
+    CHECK_FALSE(toCamera(in, converted->maxErrorPixels / 2));
+    // librealsense's model maps distorted pixel (u, v) to the ray (x, y, 1); the camera projects the ray back
+    // to (v, u).
+    const std::array<double, 5> c {-0.057, 0.067, -0.0008, 0.0003, -0.022};
+    double worst = 0;
+    for(double u : {0.0, 100.0, 646.0, 900.0, 1279.0})
+      for(double v : {0.0, 200.0, 367.0, 719.0}) {
+        const double dx = (u - double(in.cx)) / double(in.fx), dy = (v - double(in.cy)) / double(in.fy);
+        const double r2 = dx * dx + dy * dy;
+        const double f = 1 + c[0] * r2 + c[1] * r2 * r2 + c[4] * r2 * r2 * r2;
+        const double x = dx * f + 2 * c[2] * dx * dy + c[3] * (r2 + 2 * dx * dx);
+        const double y = dy * f + 2 * c[3] * dx * dy + c[2] * (r2 + 2 * dy * dy);
+        Vector<double, 2> pix;
+        converted->camera.project(pix, Vector<double, 3>(x, y, 1));
+        worst = std::max(worst, std::hypot(pix[0] - v, pix[1] - u));
+      }
+    CHECK(worst <= converted->maxErrorPixels + 1e-6);
+  }
+
+  TEST_CASE("RealSense devices are found by either serial", "[RealSense]")
+  {
+    DeviceInfo d455;
+    d455.serial = "234322307775";
+    d455.asicSerial = "224223133394";
+    DeviceInfo other;
+    other.serial = "111";
+    other.asicSerial = "222";
+    const std::vector<DeviceInfo> devices {other, d455};
+    CHECK(librealsenseSerial("234322307775", devices) == "234322307775");
+    CHECK(librealsenseSerial("224223133394", devices) == "234322307775");
+    CHECK(librealsenseSerial("222", devices) == "111");
+    CHECK(librealsenseSerial("999", devices) == "999");
+    CHECK(librealsenseSerial("", devices).empty());
   }
 }// namespace Ravl2::RealSense

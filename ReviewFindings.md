@@ -220,7 +220,15 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
 - [ ] **RealSense:**
   - not part of `cmake --install`;
   - no RavlIO `realsense://` URL;
-  - the "Inverse Brown Conrady" colour model has no RAVL2 camera.
+  - the "Inverse Brown Conrady" colour model is fitted with OpenCV's forward model (`convertCamera()`: 0.05 px
+    worst case for frood's D455); an exact inverse-model camera would be (b) if the fit ever isn't enough.
+- [ ] **D455 follow-ups** from frood:
+  - `Camera::open` with the USB (ASIC) serial: check it finds the camera, and that `DeviceInfo::asicSerial` is the
+    USB serial.
+  - Infrared halves the set rate (15/s with colour, depth and IR at 1280x720@30). Sets with new colour and old
+    depth are now marked (`depthRepeated`, ...) and sets with nothing new are skipped. Not yet known whether
+    librealsense's syncer, colour auto exposure priority (`Options::colorAutoExposurePriority`) or the IR
+    resolution is the cause; per-stream frame numbers in `FrameSet` show which stream lags.
 - [ ] **Colour on real cameras and files** for `49351e7` (sent to frood, not yet run): (a) StreamCam and the generic webcam read as RGB look right; (b) the same read as `YUV420Image` and converted match (a), and which YCbCr family each camera delivers; (c) an HD/GoPro file read as RGB matches a reference player.
 - [ ] **EnkiVision and IMP-2:** EnkiVision has about ten `inverse()` calls on Affine/Projection/ScaleTranslate (Flecks/GeometryAffine.cc, Reprojection.hh, doFleckMatchBench.cc, several tests). Each needs a decision on what a singular transform means there. Build EnkiVision before moving Foundation's Ravl2 pin past `7c4bd6f`.
 - [ ] **Display input** for `9b10f7e` (untested: no input injection on dragon): typing into ImGui fields (e.g. the

@@ -26,6 +26,7 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- `RealSense::Camera::next()` skips sets with no new frame (librealsense re-sends sets when one stream lags).
 - 16-bit (and 9-15 bit) grey video is delivered as `Array<uint16_t, 2>`; it was reduced to 8-bit `Array<PixelI8, 2>`.
 - RavlIO video streams follow stream positions (frame indices): reading a stream again from `begin()` starts at the
   first frame; it carried on from wherever the last pass stopped (so a second pass found nothing).
@@ -344,6 +345,10 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- RealSense: cameras open by either serial (librealsense's, or the ASIC/USB one `camera://serial=` uses);
+  `DeviceInfo` has `asicSerial` and `physicalPort`. `convertCamera()` fits "Inverse Brown Conrady" intrinsics
+  (D455 colour) with a `PinholeCamera4`, reporting the fit error, so `toCamera()` gives a camera for them.
+  `FrameSet` has each stream's frame number and whether its frame is a repeat; `Options::colorAutoExposurePriority`.
 - Lossless grey video: `FfmpegMediaWriter::writeVideo(Array<uint16_t, 2>)` (depth) and `(Array<uint8_t, 2>)` (IR),
   written with FFV1 as gray16le / gray by default (in .mkv/.nut/.avi), also through `openOutputStream`. 16-bit grey
   reads back as `Array<uint16_t, 2>`, exactly. A `timeOrigin` writer option sets the time zero, so separate files

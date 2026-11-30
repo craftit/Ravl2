@@ -20,10 +20,14 @@
 
 namespace Ravl2::RealSense
 {
-  //! An attached RealSense device.
+  //! An attached RealSense device. A D4xx has two serial numbers: librealsense's ('serial', the camera module's)
+  //! and the ASIC's ('asicSerial'), which is the serial its USB nodes report (as camera:// URLs and
+  //! Video::captureIdentityForUrl() see it). Either one opens the camera.
   struct DeviceInfo {
     std::string name;       //!< e.g. "Intel RealSense D455"
-    std::string serial;     //!< e.g. "224223133394"
+    std::string serial;     //!< librealsense's serial, e.g. "234322307775"
+    std::string asicSerial; //!< the ASIC's (and the USB descriptor's) serial, e.g. "224223133394"
+    std::string physicalPort;//!< where it's attached (platform specific: on Linux a sysfs path)
     std::string firmware;   //!< firmware version
     std::string productLine;//!< e.g. "D400"
     std::string productId;  //!< USB product id, e.g. "0B5C"
@@ -32,6 +36,10 @@ namespace Ravl2::RealSense
 
   //! The RealSense devices librealsense can see.
   [[nodiscard]] std::vector<DeviceInfo> listDevices();
+
+  //! The librealsense serial of the device among 'devices' that 'serial' names: its librealsense serial or its
+  //! ASIC (USB) serial. Returns 'serial' unchanged if none matches.
+  [[nodiscard]] std::string librealsenseSerial(const std::string &serial, const std::vector<DeviceInfo> &devices);
 
   //! A stream to enable: size and rate (0 = the device's default); 'enabled' false leaves it off.
   struct StreamRequest {
@@ -43,7 +51,10 @@ namespace Ravl2::RealSense
 
   //! What to open and how.
   struct Options {
-    std::string serial;                     //!< Device serial; empty for the first device
+    std::string serial;                     //!< Device serial (librealsense's or the USB/ASIC one); empty for the first
+    std::optional<bool> colorAutoExposurePriority;//!< Colour sensor's "auto exposure priority": when on (the
+                                            //!< device default) it lowers the frame rate to expose longer in dim
+                                            //!< light. Unset leaves the device's setting.
     std::string playbackFile;               //!< A recording to play instead of a device: .bag, or .db3 (rosbag2)
                                             //!< for librealsense built for ROS 2, such as ROS Jazzy's
     StreamRequest color {true, 1280, 720, 30};
@@ -64,11 +75,23 @@ namespace Ravl2::RealSense
     std::array<float, 5> coefficients;//!< as librealsense stores them (for Brown Conrady: OpenCV's k1, k2, p1, p2, k3)
   };
 
+  //! A RAVL2 camera made from librealsense intrinsics, and how closely it matches them.
+  struct ConvertedCamera {
+    PinholeCamera4<double> camera;
+    bool exact = true;          //!< The model converted as it is; else 'camera' is a fit to it
+    double maxErrorPixels = 0;  //!< For a fit: the largest and RMS difference, over the image, between where
+    double rmsErrorPixels = 0;  //!< the fitted camera and librealsense's model put an image point
+  };
+
   //! @brief The intrinsics as a RAVL2 camera at the origin, looking along +z (OpenCV frame: x right, y down).
-  //! @return std::nullopt for distortion models PinholeCamera4 can't represent exactly ("Inverse Brown Conrady"
-  //! with non-zero coefficients, which librealsense uses for some colour cameras; "None", "Brown Conrady" and
-  //! zero-coefficient models convert).
-  [[nodiscard]] std::optional<PinholeCamera4<double>> toCamera(const Intrinsics &intrinsics);
+  //! "None", "Brown Conrady" and models with zero coefficients convert exactly. "Inverse Brown Conrady" (some
+  //! colour cameras, e.g. D455's), which maps distorted points to undistorted ones, is fitted with OpenCV's forward
+  //! model by least squares over the image: for a D455 colour camera to well under a tenth of a pixel; see
+  //! maxErrorPixels. Other models give std::nullopt.
+  [[nodiscard]] std::optional<ConvertedCamera> convertCamera(const Intrinsics &intrinsics);
+
+  //! convertCamera()'s camera, or std::nullopt if there is none or a fit is off by more than 'maxErrorPixels'.
+  [[nodiscard]] std::optional<PinholeCamera4<double>> toCamera(const Intrinsics &intrinsics, double maxErrorPixels = 0.25);
 
   //! Rigid transform between two streams' cameras: p_to = rotation * p_from + translation, in metres.
   struct Extrinsics {
@@ -86,7 +109,17 @@ namespace Ravl2::RealSense
     bool depthAligned = false;     //!< Depth was reprojected into the colour camera
     Video::MediaTime timestamp {0};//!< Capture time of the set (from the depth frame, else colour), microseconds
     std::string timestampDomain;   //!< librealsense clock: "Global Time" (host-synchronised), "Hardware Clock", ...
-    unsigned long long frameNumber = 0;
+    unsigned long long frameNumber = 0;//!< The depth frame's number (colour's without depth)
+    //! Each stream's frame number (0 if the set has no such frame), to see which stream falls behind.
+    unsigned long long colorFrameNumber = 0;
+    unsigned long long depthFrameNumber = 0;
+    unsigned long long infraredFrameNumber = 0;
+    //! True for a stream whose frame is the one the previous set had: librealsense sends a set when any stream
+    //! has a new frame, filling the rest with their last frames. Skip these to record each frame once.
+    bool depthRepeated = false;
+    bool colorRepeated = false;
+    bool infraredRepeated = false;
+    int repeatsSkipped = 0;           //!< Sets with no new frame at all, which next() passed over
 
     //! Depth in metres (NaN where there's no depth).
     [[nodiscard]] Array<float, 2> depthMetres() const;
@@ -96,7 +129,7 @@ namespace Ravl2::RealSense
   //!
   //! @code
   //! RealSense::Options options;
-  //! options.serial = "224223133394";
+  //! options.serial = "224223133394";   // librealsense's or the USB serial
   //! options.alignDepthToColor = true;
   //! auto camera = RealSense::Camera::open(options);
   //! auto frames = camera.next();
@@ -113,7 +146,9 @@ namespace Ravl2::RealSense
     //! As open(), within a given librealsense context (for software devices in tests, or a shared context).
     Camera(rs2::context context, const Options &options);
 
-    //! Wait for the next frame set. @throws std::runtime_error if none arrives within 'timeout'.
+    //! Wait for the next frame set with at least one new frame (a set is never returned twice; see
+    //! FrameSet::depthRepeated for streams whose frame is old). @throws std::runtime_error if none arrives within
+    //! 'timeout'.
     [[nodiscard]] FrameSet next(std::chrono::milliseconds timeout = std::chrono::milliseconds(5000));
 
     //! The device (or recording's device) information.
@@ -133,6 +168,7 @@ namespace Ravl2::RealSense
     std::shared_ptr<rs2::align> mAlign;
     Options mOptions;
     DeviceInfo mInfo;
+    std::optional<unsigned long long> mLastDepth, mLastColor, mLastInfrared;//!< Frame numbers of the last set
   };
 
 }// namespace Ravl2::RealSense
