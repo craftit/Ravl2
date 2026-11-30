@@ -16,8 +16,10 @@ namespace Ravl2::DebugDisplay
   //                              paces itself at ~30 fps, and with vsync it stops updating when no monitor shows it)
   //   RAVL2_DISPLAY_SCREENSHOT=f save the window to 'f' (PPM) about 2 seconds after the display starts
 
-  //! Initialise the display subsystem. Must be called on the main thread.
-  //! On macOS, this initialises SDL which must happen on the main thread.
+  //! Initialise the display subsystem. Must be called on the main thread, before the display is used.
+  //! On macOS, this initialises SDL which must happen on the main thread. It also links the display:// format
+  //! into static builds (like initIO()): without a call, ioSave("display://...") may find no format for
+  //! the URL and save nothing, RAVL2_MAIN or not.
   void initDisplay();
 
   //! Optional: disable window/thread creation for tests or headless runs.

@@ -59,8 +59,10 @@ namespace Ravl2::DebugDisplay
     bool cacheRead(uint64_t /*id*/, void * /*data*/, uint32_t /*size*/) override { return false; }
     void cacheWrite(uint64_t /*id*/, const void * /*data*/, uint32_t /*size*/) override {}
 
-    //! Save a frame read back by bgfx::requestScreenShot() as a binary PPM. bgfx gives BGRA rows 'pitch' bytes
-    //! apart, bottom-up when 'yflip'.
+    //! Save a frame read back by bgfx::requestScreenShot() as a binary PPM: rows 'pitch' bytes apart, bottom-up
+    //! when 'yflip'. Vulkan, OpenGL and Direct3D convert the frame to BGRA first; Metal passes it on in the swap
+    //! chain's format, which is bgfx's default backbuffer format RGBA8 here (BGFXContext doesn't change it), so
+    //! Metal screenshots had red and blue swapped.
     void screenShot(const char *filePath, uint32_t width, uint32_t height, uint32_t pitch,
                     const void *data, uint32_t size, bool yflip) override
     {
@@ -76,12 +78,15 @@ namespace Ravl2::DebugDisplay
       out << "P6\n" << width << ' ' << height << "\n255\n";
       std::vector<char> row(size_t(width) * 3);
       const auto *bytes = static_cast<const uint8_t *>(data);
+      const bool rgba = bgfx::getRendererType() == bgfx::RendererType::Metal;
+      const uint32_t red = rgba ? 0 : 2;
+      const uint32_t blue = 2 - red;
       for(uint32_t y = 0; y < height; ++y) {
         const uint8_t *src = bytes + size_t(yflip ? height - 1 - y : y) * pitch;
         for(uint32_t x = 0; x < width; ++x) {
-          row[size_t(x) * 3 + 0] = char(src[x * 4 + 2]);
+          row[size_t(x) * 3 + 0] = char(src[x * 4 + red]);
           row[size_t(x) * 3 + 1] = char(src[x * 4 + 1]);
-          row[size_t(x) * 3 + 2] = char(src[x * 4 + 0]);
+          row[size_t(x) * 3 + 2] = char(src[x * 4 + blue]);
         }
         out.write(row.data(), std::streamsize(row.size()));
       }
