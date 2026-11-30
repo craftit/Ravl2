@@ -36,8 +36,13 @@ namespace Ravl2::Video
 
   namespace detail
   {
+    //! A source of frames that follows a RavlIO stream position: streamPosEnd() for the next frame, else the index
+    //! of the frame wanted (seeking if it isn't the next one); 'pos' is advanced past the frame returned. Null at
+    //! the end. Live sources ignore positions.
+    using PositionedFrameSourceT = std::function<std::shared_ptr<Frame>(std::streampos &pos)>;
+
     //! Makes a stream of TimedImage<ImageT> from a source of frames and a conversion of their images to ImageT.
-    using MakeTimedStreamT = std::function<std::shared_ptr<StreamInputBase>(std::function<std::shared_ptr<Frame>()> nextFrame,
+    using MakeTimedStreamT = std::function<std::shared_ptr<StreamInputBase>(PositionedFrameSourceT frames,
                                                                              std::function<std::any(std::any)> convertImage)>;
     struct TimedImageType {
       const std::type_info *image;//!< ImageT
@@ -58,10 +63,10 @@ namespace Ravl2::Video
   {
     return detail::addTimedImageType(
       typeid(TimedImage<ImageT>),
-      detail::TimedImageType {&typeid(ImageT), [](std::function<std::shared_ptr<Frame>()> nextFrame, std::function<std::any(std::any)> convertImage) {
+      detail::TimedImageType {&typeid(ImageT), [](detail::PositionedFrameSourceT frames, std::function<std::any(std::any)> convertImage) {
                                 return std::static_pointer_cast<StreamInputBase>(std::make_shared<StreamInputCall<TimedImage<ImageT>>>(
-                                  [nextFrame = std::move(nextFrame), convertImage = std::move(convertImage)](std::streampos &) -> std::optional<TimedImage<ImageT>> {
-                                    const std::shared_ptr<Frame> frame = nextFrame();
+                                  [frames = std::move(frames), convertImage = std::move(convertImage)](std::streampos &pos) -> std::optional<TimedImage<ImageT>> {
+                                    const std::shared_ptr<Frame> frame = frames(pos);
                                     if(!frame)
                                       return std::nullopt;
                                     std::any image = frame->frameData();

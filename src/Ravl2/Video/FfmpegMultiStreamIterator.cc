@@ -671,6 +671,8 @@ namespace Ravl2::Video
 
       // Update the current frame and stream index
       setCurrentFrame(nextPacket.frame);
+      if (nextPacket.frame)
+        m_lastFrameTime = nextPacket.frame->timestamp();
       m_currentStreamIndex = nextPacket.streamIndex;
 
       // Update the global stream index from the local index
@@ -693,10 +695,43 @@ namespace Ravl2::Video
 
   VideoResult<void> FfmpegMultiStreamIterator::previous()
   {
-    // FFmpeg doesn't natively support backwards iteration
-    // For proper support, we would need to maintain a buffer of recent frames
-    // For now, just return an error
-    return VideoResult<void>(VideoErrorCode::NotImplemented);
+    // Compressed video can only be decoded forwards, so: seek to the keyframe before the current frame, decode
+    // forward to find the last frame before it, then seek precisely to that frame. Costs up to a GOP of decoding.
+    auto &container = ffmpegContainer();
+    if (!container.isOpen() || container.isLiveDevice())
+      return VideoResult<void>(VideoErrorCode::InvalidOperation);
+    MediaTime current(0);
+    if (currentFrame())
+      current = currentFrame()->timestamp();
+    else if (m_lastFrameTime)
+      current = *m_lastFrameTime + MediaTime(1);// past the end: step back to the last frame
+    else
+      return VideoResult<void>(VideoErrorCode::InvalidOperation);
+
+    std::optional<MediaTime> before;
+    // Normally the first keyframe at or before current - 1 us has frames before 'current' after it; go further back
+    // if not (unusual timestamps).
+    for (MediaTime window(1);; window *= 8)
+    {
+      const MediaTime target = std::max(MediaTime(0), current - window);
+      if (!seek(target, SeekFlags::Keyframe).isSuccess())
+        break;
+      while (currentFrame() && currentFrame()->timestamp() < current)
+      {
+        before = currentFrame()->timestamp();
+        if (!next().isSuccess())
+          break;
+      }
+      if (before || target == MediaTime(0))
+        break;
+    }
+    if (!before)
+    {
+      // Already on the first frame: stay there.
+      (void)seek(current, SeekFlags::Precise);
+      return VideoResult<void>(VideoErrorCode::InvalidOperation);
+    }
+    return seek(*before, SeekFlags::Precise);
   }
 
   VideoResult<void> FfmpegMultiStreamIterator::seek(MediaTime timestamp, SeekFlags flags)
@@ -894,10 +929,16 @@ namespace Ravl2::Video
       }
     }
 
-    // NOTE: Backward frame search not implemented since previous() is not supported.
-    // If frame not found going forward, we return NotFound rather than attempting
-    // backward search. This is a known limitation.
-    SPDLOG_WARN("Could not find frame with ID: {} (backward search not implemented)", id);
+    // Not found going forward: the seek may have landed after it. Search back from the target.
+    if (iteratorCopy->seek(targetTime, SeekFlags::Precise).isSuccess())
+    {
+      for (int i = 0; i < MAX_FRAME_SEARCH && iteratorCopy->previous().isSuccess(); i++)
+      {
+        if (iteratorCopy->currentFrame() && iteratorCopy->currentFrame()->id() == id)
+          return VideoResult<std::shared_ptr<Frame>>(iteratorCopy->currentFrame());
+      }
+    }
+    SPDLOG_WARN("Could not find frame with ID: {}", id);
     return VideoResult<std::shared_ptr<Frame>>(VideoErrorCode::NotFound);
   }
 
@@ -1594,7 +1635,8 @@ namespace Ravl2::Video
     clonedFrame.reset();
 
     // Create a new audio chunk
-    return std::make_shared<FrameData<AudioChunk<SampleT>>>(AudioChunk<SampleT>(audioData), id, timestamp,StreamType::Audio);
+    return std::make_shared<FrameData<AudioChunk<SampleT>>>(AudioChunk<SampleT>(audioData, codecContext->sample_rate, timestamp), id,
+                                                            timestamp, StreamType::Audio);
   }
 
   template<typename DataT>

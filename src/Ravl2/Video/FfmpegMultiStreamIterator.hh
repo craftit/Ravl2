@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include <optional>
+
 #include "Ravl2/Video/FfmpegResource.hh"
 #include <memory>
 #include <vector>
@@ -246,6 +248,8 @@ namespace Ravl2::Video
 
     //! Flag to track if we recently performed a seek operation
     bool m_wasSeekOperation = false;
+    //! Timestamp of the last frame made current, so previous() can step back from the end of the stream.
+    std::optional<MediaTime> m_lastFrameTime;
 
     //! Fill the packet queue with decoded frames in presentation order
     //! Reads and decodes packets from all streams until the queue reaches m_minQueueSize.

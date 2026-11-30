@@ -26,6 +26,11 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- RavlIO video streams follow stream positions (frame indices): reading a stream again from `begin()` starts at the
+  first frame; it carried on from wherever the last pass stopped (so a second pass found nothing).
+- The video writer resamples audio from each chunk's `sampleRate()`, and without an `audio.sampleRate` option writes
+  at the rate of the first chunk; it assumed its input was at the output rate (48 kHz by default), so other rates
+  played at the wrong speed. Codecs that allow it get a short last audio frame instead of one padded with silence.
 - Display windows open beside the Controls panel, filling the window, and a channel's first image is fitted to its
   window below the Reset/Fit buttons (they opened over the Controls panel, at 1:1, drawn over the buttons).
 - Display plot series in Append mode keep at most `PlotState::maxAppendPoints` (1,000,000) points, dropping the
@@ -338,6 +343,12 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `previous()` on FFmpeg stream iterators (it returned NotImplemented): steps back one frame by decoding forward from
+  the keyframe before it; from past the end it goes to the last frame. `getFrameById` searches backwards too.
+- RavlIO reads audio: `openInputStream<Video::AudioChunk<float>>(file)` (or `int16_t`, ...) gives the first audio
+  stream's chunks, converting sample types. `openInputStream<std::shared_ptr<Video::Frame>>(file)` gives every
+  video and audio stream's frames in time order. Audio-only files (wav, mp3, m4a, aac, flac, ogg, opus) open.
+- `AudioChunk` has `sampleRate()` and `startTime()`, set when decoding.
 - `DebugDisplay::requestScreenshot(path)` saves the display window as a PPM; `RAVL2_DISPLAY_SCREENSHOT=path`
   saves one about 2 s after the display starts.
 - `initOptimise()` (`Optimise/Optimise.hh`) makes every optimiser and sample generator available by name in

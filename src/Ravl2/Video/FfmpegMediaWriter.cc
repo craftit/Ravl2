@@ -295,7 +295,9 @@ namespace Ravl2::Video
     std::string audioCodecName = "aac";
     int videoWidth = 0;
     int videoHeight = 0;
-    int audioRate = 48000;
+    int audioRate = 48000;        //!< Output sample rate: the "audio.sampleRate" option, else the first chunk's rate
+    int audioInputRate = 0;       //!< Rate the resampler takes input at
+    bool audioRateFromOptions = false;
     int audioChannels = 2;
     int audioBitrate = 128000;
     int gopSize = 0;
@@ -535,7 +537,30 @@ namespace Ravl2::Video
       return writeHeaderIfReady(impl);
     }
 
-    bool initializeAudioEncoder(FfmpegMediaWriter::Impl &impl, int channels)
+    //! (Re)make the resampler from interleaved float at 'inputRate' to the encoder's format and rate.
+    bool makeAudioResampler(FfmpegMediaWriter::Impl &impl, int inputRate)
+    {
+      AVChannelLayout inputLayout {};
+      av_channel_layout_default(&inputLayout, impl.audioChannels);
+      SwrContext *resampler = nullptr;
+      int result = swr_alloc_set_opts2(&resampler, &impl.audioCodec->ch_layout, impl.audioCodec->sample_fmt,
+                                       impl.audioCodec->sample_rate, &inputLayout, AV_SAMPLE_FMT_FLT, inputRate, 0, nullptr);
+      impl.audioResampler.reset(resampler);
+      av_channel_layout_uninit(&inputLayout);
+      if(result < 0 || !impl.audioResampler) {
+        SPDLOG_ERROR("FFmpeg could not create the audio resampler: {}", ffmpegError(result));
+        return false;
+      }
+      result = swr_init(impl.audioResampler.get());
+      if(result < 0) {
+        SPDLOG_ERROR("FFmpeg could not initialize the audio resampler: {}", ffmpegError(result));
+        return false;
+      }
+      impl.audioInputRate = inputRate;
+      return true;
+    }
+
+    bool initializeAudioEncoder(FfmpegMediaWriter::Impl &impl, int channels, int inputRate = 0)
     {
       if(impl.audioInitialized) {
         if(channels != impl.audioChannels) {
@@ -551,11 +576,15 @@ namespace Ravl2::Video
       impl.audioChannels = channels;
       const auto audioOptions = impl.options.value("audio", nlohmann::json::object());
       if(audioOptions.is_object()) {
+        impl.audioRateFromOptions = audioOptions.contains("sampleRate");
         impl.audioRate = audioOptions.value("sampleRate", impl.audioRate);
         impl.audioChannels = audioOptions.value("channels", channels);
         impl.audioBitrate = audioOptions.value("bitrate", impl.audioBitrate);
         impl.audioCodecName = audioOptions.value("codec", impl.audioCodecName);
       }
+      // Without a "sampleRate" option, write at the rate of the audio given.
+      if(!impl.audioRateFromOptions && inputRate > 0)
+        impl.audioRate = inputRate;
       if(impl.audioChannels <= 0 || impl.audioChannels > 64 || impl.audioRate <= 0) {
         SPDLOG_ERROR("Invalid FFmpeg audio settings: {} channels at {} Hz", impl.audioChannels, impl.audioRate);
         return false;
@@ -605,23 +634,8 @@ namespace Ravl2::Video
         SPDLOG_ERROR("FFmpeg could not copy audio stream parameters: {}", ffmpegError(result));
         return false;
       }
-      AVChannelLayout inputLayout {};
-      av_channel_layout_default(&inputLayout, impl.audioChannels);
-      const AVSampleFormat inputFormat = AV_SAMPLE_FMT_FLT;
-      SwrContext *resampler = nullptr;
-      result = swr_alloc_set_opts2(&resampler, &impl.audioCodec->ch_layout, impl.audioCodec->sample_fmt,
-                                   impl.audioCodec->sample_rate, &inputLayout, inputFormat, impl.audioRate, 0, nullptr);
-      impl.audioResampler.reset(resampler);
-      av_channel_layout_uninit(&inputLayout);
-      if(result < 0 || !impl.audioResampler) {
-        SPDLOG_ERROR("FFmpeg could not create the audio resampler: {}", ffmpegError(result));
+      if(!makeAudioResampler(impl, impl.audioRate))
         return false;
-      }
-      result = swr_init(impl.audioResampler.get());
-      if(result < 0) {
-        SPDLOG_ERROR("FFmpeg could not initialize the audio resampler: {}", ffmpegError(result));
-        return false;
-      }
       impl.audioFifo.reset(av_audio_fifo_alloc(impl.audioCodec->sample_fmt, impl.audioChannels,
                                                std::max(impl.audioCodec->frame_size, 1)));
       if(!impl.audioFifo) {
@@ -655,12 +669,15 @@ namespace Ravl2::Video
     }
 
     bool encodeAudioSamples(FfmpegMediaWriter::Impl &impl, const uint8_t **input, int inputSamples,
-                            std::optional<MediaTime> timestamp)
+                            std::optional<MediaTime> timestamp, int inputRate)
     {
       if(!impl.audioInitialized) {
         SPDLOG_ERROR("Audio encoder is not initialized");
         return false;
       }
+      // Audio at another rate than the resampler expects (the output's, if the rate wasn't known): resample from it.
+      if(inputRate > 0 && inputRate != impl.audioInputRate && !makeAudioResampler(impl, inputRate))
+        return false;
       if(timestamp && !impl.hasAudioStart) {
         if(!impl.hasMediaStart) {
           impl.mediaStartTime = *timestamp;
@@ -796,17 +813,21 @@ namespace Ravl2::Video
     }
     auto writer = std::shared_ptr<FfmpegMediaWriter>(new FfmpegMediaWriter(std::move(impl)));
     if(writer->mImpl->audioExpected) {
+      // With a sample rate given, set the audio encoder up now, which checks the settings. Without one, wait for
+      // the first audio chunk and use its rate (the header waits for the audio stream either way).
       const auto audioSettings = writer->mImpl->options.value("audio", nlohmann::json::object());
-      const int channels = audioSettings.is_object() ? audioSettings.value("channels", 2) : 2;
-      if(!writer->initializeAudio(channels))
-        return VideoResult<std::shared_ptr<FfmpegMediaWriter>>(VideoErrorCode::UnsupportedFormat);
+      if(audioSettings.is_object() && audioSettings.contains("sampleRate")) {
+        const int channels = audioSettings.value("channels", 2);
+        if(!writer->initializeAudio(channels))
+          return VideoResult<std::shared_ptr<FfmpegMediaWriter>>(VideoErrorCode::UnsupportedFormat);
+      }
     }
     return VideoResult<std::shared_ptr<FfmpegMediaWriter>>(std::move(writer));
   }
 
-  bool FfmpegMediaWriter::initializeAudio(int channels)
+  bool FfmpegMediaWriter::initializeAudio(int channels, int sampleRate)
   {
-    return mImpl && initializeAudioEncoder(*mImpl, channels);
+    return mImpl && initializeAudioEncoder(*mImpl, channels, sampleRate);
   }
 
   bool FfmpegMediaWriter::writeVideo(const Array<PixelRGB8, 2> &image, std::optional<MediaTime> timestamp)
@@ -928,7 +949,7 @@ namespace Ravl2::Video
     return writePlanar420<YCbCrFamily::BT709Limited>(image, timestamp);
   }
 
-  bool FfmpegMediaWriter::writeAudioFloat(const Array<float, 2> &audio, std::optional<MediaTime> timestamp)
+  bool FfmpegMediaWriter::writeAudioFloat(const Array<float, 2> &audio, std::optional<MediaTime> timestamp, int sampleRate)
   {
     const auto range = audio.range();
     const auto dimensions = range.size();
@@ -937,7 +958,7 @@ namespace Ravl2::Video
     if(samples <= 0 || channels <= 0)
       return false;
     // Checks the channel count against the encoder on every chunk, not just the first.
-    if(!initializeAudio(channels))
+    if(!initializeAudio(channels, sampleRate))
       return false;
     std::vector<float> packed(static_cast<std::size_t>(samples) * static_cast<std::size_t>(channels));
     std::size_t offset = 0;
@@ -946,10 +967,10 @@ namespace Ravl2::Video
         packed[offset++] = audio(sample, channel);
     }
     const uint8_t *input[1] {reinterpret_cast<const uint8_t *>(packed.data())};
-    return encodeAudioSamples(*mImpl, input, samples, timestamp);
+    return encodeAudioSamples(*mImpl, input, samples, timestamp, sampleRate);
   }
 
-  bool FfmpegMediaWriter::writeAudioInt16(const Array<int16_t, 2> &audio, std::optional<MediaTime> timestamp)
+  bool FfmpegMediaWriter::writeAudioInt16(const Array<int16_t, 2> &audio, std::optional<MediaTime> timestamp, int sampleRate)
   {
     const auto range = audio.range();
     const auto dimensions = range.size();
@@ -958,7 +979,7 @@ namespace Ravl2::Video
     if(samples <= 0 || channels <= 0)
       return false;
     // Checks the channel count against the encoder on every chunk, not just the first.
-    if(!initializeAudio(channels))
+    if(!initializeAudio(channels, sampleRate))
       return false;
     std::vector<float> packed(static_cast<std::size_t>(samples) * static_cast<std::size_t>(channels));
     std::size_t offset = 0;
@@ -967,7 +988,7 @@ namespace Ravl2::Video
         packed[offset++] = static_cast<float>(audio(sample, channel)) / 32768.0f;
     }
     const uint8_t *input[1] {reinterpret_cast<const uint8_t *>(packed.data())};
-    return encodeAudioSamples(*mImpl, input, samples, timestamp);
+    return encodeAudioSamples(*mImpl, input, samples, timestamp, sampleRate);
   }
 
   bool FfmpegMediaWriter::writeFrame(const Frame &frame)
@@ -1047,7 +1068,9 @@ namespace Ravl2::Video
         } else {
           frame->format = mImpl->audioCodec->sample_fmt;
           frame->sample_rate = mImpl->audioCodec->sample_rate;
-          frame->nb_samples = std::max(frameSize, remaining);
+          // Codecs that take a short last frame get just the samples left; others are padded with silence.
+          const bool smallLastFrame = (mImpl->audioEncoder->capabilities & (AV_CODEC_CAP_SMALL_LAST_FRAME | AV_CODEC_CAP_VARIABLE_FRAME_SIZE)) != 0;
+          frame->nb_samples = smallLastFrame ? remaining : std::max(frameSize, remaining);
           av_channel_layout_copy(&frame->ch_layout, &mImpl->audioCodec->ch_layout);
           int result = av_frame_get_buffer(frame.get(), 0);
           if(result >= 0) {
@@ -1065,6 +1088,11 @@ namespace Ravl2::Video
       }
       if(!encodeFrame(*mImpl, mImpl->audioCodec.get(), mImpl->audioStream, nullptr))
         success = false;
+    }
+    if(mImpl->audioExpected && !mImpl->audioInitialized) {
+      // Audio was declared but none came (and no rate was given to set it up at open): write without it.
+      SPDLOG_WARN("FFmpeg writer for '{}': no audio was written; the file has no audio stream", mImpl->path);
+      mImpl->audioExpected = false;
     }
     if(mImpl->headerWritten) {
       const int result = av_write_trailer(mImpl->format);

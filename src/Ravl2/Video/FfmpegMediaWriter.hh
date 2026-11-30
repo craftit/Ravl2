@@ -54,14 +54,15 @@ namespace Ravl2::Video
     //! Write a timestamped frame. Supported image and audio payloads are documented in Video/ReadMe.md.
     [[nodiscard]] bool writeFrame(const Frame &frame);
 
-    //! Write a multi-channel audio chunk. Array dimensions are samples by channels.
+    //! Write a multi-channel audio chunk. Array dimensions are samples by channels. Audio at a rate other than
+    //! the output's (the chunk's sampleRate(), when known) is resampled.
     template <typename SampleT>
     [[nodiscard]] bool writeAudio(const AudioChunk<SampleT> &chunk, std::optional<MediaTime> timestamp = std::nullopt)
     {
       if constexpr(std::is_same_v<SampleT, float>)
-        return writeAudioFloat(chunk.data(), timestamp);
+        return writeAudioFloat(chunk.data(), timestamp, chunk.sampleRate());
       else if constexpr(std::is_same_v<SampleT, int16_t>)
-        return writeAudioInt16(chunk.data(), timestamp);
+        return writeAudioInt16(chunk.data(), timestamp, chunk.sampleRate());
       else
         return false;
     }
@@ -71,9 +72,9 @@ namespace Ravl2::Video
 
   private:
     explicit FfmpegMediaWriter(std::unique_ptr<Impl> impl);
-    [[nodiscard]] bool initializeAudio(int channels);
-    [[nodiscard]] bool writeAudioFloat(const Array<float, 2> &audio, std::optional<MediaTime> timestamp);
-    [[nodiscard]] bool writeAudioInt16(const Array<int16_t, 2> &audio, std::optional<MediaTime> timestamp);
+    [[nodiscard]] bool initializeAudio(int channels, int sampleRate = 0);
+    [[nodiscard]] bool writeAudioFloat(const Array<float, 2> &audio, std::optional<MediaTime> timestamp, int sampleRate);
+    [[nodiscard]] bool writeAudioInt16(const Array<int16_t, 2> &audio, std::optional<MediaTime> timestamp, int sampleRate);
     [[nodiscard]] bool writePacked(const uint8_t *data, int width, int height, int lineSize, int pixelFormat,
                                   std::optional<MediaTime> timestamp);
     template <YCbCrFamily family>

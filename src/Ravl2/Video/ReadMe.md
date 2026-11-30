@@ -82,6 +82,17 @@
     - Use FFmpeg for file-based implementations
     - The first stage is to prototype the interface and get feedback
 
+## Reading through RavlIO
+
+- Images: `openInputStream<Array<PixelRGB8, 2>>("clip.mp4")` (or any image type there's a conversion to).
+- With timestamps: `openInputStream<Video::TimedImage<ImageT>>(...)`.
+- Audio: `openInputStream<Video::AudioChunk<float>>("clip.mp4")` reads the first audio stream (also `int16_t`,
+  `int32_t`, `uint8_t`, `double`); each chunk has its `sampleRate()` and `startTime()`.
+- Everything: `openInputStream<std::shared_ptr<Video::Frame>>(...)` gives every video and audio stream's frames in
+  time order, each in its decoded type.
+- Stream positions are frame (or chunk) indices: a stream can be read again from `begin()`, and a position seeks.
+  Live devices ignore positions.
+
 ## Colour
 
 RAVL2's YUV types (`PixelYUV8`, `YUV420Image<C>`, ...) are full range BT.601 YCbCr, as JPEG uses. Video is

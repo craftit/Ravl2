@@ -365,6 +365,133 @@ namespace Ravl2::Video
     }
   }
 
+  TEST_CASE("FFmpeg iterators step back with previous()", "[Video][IO]")
+  {
+    // MPEG-4 with a keyframe every 10 frames: stepping back from a frame after a keyframe means decoding forward
+    // from an earlier one.
+    const auto path = temporaryVideoPath(".mkv");
+    {
+      auto writer = FfmpegMediaWriter::open(path.string(), nlohmann::json {{"fps", 25}, {"codec", "mpeg4"}, {"gop", 10}});
+      REQUIRE(writer.isSuccess());
+      for(int i = 0; i < 30; ++i)
+        REQUIRE(writer.value()->writeVideo(makeImage(32, 16, i)));
+      REQUIRE(writer.value()->close());
+    }
+    auto container = FfmpegMediaContainer::openFile(path.string()).value();
+    auto iterator = container->createIterator(std::size_t(0)).value();
+    // Not before the first frame: stays put.
+    REQUIRE(iterator->currentFrame());
+    const auto first = iterator->currentFrame()->timestamp();
+    CHECK(iterator->previous().error() == VideoErrorCode::InvalidOperation);
+    REQUIRE(iterator->currentFrame());
+    CHECK(iterator->currentFrame()->timestamp() == first);
+
+    std::vector<MediaTime> times;
+    while(iterator->currentFrame()) {
+      times.push_back(iterator->currentFrame()->timestamp());
+      if(!iterator->next().isSuccess())
+        break;
+    }
+    REQUIRE(times.size() == 30);
+    // From past the end to the last frame, then back across a keyframe boundary.
+    REQUIRE(iterator->isAtEnd());
+    for(int k = 29; k >= 8; --k) {
+      REQUIRE(iterator->previous().isSuccess());
+      REQUIRE(iterator->currentFrame());
+      CHECK(iterator->currentFrame()->timestamp() == times[std::size_t(k)]);
+    }
+    // And forward again from there.
+    REQUIRE(iterator->next().isSuccess());
+    CHECK(iterator->currentFrame()->timestamp() == times[9]);
+    std::filesystem::remove(path);
+  }
+
+  TEST_CASE("A RavlIO video stream can be read again from the start", "[Video][IO]")
+  {
+    initIO();
+    const auto path = temporaryVideoPath(".mkv");
+    {
+      auto writer = FfmpegMediaWriter::open(path.string(), nlohmann::json {{"fps", 25}, {"codec", "mpeg4"}, {"gop", 5}});
+      REQUIRE(writer.isSuccess());
+      for(int i = 0; i < 12; ++i)
+        REQUIRE(writer.value()->writeVideo(makeImage(32, 16, i)));
+      REQUIRE(writer.value()->close());
+    }
+    auto stream = openInputStream<TimedImage<Array<PixelRGB8, 2>>>(path.string(), defaultLoadFormatHint(false));
+    REQUIRE(stream.valid());
+    auto pass = [&stream]() {
+      std::vector<MediaTime> times;
+      for(const auto &frame : stream)
+        times.push_back(frame.timestamp);
+      return times;
+    };
+    const auto first = pass();
+    CHECK(first.size() == 12);
+    // The second pass starts again at frame 0 (it used to carry on from the end, and so found nothing).
+    CHECK(pass() == first);
+    std::filesystem::remove(path);
+  }
+
+  TEST_CASE("Audio keeps its sample rate through the writer and reads back through RavlIO", "[Video][IO]")
+  {
+    initIO();
+    // One second of 44.1 kHz audio with video. Without a sampleRate option the file is 44.1 kHz; with one, the
+    // audio is resampled to it (the writer used to assume its input was already at the output rate).
+    for(const int outputRate : {0, 48000}) {
+      INFO("output rate option " << outputRate);
+      const auto path = temporaryVideoPath(".mkv");
+      nlohmann::json audioOptions {{"codec", "flac"}, {"channels", 1}};
+      if(outputRate > 0)
+        audioOptions["sampleRate"] = outputRate;
+      {
+        auto writer = FfmpegMediaWriter::open(path.string(), nlohmann::json {{"fps", 10}, {"codec", "ffv1"}, {"audio", audioOptions}});
+        REQUIRE(writer.isSuccess());
+        for(int chunk = 0; chunk < 10; ++chunk) {
+          const MediaTime time(chunk * 100000);
+          REQUIRE(writer.value()->writeVideo(makeImage(32, 16, chunk), time));
+          Array<float, 2> samples({4410, 1});
+          for(int i = 0; i < 4410; ++i)
+            samples(i, 0) = 0.2f * float(std::sin(2.0 * 3.141592653589793 * 441.0 * double(chunk * 4410 + i) / 44100.0));
+          REQUIRE(writer.value()->writeAudio(AudioChunk<float>(std::move(samples), 44100), time));
+        }
+        REQUIRE(writer.value()->close());
+      }
+      auto stream = openInputStream<AudioChunk<float>>(path.string(), defaultLoadFormatHint(false));
+      REQUIRE(stream.valid());
+      std::size_t total = 0;
+      int rate = 0;
+      for(const auto &chunk : stream) {
+        rate = chunk.sampleRate();
+        total += std::size_t(chunk.data().range(0).size());
+      }
+      const int expectedRate = outputRate > 0 ? outputRate : 44100;
+      CHECK(rate == expectedRate);
+      // One second of audio at the file's rate (allowing for the resampler's delay).
+      CHECK(std::abs(double(total) - double(expectedRate)) < 0.02 * expectedRate);
+      // Every stream's frames, interleaved in time order.
+      auto frameStream = openInputStream<std::shared_ptr<Frame>>(path.string(), defaultLoadFormatHint(false));
+      REQUIRE(frameStream.valid());
+      int videoFrames = 0;
+      int audioFrames = 0;
+      MediaTime last(-1);
+      bool ordered = true;
+      for(const auto &frame : frameStream) {
+        REQUIRE(frame);
+        (frame->streamType() == StreamType::Video ? videoFrames : audioFrames)++;
+        ordered = ordered && frame->timestamp() >= last;
+        last = frame->timestamp();
+      }
+      CHECK(videoFrames == 10);
+      CHECK(audioFrames > 0);
+      CHECK(ordered);
+      // As int16 too, through a sample type conversion.
+      auto int16Stream = openInputStream<AudioChunk<int16_t>>(path.string(), defaultLoadFormatHint(false));
+      REQUIRE(int16Stream.valid());
+      CHECK(int16Stream.get().sampleRate() == expectedRate);
+      std::filesystem::remove(path);
+    }
+  }
+
   TEST_CASE("FFmpeg iterators follow the end of stream contract", "[Video][IO]")
   {
     // StreamIterator::next(): EndOfStream when there's no next frame, then isAtEnd() and no current frame.

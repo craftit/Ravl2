@@ -2,9 +2,12 @@
 // Created by charles galambos on 12/09/2025.
 //
 
+#include <cmath>
+#include <algorithm>
 #include <spdlog/spdlog.h>
 #include <limits>
 #include <stdexcept>
+#include "Ravl2/Video/AudioChunk.hh"
 #include "Ravl2/IO/TypeConverter.hh"
 #include "Ravl2/IO/InputFormat.hh"
 #include "Ravl2/IO/OutputFormat.hh"
@@ -34,11 +37,52 @@ namespace Ravl2::Video
 
   namespace
   {
+    //! Frames from a file's iterator at RavlIO stream positions: a position is a frame index, so a stream can be
+    //! read again from the start (begin()) or from any frame. (Positions were ignored: a second pass carried on
+    //! from wherever the first stopped.) Live devices can't seek and ignore positions.
+    detail::PositionedFrameSourceT positionedFrameSource(std::shared_ptr<StreamIterator> iterator)
+    {
+      struct State {
+        std::shared_ptr<StreamIterator> iterator;
+        std::int64_t index = 0;// index of the iterator's current frame
+        bool ended = false;
+      };
+      auto state = std::make_shared<State>(State {std::move(iterator)});
+      return [state](std::streampos &pos) -> std::shared_ptr<Frame> {
+        if (pos != streamPosEnd())
+        {
+          const auto want = static_cast<std::int64_t>(pos);
+          if (want != state->index)
+          {
+            const auto result = want == 0 ? state->iterator->reset() : state->iterator->seekToIndex(want);
+            state->index = want;
+            state->ended = !result.isSuccess();
+            if (!result.isSuccess() && result.error() != VideoErrorCode::EndOfStream)
+              SPDLOG_WARN("Video: can't go to frame {}: {}", want, toString(result.error()));
+          }
+        }
+        if (state->ended || !state->iterator->currentFrame())
+          return nullptr;
+        std::shared_ptr<Frame> frame = state->iterator->currentFrame();
+        const auto result = state->iterator->next();
+        if (!result.isSuccess())
+        {
+          state->ended = true;
+          if (result.error() != VideoErrorCode::EndOfStream)
+            SPDLOG_WARN("Video: stream ended with error {}", toString(result.error()));
+        }
+        ++state->index;
+        if (pos != streamPosEnd())
+          pos = std::streampos(state->index);
+        return frame;
+      };
+    }
+
     //! Build a plan delivering ImageT frames from 'makeNextFrame()' (called once, when the plan is certain) as
     //! the requested target: ImageT itself, an image type ImageT converts to, or TimedImage<X>.
     template <typename ImageT>
     std::optional<StreamInputPlan> makePlanFromSource(const ProbeInputContext &ctx,
-                                                      const std::function<std::function<std::shared_ptr<Frame>()>()> &makeNextFrame)
+                                                      const std::function<detail::PositionedFrameSourceT()> &makeNextFrame)
     {
       // Timestamped target, TimedImage<X>: convert the image to X and keep each frame's time and id.
       if (const auto *timed = findTimedImageType(ctx.mTargetType))
@@ -73,12 +117,11 @@ namespace Ravl2::Video
         }
       }
 
-      // Yield successive frames' images as ImageT.
+      // Yield frames' images as ImageT, at the stream position asked for.
       auto stream = std::make_shared<StreamInputCall<ImageT>>(
-        [nextFrame = makeNextFrame()](std::streampos &pos) -> std::optional<ImageT>
+        [frames = makeNextFrame()](std::streampos &pos) -> std::optional<ImageT>
         {
-          (void)pos; // Seeking not supported in this streaming adapter.
-          auto vf = std::dynamic_pointer_cast<FrameData<ImageT>>(nextFrame());
+          auto vf = std::dynamic_pointer_cast<FrameData<ImageT>>(frames(pos));
           if (!vf)
             return std::nullopt;
           return vf->data();
@@ -111,16 +154,96 @@ namespace Ravl2::Video
       SPDLOG_DEBUG("Got type match {} ",Ravl2::typeName(typeid(ImageT)));
 
       // The source of frames, made only once the plan is certain (latest mode starts a thread).
-      auto makeNextFrame = [&iterator, latestOnly]() -> std::function<std::shared_ptr<Frame>()> {
+      auto makeNextFrame = [&iterator, latestOnly]() -> detail::PositionedFrameSourceT {
         if (latestOnly) {
           // Live capture: a background thread keeps only the newest frame, so a slow reader gets the latest
           // image rather than a backlog. The reader (and its thread) lives as long as the stream.
           auto reader = std::make_shared<LatestFrameReader>(iterator);
-          return [reader]() { return reader->next(); };
+          return [reader](std::streampos &) { return reader->next(); };
         }
-        return LatestFrameReader::frameSource(iterator);
+        return positionedFrameSource(iterator);
       };
       return makePlanFromSource<ImageT>(ctx, makeNextFrame);
+    }
+
+    // ---- Audio: AudioChunk<T> through RavlIO ----
+
+    bool isAudioChunkType(const std::type_info &type)
+    {
+      return type == typeid(AudioChunk<float>) || type == typeid(AudioChunk<int16_t>) || type == typeid(AudioChunk<int32_t>)
+             || type == typeid(AudioChunk<uint8_t>) || type == typeid(AudioChunk<double>);
+    }
+
+    //! A sample as float in [-1, 1).
+    template <typename SampleT>
+    float sampleToFloat(SampleT v)
+    {
+      if constexpr(std::is_same_v<SampleT, uint8_t>)
+        return (float(v) - 128.0f) / 128.0f;
+      else if constexpr(std::is_same_v<SampleT, int16_t>)
+        return float(v) / 32768.0f;
+      else if constexpr(std::is_same_v<SampleT, int32_t>)
+        return float(double(v) / 2147483648.0);
+      else
+        return float(v);
+    }
+
+    //! Change an audio chunk's sample type, keeping its rate and time.
+    template <typename ToT, typename FromT>
+    AudioChunk<ToT> convertAudioChunk(AudioChunk<FromT> in)
+    {
+      const auto &src = in.data();
+      Array<ToT, 2> out(src.range());
+      for (int s : src.range(0))
+        for (int c : src.range(1)) {
+          const float v = sampleToFloat(src(s, c));
+          if constexpr(std::is_same_v<ToT, float>)
+            out(s, c) = v;
+          else
+            out(s, c) = ToT(std::lround(std::clamp(v, -1.0f, 32767.0f / 32768.0f) * 32768.0f));
+        }
+      return AudioChunk<ToT>(std::move(out), in.sampleRate(), in.startTime());
+    }
+
+    [[maybe_unused]] bool g_regAudio1 = registerConversion(convertAudioChunk<float, int16_t>, 1.0f);
+    [[maybe_unused]] bool g_regAudio2 = registerConversion(convertAudioChunk<float, int32_t>, 0.9f);
+    [[maybe_unused]] bool g_regAudio3 = registerConversion(convertAudioChunk<float, uint8_t>, 1.0f);
+    [[maybe_unused]] bool g_regAudio4 = registerConversion(convertAudioChunk<float, double>, 0.95f);
+    [[maybe_unused]] bool g_regAudio5 = registerConversion(convertAudioChunk<int16_t, float>, 0.9f);
+
+    //! Audio chunks from an audio stream's iterator, as the requested AudioChunk type.
+    template <typename SampleT>
+    std::optional<StreamInputPlan> makeAudioPlanForType(const ProbeInputContext &ctx, const std::shared_ptr<StreamIterator> &iterator)
+    {
+      using ChunkT = AudioChunk<SampleT>;
+      if (iterator->dataType() != typeid(ChunkT))
+        return std::nullopt;
+      std::optional<ConversionChain> convChain;
+      if (ctx.mTargetType != typeid(ChunkT)) {
+        convChain = typeConverterMap().find(ctx.mTargetType, typeid(ChunkT));
+        if (!convChain)
+          return std::nullopt;
+      }
+      auto stream = std::make_shared<StreamInputCall<ChunkT>>(
+        [frames = positionedFrameSource(iterator)](std::streampos &pos) -> std::optional<ChunkT> {
+          auto chunk = std::dynamic_pointer_cast<FrameData<ChunkT>>(frames(pos));
+          if (!chunk)
+            return std::nullopt;
+          return chunk->data();
+        });
+      if (convChain)
+        return StreamInputPlan {stream, *convChain, convChain->conversionLoss()};
+      return StreamInputPlan {stream, {}, 1.0f};
+    }
+
+    std::optional<StreamInputPlan> buildFfmpegAudioPlan(const ProbeInputContext &ctx, const std::shared_ptr<StreamIterator> &iterator)
+    {
+      if (auto p = makeAudioPlanForType<float>(ctx, iterator)) return p;
+      if (auto p = makeAudioPlanForType<int16_t>(ctx, iterator)) return p;
+      if (auto p = makeAudioPlanForType<int32_t>(ctx, iterator)) return p;
+      if (auto p = makeAudioPlanForType<uint8_t>(ctx, iterator)) return p;
+      if (auto p = makeAudioPlanForType<double>(ctx, iterator)) return p;
+      return std::nullopt;
     }
 
     // Try a list of known planar / packed image representations.
@@ -167,7 +290,7 @@ namespace Ravl2::Video
     // Priority kept modest (-2) so that specialised handlers can override if needed.
     [[maybe_unused]] bool g_regFfmpegVideo = inputFormatMap().add(std::make_shared<InputFormatCall>(
       "FFmpeg",
-      "mp4,mov,m4v,avi,mkv,webm,flv,ts,mpg,mpeg",
+      "mp4,mov,m4v,avi,mkv,webm,flv,ts,mpg,mpeg,wav,mp3,m4a,aac,flac,ogg,opus",
       "file",
       -2,
       [](const ProbeInputContext &ctx) -> std::optional<StreamInputPlan>
@@ -205,16 +328,40 @@ namespace Ravl2::Video
         }
         auto container = std::static_pointer_cast<MediaContainer>(openRes.value());
 
-        // Find the first video stream.
+        // Frames asked for: every video and audio stream, in time order, each frame as decoded.
+        if (ctx.mTargetType == typeid(std::shared_ptr<Frame>))
+        {
+          std::vector<std::size_t> streams;
+          for (std::size_t i = 0; i < container->streamCount(); ++i)
+            if (container->streamType(i) == StreamType::Video || container->streamType(i) == StreamType::Audio)
+              streams.push_back(i);
+          if (streams.empty())
+            return std::nullopt;
+          auto iterRes = container->createIterator(streams);
+          if (!iterRes.isSuccess())
+            return std::nullopt;
+          auto stream = std::make_shared<StreamInputCall<std::shared_ptr<Frame>>>(
+            [frames = positionedFrameSource(iterRes.value())](std::streampos &pos) -> std::optional<std::shared_ptr<Frame>> {
+              auto frame = frames(pos);
+              if (!frame)
+                return std::nullopt;
+              return frame;
+            });
+          return StreamInputPlan {stream, {}, 1.0f};
+        }
+
+        // Audio asked for (AudioChunk<T>): the first audio stream. Otherwise the first video stream.
+        const bool wantAudio = isAudioChunkType(ctx.mTargetType);
+        const StreamType wantType = wantAudio ? StreamType::Audio : StreamType::Video;
         std::size_t vIndex = container->streamCount();
         for (std::size_t i = 0; i < container->streamCount(); ++i)
         {
-          if (container->streamType(i) == StreamType::Video) { vIndex = i; break; }
+          if (container->streamType(i) == wantType) { vIndex = i; break; }
         }
         if (vIndex == container->streamCount())
         {
           if (ctx.mVerbose) {
-            SPDLOG_INFO("FFmpeg: no video stream in '{}'", ctx.mFilename);
+            SPDLOG_INFO("FFmpeg: no {} stream in '{}'", wantAudio ? "audio" : "video", ctx.mFilename);
           }
           return std::nullopt; // Not our case.
         }
@@ -230,7 +377,7 @@ namespace Ravl2::Video
         auto iterator = iterRes.value();
 
         // Build plan around iterator & initial frame.
-        auto plan = buildFfmpegVideoPlan(ctx, container, iterator);
+        auto plan = wantAudio ? buildFfmpegAudioPlan(ctx, iterator) : buildFfmpegVideoPlan(ctx, container, iterator);
         if (!plan)
         {
           if (ctx.mVerbose)
@@ -282,12 +429,12 @@ namespace Ravl2::Video
         {
           auto raw = std::make_shared<V4L2RawCapture>(params);
           const bool latest = request.latestOnly;
-          auto makeNextFrame = [raw, latest]() -> std::function<std::shared_ptr<Frame>()> {
-            LatestFrameReader::FrameSourceT source = [raw]() { return raw->next(); };
+          // A live device: positions are ignored.
+          auto makeNextFrame = [raw, latest]() -> detail::PositionedFrameSourceT {
             if (!latest)
-              return source;
-            auto reader = std::make_shared<LatestFrameReader>(std::move(source));
-            return [reader]() { return reader->next(); };
+              return [raw](std::streampos &) { return raw->next(); };
+            auto reader = std::make_shared<LatestFrameReader>(LatestFrameReader::FrameSourceT([raw]() { return raw->next(); }));
+            return [reader](std::streampos &) { return reader->next(); };
           };
           std::optional<StreamInputPlan> plan = raw->dataType() == typeid(Array<uint16_t, 2>)
                                                   ? makePlanFromSource<Array<uint16_t, 2>>(ctx, makeNextFrame)
