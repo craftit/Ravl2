@@ -1,4 +1,4 @@
-# Ravl2 review findings (2026-11-28)
+# Ravl2 review findings (2026-11-28, updated 2026-11-30)
 
 Library-wide review for bugs, gaps and improvements. Line numbers are as of commit 8808ebf.
 Tick items off (`[x]`) as they are fixed, noting the commit. Items marked *(verified)* were
@@ -200,10 +200,11 @@ GL notes: GL-1/GL-2 were checked by build and reading only (no display here).
 - [x] **IMP-11** ImageIO: collapse the six PNG writer lambdas; libjpeg/libpng errors via exceptions or status, no objects across `longjmp`.
 - [x] **IMP-12** Minor: `fromString<bool>` case-insensitivity, `Base64` 0xFF, unlocked global type map with `std::cerr`, `ThreadedQueue::push(const T&&)`, Convolve rounding for integer output, single Sobel implementation, `Sums1d2.hh` missing `#pragma once`. *(Done; `Sums1d2.hh` already had it. The edge detector uses `edgeSobel`. The type map keeps `std::cerr` deliberately: registration runs in global constructors, before the application configures logging; with spdlog those messages were missed in practice.)*
 
-## Pending checks and follow-ups (2026-11-29)
+## Pending checks and follow-ups (2026-11-30)
 
-Work that can't be finished or verified on the development machine (no camera, no display). The hardware checks
-run on frood (the EnkiVision_Frood session: a StreamCam, a D455 and a generic webcam).
+Work that can't be finished or verified on the development machine, dragon (no camera; it has an X display, `:0`,
+where Display can be run and checked with `RAVL2_DISPLAY_SCREENSHOT`, but no mouse or keyboard input can be sent).
+The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D455 and a generic webcam).
 
 - [ ] **D455 checks** for `e8d97cc` (sent to frood, not yet run):
   - (a) Depth scale and depth values against a tape measure.
@@ -214,7 +215,7 @@ run on frood (the EnkiVision_Frood session: a StreamCam, a D455 and a generic we
 - [ ] **Generic webcam failing open** (`fef9e27`): should now fail after one timeout (about 5 s) instead of about 35 s.
 - [ ] **Fisheye check:** calibrate a GoPro with `cv::fisheye` in EnkiVision, save it as `PinholeCameraFisheye`, and compare projected corners with the detected ones.
 - [x] **Sanitizer test run:** add a LeakSanitizer suppression for `libcuda`. *(Done: `test/lsan.supp`, set for every test through `LSAN_OPTIONS`; the ASan+UBSan build passes all 250 tests.)* NVIDIA's `cuInit` leaks 816 bytes when a test opens a second NVDEC decoder, which fails "getFrameById leaves the iterator where it was" every run.
-- [ ] **Audio capture:** designed but not implemented (see `CaptureDevices.md`). Plan: an audio `openDevice` via ALSA/Pulse, a bounded queue that counts overruns, tests with the FFmpeg `lavfi` sine source, then RavlIO audio and a clock shared with video.
+- [ ] **Audio capture:** designed but not implemented (see `CaptureDevices.md`). Plan: an audio `openDevice` via ALSA/Pulse, a bounded queue that counts overruns, tests with the FFmpeg `lavfi` sine source, then a clock shared with video. (RavlIO reads audio from files since `a3cd0a7`: `AudioChunk<T>` with its sample rate and start time, which live audio can use too.)
 - [ ] **Discovery on macOS/Windows:** `listMediaDevices()` is Linux only; elsewhere use `FfmpegMediaContainer::enumerateDevices()`. Merge the two.
 - [ ] **RealSense:**
   - not part of `cmake --install`;
@@ -222,5 +223,10 @@ run on frood (the EnkiVision_Frood session: a StreamCam, a D455 and a generic we
   - the "Inverse Brown Conrady" colour model has no RAVL2 camera.
 - [ ] **Colour on real cameras and files** for `49351e7` (sent to frood, not yet run): (a) StreamCam and the generic webcam read as RGB look right; (b) the same read as `YUV420Image` and converted match (a), and which YCbCr family each camera delivers; (c) an HD/GoPro file read as RGB matches a reference player.
 - [ ] **EnkiVision and IMP-2:** EnkiVision has about ten `inverse()` calls on Affine/Projection/ScaleTranslate (Flecks/GeometryAffine.cc, Reprojection.hh, doFleckMatchBench.cc, several tests). Each needs a decision on what a singular transform means there. Build EnkiVision before moving Foundation's Ravl2 pin past `7c4bd6f`.
+- [ ] **Display input** for `9b10f7e` (untested: no input injection on dragon): typing into ImGui fields (e.g. the
+  Controls panel's scale) on the bgfx path, and the status bar showing the pixel under the mouse.
+- [ ] **EnkiVision and newer breaking changes:** besides IMP-2, `TriMesh::Vertices()` now returns a span (no
+  push_back), ZigZag/DCT packing changed for odd-sum origins, video arrives in the file's YCbCr family (reading
+  `YUV420Image` converts), and the writer's audio rate follows the first chunk without `audio.sampleRate`.
 - [ ] **Native V4L2 backend:** camera controls (exposure, focus, white balance) and a small fixed buffer count. The native reader for raw formats is a start.
 

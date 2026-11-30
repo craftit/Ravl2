@@ -65,12 +65,13 @@ The library is organized into modules under `src/Ravl2/`:
 - **OpenCV**: Interoperability with OpenCV (primary external dependency)
 - **OpenGL**: OpenGL rendering utilities
 - **Optimise**: Optimization algorithms (Bayesian, particle swarm, random search)
-- **Pixel**: Pixel types and colour space handling
+- **Pixel**: Pixel types and colour space handling, planar images (`PixelPlane.hh`), YCbCr families
 - **GoPro**: GPMF metadata (GPS, IMU) from GoPro files (optional, needs gpmf-parser)
 - **Qt**: Qt framework interoperability (optional)
 - **RealSense**: Intel RealSense depth cameras through librealsense2 (optional, built when the SDK is found)
 - **Video**: Video I/O using FFmpeg, frame handling, media containers, live capture (`camera://` URLs, device
-  identity and discovery, native V4L2 raw formats); see `src/Ravl2/Video/CaptureDevices.md`
+  identity and discovery, native V4L2 raw formats), RavlIO reading of images, timestamped images, audio
+  (`AudioChunk`) and frames; see `src/Ravl2/Video/ReadMe.md` and `src/Ravl2/Video/CaptureDevices.md`
 
 Core utilities at `src/Ravl2/`:
 - `Array.hh`, `Array1.hh`: N-dimensional array types (thread-safe reference-counted)
@@ -86,6 +87,18 @@ The Array<T,N> type is fundamental to RAVL2:
 - Views can be reshaped without copying
 - Support common operations: `fill()`, `copy()`, `clip()`, `clamp()`, `view()`, `access()`, `clone()`
 - Image coordinates: origin at top-left, first dimension is vertical (rows), second is horizontal (columns)
+- An array's range can start anywhere, including negative values (a clipped view keeps its parent's coordinates).
+  Index with absolute coordinates (`for(int r : img.range(0))`, `&img[r][img.range(1).min()]`), never from 0, and
+  treat an empty range as nothing to do. `test/test_offset_origins.cc` checks this; add a case for new image code.
+- Eigen vectors (`Point`, `Vector`) aren't zeroed by `{}`: use `::Zero()`.
+
+## Pixels and colour
+
+- RAVL2 "YUV" (`PixelYUV8`, `YUV420Image<C>`, ...) is full range BT.601 YCbCr, as JPEG uses.
+- Video's other encodings have their own types, by `YCbCrFamily` (`BT601`, `BT709`, `BT601Limited`,
+  `BT709Limited`): `PixelYCbCr<C, family>`, `YCbCr420Image<C, family>` (and 422/444). The type says how to convert
+  to RGB; video is delivered in the file's own family without a colour pass (HD: `BT709Limited`).
+  `convertYCbCrFamily` converts between families plane by plane. See `src/Ravl2/Video/ReadMe.md` ("Colour").
 
 ## Key Design Patterns
 
@@ -97,7 +110,8 @@ The Array<T,N> type is fundamental to RAVL2:
 - `view(x)` - Return a view of x that can be reshaped
 - `access(x)` - Return reference with broadcast semantics
 - `clone(x)` - Return deep copy
-- `inverse(x)` - Return inverse (usually std::optional<> for transforms/matrices)
+- `inverse(x)` - Return inverse: `std::optional<>` for anything that can be singular (matrices, Affine,
+  Projection, ScaleTranslate); a plain value for transforms that can't (Translate, Isometry3, unit Quaternion)
 - `fit(&x, y)` - Fit model x to data y
 
 ### Argument Order
@@ -140,6 +154,14 @@ Output parameters come first (e.g., `copy(output, input)`).
 
 ### Testing
 Unit tests in `test/` directory use Catch2. Write concise tests covering required functionality with minimal test cases.
+
+- Test names must not contain `[` or `]` (Catch2 reads them as tags, and CTest discovery merges tests).
+- Static registration: optimisers and sample generators are created by name only if linked; `initOptimise()` (like
+  `initIO()`) pulls them into static builds. `test/test_static_registration.cc` checks it.
+- Display (SDL + bgfx) can be run headless (`RAVL2_HEADLESS=1`), or on a real X display: set
+  `RAVL2_DISPLAY_SCREENSHOT=file.ppm` to save the window ~2 s after start and inspect the image (window grabs with
+  X tools come back black under Vulkan). Vsync is off by default (`RAVL2_DISPLAY_VSYNC=1` turns it on); with it on
+  and no monitor showing the window, rendering stops after the first frame.
 
 ## Dependencies
 

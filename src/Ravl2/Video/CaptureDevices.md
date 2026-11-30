@@ -239,5 +239,7 @@ Audio isn't implemented, but the capture design should leave room for it:
 - **Devices with both** (the StreamCam has a microphone) appear to the OS as separate video and audio devices.
   The plan is one container per device, aligned by timestamp. A combined `MediaContainer` holding both streams
   could come later.
-- **The interface.** A RavlIO stream of images can't carry audio. Audio-visual capture belongs to the Video API
-  (`MediaContainer` and `StreamIterator`), which already supports several streams of different types.
+- **The interface.** RavlIO already reads audio from files as `AudioChunk<T>` (each chunk with its sample rate and
+  start time), and every stream's frames as `std::shared_ptr<Frame>`; an `audio://` handler would plug into the
+  same plans. Audio-visual capture with both streams together belongs to the Video API (`MediaContainer` and
+  `StreamIterator`), which already supports several streams of different types.

@@ -88,6 +88,10 @@ for(int i = 0; i < 1000; ++i) {
 
 **X-axis behavior:** Continues from the last X value (e.g., if last point was at X=10, new points start at X=11).
 
+**Limit:** an appended series keeps at most `maxAppendPoints` points (in the channel's `PlotState`, default
+1,000,000; 0 for no limit). Past that the oldest points are dropped, with one warning, so a long-running stream
+can't use up memory. Use RingBuffer mode for a smaller moving window.
+
 ### Mode: Replace
 
 Clears the existing series and replaces it with new data.
