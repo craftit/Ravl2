@@ -19,7 +19,7 @@ while(true) {
 |---|---|
 | `/dev/video8` | A V4L2 device path (Linux). |
 | `8` | An index. On Linux it means `/dev/video8`. On macOS it is the AVFoundation device index. |
-| *(empty)* | The platform default (`/dev/video0` on Linux, device 0 on macOS). |
+| *(empty)* | The platform default (`/dev/video0` on Linux, device 0 on macOS). On macOS, without a `format`, RAVL2 asks for `nv12` (the cameras' own format; FFmpeg's default, yuv420p, isn't offered). |
 | `/dev/v4l/by-id/usb-046d_Logitech_StreamCam_7FA2D1D5-video-index0` | A udev alias. It is stable across replugging; symlinks are followed. |
 | `serial=7FA2D1D5` | The camera with this USB serial (see [Choosing a camera](#choosing-a-camera)). |
 | `usb=046d:0893` | The camera with this USB vendor:product (`usb=046d` for the vendor alone). |
@@ -111,6 +111,23 @@ where it looked. It gives:
 - playback of recordings: `.bag` files, or `.db3` (rosbag2) files for librealsense built for ROS 2, such as ROS
   Jazzy's.
 
+Notes from a D455:
+- **Two serials.** librealsense names a D4xx by its module serial (`DeviceInfo::serial`, e.g. `234322307775`);
+  its USB nodes, and so `camera://serial=` and `captureIdentityForUrl()`, show the ASIC serial
+  (`DeviceInfo::asicSerial`, e.g. `224223133394`). `Options::serial` accepts either.
+- **Frame sets.** librealsense sends a set whenever any stream has a new frame and fills the others with their
+  previous frames (colour is one sensor; depth and infrared another). `Camera::next()` skips sets with nothing
+  new; `FrameSet::depthRepeated` / `colorRepeated` / `infraredRepeated` mark old frames, and each stream has its
+  own frame number and capture time (`colorTimestamp`, ...). To record, write a stream only when its frame isn't
+  a repeat, at its own time.
+- **Bandwidth.** Colour, depth and both infrared imagers at 1280x720@30 lose frames below librealsense (its own
+  tools do the same); `Options::infraredRight = false` streams the left imager only, and then all streams keep
+  30 fps.
+- **Colour calibration.** The D455 colour camera uses "Inverse Brown Conrady"; `convertCamera()` fits OpenCV's
+  forward model to it (about 0.05 px worst case) and reports the error, so `toCamera()` gives a `PinholeCamera4`.
+- **Recording depth.** Write depth (`Array<uint16_t, 2>`) and infrared losslessly with `FfmpegMediaWriter` (FFV1
+  in .mkv), with the same `timeOrigin` as the colour file; see "Depth and other grey video" in `ReadMe.md`.
+
 Use it for anything that combines depth with colour. The list is Linux only for now; on macOS and Windows use
 `FfmpegMediaContainer::enumerateDevices()`.
 
@@ -187,7 +204,10 @@ The clock depends on the source:
   frame was captured, not when your code received it.
 - **Files:** the frame's presentation time from the start of the stream.
 - **Other platforms:** whatever FFmpeg's device input gives; not yet checked.
-- **RealSense module:** the device's frame time, with its clock named in `FrameSet::timestampDomain`. The common image types are registered (RGB, RGBA, BGR, grey, YUV 4:2:0); call
+- **RealSense module:** the device's frame time, with its clock named in `FrameSet::timestampDomain`; each
+  stream's own time in `colorTimestamp`, `depthTimestamp` and `infraredTimestamp`.
+
+The common image types are registered for `TimedImage` (RGB, RGBA, BGR, grey, 16-bit grey, YUV 4:2:0); call
 `Video::registerTimedImageType<ImageT>()` once for others. The Video API (`FfmpegMediaContainer`,
 `StreamIterator`) gives the same times through `Frame::timestamp()`.
 

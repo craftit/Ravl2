@@ -91,6 +91,8 @@ The Array<T,N> type is fundamental to RAVL2:
   Index with absolute coordinates (`for(int r : img.range(0))`, `&img[r][img.range(1).min()]`), never from 0, and
   treat an empty range as nothing to do. `test/test_offset_origins.cc` checks this; add a case for new image code.
 - Eigen vectors (`Point`, `Vector`) aren't zeroed by `{}`: use `::Zero()`.
+- Allocate array buffers with `detail::makeArrayBuffer<T>(n)` (`Array1.hh`), not `std::make_shared<T[]>`: Apple's
+  libc++ under-allocates the latter, and the helper pads it.
 
 ## Pixels and colour
 
@@ -161,7 +163,10 @@ Unit tests in `test/` directory use Catch2. Write concise tests covering require
 - Display (SDL + bgfx) can be run headless (`RAVL2_HEADLESS=1`), or on a real X display: set
   `RAVL2_DISPLAY_SCREENSHOT=file.ppm` to save the window ~2 s after start and inspect the image (window grabs with
   X tools come back black under Vulkan). Vsync is off by default (`RAVL2_DISPLAY_VSYNC=1` turns it on); with it on
-  and no monitor showing the window, rendering stops after the first frame.
+  and no monitor showing the window, rendering stops after the first frame. The window comes to the front unless
+  `RAVL2_DISPLAY_NO_FOCUS=1`. Programs using `display://` must call `DebugDisplay::initDisplay()`.
+- macOS (Apple clang) checks run in the EnkiVision_Mac session; there, ASan needs
+  `ASAN_OPTIONS=detect_container_overflow=0` (the system libc++ isn't instrumented).
 
 ## Dependencies
 

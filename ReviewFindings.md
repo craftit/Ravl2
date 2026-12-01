@@ -232,10 +232,10 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
     API (USB, host or firmware); with the left IR imager only, all streams are clean at 30/s
     (`Options::infraredRight = false`). Not yet checked: dmesg (no permission on frood), another USB controller.
 - [ ] **Colour on real cameras and files** for `49351e7` (sent to frood, not yet run): (a) StreamCam and the generic webcam read as RGB look right; (b) the same read as `YUV420Image` and converted match (a), and which YCbCr family each camera delivers; (c) an HD/GoPro file read as RGB matches a reference player.
-- [ ] **EnkiVision and IMP-2:** EnkiVision has about ten `inverse()` calls on Affine/Projection/ScaleTranslate (Flecks/GeometryAffine.cc, Reprojection.hh, doFleckMatchBench.cc, several tests). Each needs a decision on what a singular transform means there. Build EnkiVision before moving Foundation's Ravl2 pin past `7c4bd6f`.
+- [x] **EnkiVision and IMP-2:** *(Done: Foundation `767cd47` and EnkiVision `b73a0f53` pin Ravl2 `a6a7fad`; EnkiVision 405/405 and Foundation 114/114 on dragon, and the Mac on the same pins.)* EnkiVision has about ten `inverse()` calls on Affine/Projection/ScaleTranslate (Flecks/GeometryAffine.cc, Reprojection.hh, doFleckMatchBench.cc, several tests). Each needs a decision on what a singular transform means there. Build EnkiVision before moving Foundation's Ravl2 pin past `7c4bd6f`.
 - [ ] **Display input** for `9b10f7e` (untested: no input injection on dragon): typing into ImGui fields (e.g. the
   Controls panel's scale) on the bgfx path, and the status bar showing the pixel under the mouse.
-- [ ] **EnkiVision and newer breaking changes:** besides IMP-2, `TriMesh::Vertices()` now returns a span (no
+- [x] **EnkiVision and newer breaking changes:** *(Done with the pin move to `a6a7fad`; no EnkiVision source changes were needed.)* besides IMP-2, `TriMesh::Vertices()` now returns a span (no
   push_back), ZigZag/DCT packing changed for odd-sum origins, video arrives in the file's YCbCr family (reading
   `YUV420Image` converts), and the writer's audio rate follows the first chunk without `audio.sampleRate`.
 - [x] **libc++ `make_shared<T[]>` under-allocation** (`d2d3018`): verified on the Mac (Apple clang 21, libc++ 22.1.6)
@@ -252,5 +252,11 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
     `-Wunused-private-field` in `V4L2RawCapture.hh` (Linux-only members not guarded on macOS);
   - `test/test_opencv.cc` lines 63 and 102 don't compile against OpenCV 5.1 (`cv::Mat_<double>(3,3) << ...`);
   - bgfx's shaderc aborts under ASan (stack overflow in its bundled preprocessor): build shaderc without sanitizers.
+- [ ] **macOS display and camera** (EnkiVision_Mac):
+  - [x] Metal screenshots had red and blue swapped (`29d7056`; confirmed on the Mac).
+  - [ ] The display window opened behind the terminal: it now comes to the front (`RAVL2_DISPLAY_NO_FOCUS=1` to
+    opt out). To confirm on the Mac.
+  - [ ] `camera://0` without a format printed FFmpeg's yuv420p warning: it now asks for `nv12`. To confirm on the
+    Mac.
 - [ ] **Native V4L2 backend:** camera controls (exposure, focus, white balance) and a small fixed buffer count. The native reader for raw formats is a start.
 

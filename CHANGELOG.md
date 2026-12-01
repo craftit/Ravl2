@@ -211,6 +211,16 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- Arrays on macOS (Apple's libc++): `std::make_shared<T[]>(n)` allocates up to 7 bytes too few when
+  `n * sizeof(T)` isn't a multiple of 8, so writing the last pixels of odd-sized RGB8/uint16 images corrupted the
+  heap. Array buffers are padded on libc++ (`detail::makeArrayBuffer`).
+- Display shaders are rebuilt when `shaderc` is; bgfx's tools (shaderc and its bundled compilers) build without
+  warnings, and without sanitizers in sanitizer builds (fcpp overflowed a stack buffer under ASan).
+- macOS: the display window comes to the front with the focus (a program started from a terminal opened it
+  behind the terminal); `RAVL2_DISPLAY_NO_FOCUS=1` leaves it in the background. Screenshots under Metal had red and
+  blue swapped.
+- macOS: `camera://` without a `format` asks for `nv12`, the cameras' own format; FFmpeg's default (yuv420p) isn't
+  offered by Mac cameras, so every open printed a warning before it fell back.
 - `warpSubsample` (`WarpScale.hh`) read one pixel past the end of a source row (on the last row, past the end of
   the image's buffer) when a result pixel ended exactly on the image's edge. The value wasn't used, but the read
   could fault; found by ASan on macOS.
