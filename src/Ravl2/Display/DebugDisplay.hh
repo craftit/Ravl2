@@ -15,6 +15,8 @@ namespace Ravl2::DebugDisplay
   //   RAVL2_DISPLAY_VSYNC=1      wait for the monitor's vertical blank when presenting (default off: the display
   //                              paces itself at ~30 fps, and with vsync it stops updating when no monitor shows it)
   //   RAVL2_DISPLAY_SCREENSHOT=f save the window to 'f' (PPM) about 2 seconds after the display starts
+  //   RAVL2_DISPLAY_NO_FOCUS=1   open the window without raising it or taking the focus (by default it comes to
+  //                              the front, which on macOS also makes the program the active application)
 
   //! Initialise the display subsystem. Must be called on the main thread, before the display is used.
   //! On macOS, this initialises SDL which must happen on the main thread. It also links the display:// format

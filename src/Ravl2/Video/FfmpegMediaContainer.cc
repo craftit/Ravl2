@@ -267,7 +267,6 @@ namespace Ravl2::Video
 #endif
 
     // Set pixel format if specified
-    // Note: On macOS, AVFoundation will automatically select a compatible format if not specified
     if (!params.pixelFormat.empty())
     {
 #ifdef __linux__
@@ -278,6 +277,15 @@ namespace Ravl2::Video
       av_dict_set(&options, "pixel_format", params.pixelFormat.c_str(), 0);
 #endif
     }
+#ifdef __APPLE__
+    else
+    {
+      // FFmpeg's avfoundation input defaults to yuv420p, which Mac cameras don't offer, so it warned on every
+      // open before falling back to another format. Ask for nv12, the cameras' own format (FFmpeg still falls
+      // back if a device lacks it).
+      av_dict_set(&options, "pixel_format", "nv12", 0);
+    }
+#endif
 
 #ifdef __APPLE__
     // macOS-specific options for better device initialization

@@ -231,6 +231,7 @@ namespace
 #ifdef __APPLE__
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <pthread.h>
 #endif
 
 namespace Ravl2::DebugDisplay
@@ -422,6 +423,24 @@ namespace Ravl2::DebugDisplay
     }
 #endif
 
+    //! Raise a new window and give it the focus, unless RAVL2_DISPLAY_NO_FOCUS=1. On macOS a program started from
+    //! a terminal isn't made the active application, so its window opened behind the terminal; activate it (from
+    //! the main thread, where AppKit allows it, which is where the display runs under RAVL2_MAIN).
+    void bringToFront(SDL_Window *window)
+    {
+      const char *noFocus = std::getenv("RAVL2_DISPLAY_NO_FOCUS");
+      if(noFocus != nullptr && noFocus[0] == '1')
+        return;
+#ifdef __APPLE__
+      if(pthread_main_np() != 0) {
+        id app = reinterpret_cast<id (*)(Class, SEL)>(objc_msgSend)(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
+        if(app != nullptr)
+          reinterpret_cast<void (*)(id, SEL, BOOL)>(objc_msgSend)(app, sel_registerName("activateIgnoringOtherApps:"), YES);
+      }
+#endif
+      SDL_RaiseWindow(window);
+    }
+
     struct SdlApp {
       bool init()
       {
@@ -445,6 +464,7 @@ namespace Ravl2::DebugDisplay
           SPDLOG_ERROR("DebugDisplay: SDL_CreateWindow failed: {}", SDL_GetError());
           return false;
         }
+        bringToFront(g_window);
 
         // Determine initial window size
         int winW = 0, winH = 0;
