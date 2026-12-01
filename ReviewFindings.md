@@ -252,11 +252,11 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
     `-Wunused-private-field` in `V4L2RawCapture.hh` (Linux-only members not guarded on macOS);
   - `test/test_opencv.cc` lines 63 and 102 don't compile against OpenCV 5.1 (`cv::Mat_<double>(3,3) << ...`);
   - bgfx's shaderc aborts under ASan (stack overflow in its bundled preprocessor): build shaderc without sanitizers.
-- [ ] **macOS display and camera** (EnkiVision_Mac):
+- [x] **macOS display and camera** (EnkiVision_Mac):
   - [x] Metal screenshots had red and blue swapped (`29d7056`; confirmed on the Mac).
-  - [ ] The display window opened behind the terminal: it now comes to the front (`RAVL2_DISPLAY_NO_FOCUS=1` to
-    opt out). To confirm on the Mac.
-  - [ ] `camera://0` without a format printed FFmpeg's yuv420p warning: it now asks for `nv12`. To confirm on the
-    Mac.
+  - [x] The display window opened behind the terminal: it now comes to the front (`RAVL2_DISPLAY_NO_FOCUS=1` to
+    opt out). (`b584c73`; confirmed on the Mac.)
+  - [x] `camera://0` without a format printed FFmpeg's yuv420p warning: it now asks for `nv12`. (`b584c73`;
+    confirmed on the Mac.)
 - [ ] **Native V4L2 backend:** camera controls (exposure, focus, white balance) and a small fixed buffer count. The native reader for raw formats is a start.
 
