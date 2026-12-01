@@ -6,6 +6,7 @@
 #include "Ravl2/Video/FfmpegMultiStreamIterator.hh"
 #include "Ravl2/Video/CaptureDevice.hh"
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -960,23 +961,58 @@ namespace Ravl2::Video
     return m_metadata;
   }
 
+  namespace
+  {
+    //! A metadata entry by key, ignoring case as FFmpeg's av_dict_get does: Matroska stores tag names in upper case
+    //! (a "camera_serial" tag reads back as "CAMERA_SERIAL").
+    const std::string *findMetadata(const std::map<std::string, std::string> &metadata, const std::string &key)
+    {
+      if (auto it = metadata.find(key); it != metadata.end())
+        return &it->second;
+      for (const auto &[name, value] : metadata)
+        if (name.size() == key.size()
+            && std::equal(name.begin(), name.end(), key.begin(), [](char a, char b) {
+                 return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+               }))
+          return &value;
+      return nullptr;
+    }
+  }
+
   std::string FfmpegMediaContainer::metadata(const std::string&key) const
   {
     std::shared_lock lock(m_mutex);
-
-    auto it = m_metadata.find(key);
-    if (it != m_metadata.end())
-    {
-      return it->second;
-    }
-
-    return "";
+    const std::string *value = findMetadata(m_metadata, key);
+    return value != nullptr ? *value : std::string();
   }
 
   bool FfmpegMediaContainer::hasMetadata(const std::string&key) const
   {
     std::shared_lock lock(m_mutex);
-    return m_metadata.find(key) != m_metadata.end();
+    return findMetadata(m_metadata, key) != nullptr;
+  }
+
+  std::vector<FfmpegMediaContainer::Attachment> FfmpegMediaContainer::attachments() const
+  {
+    std::vector<Attachment> result;
+    if (!m_formatContext)
+      return result;
+    for (unsigned int i = 0; i < m_formatContext->nb_streams; ++i)
+    {
+      const AVStream* stream = m_formatContext->streams[i];
+      if (!stream || stream->codecpar->codec_type != AVMEDIA_TYPE_ATTACHMENT)
+        continue;
+      Attachment attachment;
+      if (const AVDictionaryEntry* name = av_dict_get(stream->metadata, "filename", nullptr, 0))
+        attachment.name = name->value;
+      if (const AVDictionaryEntry* mime = av_dict_get(stream->metadata, "mimetype", nullptr, 0))
+        attachment.mimeType = mime->value;
+      if (stream->codecpar->extradata != nullptr && stream->codecpar->extradata_size > 0)
+        attachment.data.assign(reinterpret_cast<const char*>(stream->codecpar->extradata),
+                               static_cast<std::size_t>(stream->codecpar->extradata_size));
+      result.push_back(std::move(attachment));
+    }
+    return result;
   }
 
   void FfmpegMediaContainer::extractMetadata()

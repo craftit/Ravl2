@@ -119,11 +119,22 @@ namespace Ravl2::Video
     //! Get global container metadata
     [[nodiscard]] std::map<std::string, std::string> metadata() const override;
 
-    //! Get specific metadata value
+    //! Get specific metadata value; the key's case is ignored (Matroska stores tag names in upper case). Stream
+    //! tags are "stream_<index>_<tag>".
     [[nodiscard]] std::string metadata(const std::string&key) const override;
 
-    //! Check if a specific metadata key exists
+    //! Check if a specific metadata key exists (ignoring case)
     [[nodiscard]] bool hasMetadata(const std::string&key) const override;
+
+    //! A file stored in the container (Matroska attachments, e.g. a recording's sidecar JSON).
+    struct Attachment {
+      std::string name;     //!< its filename tag
+      std::string mimeType; //!< its mimetype tag
+      std::string data;     //!< its bytes
+    };
+
+    //! The container's attachments (FfmpegMediaWriter's "attachments" option writes them).
+    [[nodiscard]] std::vector<Attachment> attachments() const;
 
   private:
     //! Initialise FFmpeg library (called once)

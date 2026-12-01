@@ -682,4 +682,72 @@ namespace Ravl2::Video
     std::filesystem::remove(depthPath);
     std::filesystem::remove(irPath);
   }
+
+  TEST_CASE("Recordings carry their metadata and sidecar", "[Video][IO]")
+  {
+    initIO();
+    // A sidecar of a few kB, as a recorder would store beside the clip.
+    nlohmann::json sidecar {{"camera", "Intel RealSense D455"}, {"serial", "234322307775"}};
+    for(int i = 0; i < 200; ++i)
+      sidecar["frames"].push_back({{"index", i}, {"time_us", 1000000 + i * 33333}});
+    const nlohmann::json tags {{"creation_time", "2026-12-01T10:00:00.000000Z"},
+                               {"title", "clip-0001"},
+                               {"comment", "test recording"},
+                               {"camera", "Logitech StreamCam"},
+                               {"camera_serial", "7FA2D1D5"},
+                               {"source_url", "camera://serial=7FA2D1D5"}};
+    auto writeClip = [](const std::filesystem::path &path, const nlohmann::json &options) {
+      auto writer = FfmpegMediaWriter::open(path.string(), options);
+      REQUIRE(writer.isSuccess());
+      for(int i = 0; i < 3; ++i)
+        REQUIRE(writer.value()->writeVideo(makeImage(32, 16, i)));
+      REQUIRE(writer.value()->close());
+    };
+    SECTION("Matroska: tags, stream tags and an attachment")
+    {
+      const auto path = temporaryVideoPath(".mkv");
+      writeClip(path, {{"codec", "ffv1"},
+                       {"metadata", tags},
+                       {"videoMetadata", {{"title", "depth"}, {"depth_scale_m", 0.001}}},
+                       {"attachments", {{{"name", "sidecar.json"}, {"mimeType", "application/json"}, {"data", sidecar.dump()}}}}});
+      auto container = FfmpegMediaContainer::openFile(path.string()).value();
+      auto ffmpeg = std::dynamic_pointer_cast<FfmpegMediaContainer>(container);
+      REQUIRE(ffmpeg);
+      CHECK(container->metadata("title") == "clip-0001");
+      CHECK(container->metadata("camera_serial") == "7FA2D1D5");
+      CHECK(container->metadata("source_url") == "camera://serial=7FA2D1D5");
+      CHECK(container->metadata("stream_0_title") == "depth");
+      CHECK(container->metadata("stream_0_depth_scale_m") == "0.001");
+      const auto attachments = ffmpeg->attachments();
+      REQUIRE(attachments.size() == 1);
+      CHECK(attachments[0].name == "sidecar.json");
+      CHECK(attachments[0].mimeType == "application/json");
+      CHECK(nlohmann::json::parse(attachments[0].data) == sidecar);
+      // The attachment doesn't get in the way of reading the video.
+      auto stream = openInputStream<Array<PixelRGB8, 2>>(path.string(), defaultLoadFormatHint(false));
+      REQUIRE(stream.valid());
+      int frames = 0;
+      for(const auto &image : stream) {
+        CHECK(image.range() == IndexRange<2>({16, 32}));
+        ++frames;
+      }
+      CHECK(frames == 3);
+      std::filesystem::remove(path);
+    }
+    SECTION("MP4 keeps custom tags, including a large one; attachments need Matroska")
+    {
+      const auto path = temporaryVideoPath(".mp4");
+      nlohmann::json mp4Tags = tags;
+      mp4Tags["sidecar"] = sidecar.dump();
+      writeClip(path, {{"codec", "mpeg4"}, {"metadata", mp4Tags}});
+      auto container = FfmpegMediaContainer::openFile(path.string()).value();
+      CHECK(container->metadata("title") == "clip-0001");
+      CHECK(container->metadata("camera_serial") == "7FA2D1D5");
+      CHECK(container->metadata("creation_time").starts_with("2026-12-01T10:00:00"));
+      CHECK(nlohmann::json::parse(container->metadata("sidecar")) == sidecar);
+      std::filesystem::remove(path);
+      CHECK_FALSE(FfmpegMediaWriter::open(path.string(), {{"attachments", {{{"name", "a.json"}, {"data", "{}"}}}}}).isSuccess());
+      std::filesystem::remove(path);
+    }
+  }
 } // namespace Ravl2::Video

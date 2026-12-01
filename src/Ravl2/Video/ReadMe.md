@@ -141,6 +141,25 @@ read back with matching timestamps. Plain image streams use the configured fixed
 frame rate. Matroska (.mkv) stores times in milliseconds; .mp4 and .nut keep
 finer times.
 
+### Metadata and attachments
+
+A recording can describe itself, so it says what it is without its sidecar:
+- `metadata`: tags for the file, as an object of strings (other values are stored as JSON text), e.g.
+  `{"creation_time": "2026-12-01T10:00:00Z", "title": "clip-0001", "camera_serial": "7FA2D1D5"}`.
+- `videoMetadata`, `audioMetadata`: tags for the video or audio stream, e.g. `{"title": "depth",
+  "depth_scale_m": 0.001}`. Matroska keeps any stream tag; MP4 keeps few.
+- `attachments` (Matroska only): files stored in the container, e.g.
+  `[{"name": "sidecar.json", "mimeType": "application/json", "data": "<the JSON>"}]`.
+- `muxerOptions`: options for FFmpeg's muxer (`avformat_write_header`), e.g. `{"movflags": "+faststart"}`.
+
+MP4 stores tags other than the standard ones (title, comment, creation_time, ...) only with
+`movflags=use_metadata_tags`, which the writer adds whenever tags are given; a tag of a few kB (a whole sidecar)
+is fine. In Matroska, put a sidecar in as an attachment.
+
+Reading back: `FfmpegMediaContainer::metadata(key)` gives a file tag, and `metadata("stream_<n>_<tag>")` a stream
+tag; keys are matched ignoring case, as Matroska stores tag names in upper case. `attachments()` gives the
+attached files. `ffprobe -show_entries format_tags:stream_tags` shows the tags too.
+
 ### Depth and other grey video
 
 `writeVideo(Array<uint16_t, 2>)` (e.g. depth in mm) and `writeVideo(Array<uint8_t, 2>)` (e.g. IR) write
@@ -160,7 +179,8 @@ for(const auto &frame : openInputStream<Video::TimedImage<Array<uint16_t, 2>>>("
 The writer has one video stream: colour and depth go in separate files with the same `timeOrigin`.
 
 The JSON format hint accepts `fps`, `codec`, `crf`, `bitrate`, `preset`, `gop`,
-`pixelFormat`, `timeOrigin`, `colourMatrix` (`"bt601"` or `"bt709"`: the YCbCr matrix written; by default the
+`pixelFormat`, `timeOrigin`, `metadata`, `videoMetadata`, `audioMetadata`, `attachments`, `muxerOptions`,
+`colourMatrix` (`"bt601"` or `"bt709"`: the YCbCr matrix written; by default the
 matrix of the first frame if it's a YCbCr image, else BT.601), and `hwAccel` (`"none"` by default, or `"auto"` to try FFmpeg's
 VideoToolbox, NVENC, QSV, or AMF encoders before falling back to software). Set
 `audio` to `true` or to an object containing `codec`, `sampleRate`, `channels`,

@@ -255,6 +255,22 @@ namespace Ravl2::Video
       return pixels;
     }
 
+    //! Copy a JSON object of tags into an FFmpeg dictionary: strings as they are, other values as JSON text.
+    bool setMetadata(AVDictionary *&dict, const nlohmann::json &tags, std::string_view option)
+    {
+      if(tags.is_null())
+        return true;
+      if(!tags.is_object()) {
+        SPDLOG_ERROR("FFmpeg writer option '{}' must be an object of tags", option);
+        return false;
+      }
+      for(const auto &[key, value] : tags.items()) {
+        const std::string text = value.is_string() ? value.get<std::string>() : value.dump();
+        av_dict_set(&dict, key.c_str(), text.c_str(), 0);
+      }
+      return true;
+    }
+
     std::vector<uint8_t> planePixels(const Array<uint8_t, 2> &plane)
     {
       const auto range = plane.range();
@@ -319,10 +335,13 @@ namespace Ravl2::Video
     bool hasMediaStart = false;
     bool headerWritten = false;
     bool closed = false;
+    AVDictionary *muxerOptions = nullptr;              //!< "muxerOptions", for avformat_write_header
+    nlohmann::json audioMetadata;                      //!< "audioMetadata", for the audio stream when it's made
 
     ~Impl()
     {
       // Codec, frame, scaler, resampler, FIFO and packets are released by their smart pointers.
+      av_dict_free(&muxerOptions);
       if(format) {
         if(format->pb && !(format->oformat->flags & AVFMT_NOFILE))
           avio_closep(&format->pb);
@@ -407,11 +426,14 @@ namespace Ravl2::Video
     {
       if(impl.headerWritten || !impl.videoInitialized || (impl.audioExpected && !impl.audioInitialized))
         return true;
-      const int result = avformat_write_header(impl.format, nullptr);
+      const int result = avformat_write_header(impl.format, &impl.muxerOptions);
       if(result < 0) {
         SPDLOG_ERROR("FFmpeg could not write the header for '{}': {}", impl.path, ffmpegError(result));
         return false;
       }
+      // avformat_write_header leaves the options it didn't use.
+      for(const AVDictionaryEntry *unused = nullptr; (unused = av_dict_get(impl.muxerOptions, "", unused, AV_DICT_IGNORE_SUFFIX));)
+        SPDLOG_WARN("FFmpeg muxer for '{}' didn't use option {}={}", impl.path, unused->key, unused->value);
       impl.headerWritten = true;
       // Queued packets are released whether or not they were written.
       bool ok = true;
@@ -660,6 +682,8 @@ namespace Ravl2::Video
         return false;
       }
       impl.audioStream->time_base = impl.audioCodec->time_base;
+      if(!setMetadata(impl.audioStream->metadata, impl.audioMetadata, "audioMetadata"))
+        return false;
       result = avcodec_parameters_from_context(impl.audioStream->codecpar, impl.audioCodec.get());
       if(result < 0) {
         SPDLOG_ERROR("FFmpeg could not copy audio stream parameters: {}", ffmpegError(result));
@@ -676,6 +700,71 @@ namespace Ravl2::Video
       impl.audioInitialized = true;
       impl.audioExpected = true;
       return writeHeaderIfReady(impl);
+    }
+
+    //! True for the MP4/QuickTime muxers, which write only standard tags unless told to write the others.
+    bool isMovFamily(const AVOutputFormat *format)
+    {
+      const std::string_view name = format->name;
+      return name.find("mp4") != std::string_view::npos || name.find("mov") != std::string_view::npos
+             || name.find("ipod") != std::string_view::npos || name.find("3gp") != std::string_view::npos;
+    }
+
+    //! The "metadata", "videoMetadata", "audioMetadata", "attachments" and "muxerOptions" options.
+    bool applyContainerOptions(FfmpegMediaWriter::Impl &impl)
+    {
+      const nlohmann::json &options = impl.options;
+      const nlohmann::json none;
+      const auto get = [&](const char *key) -> const nlohmann::json & { return options.contains(key) ? options.at(key) : none; };
+      if(!setMetadata(impl.format->metadata, get("metadata"), "metadata")
+         || !setMetadata(impl.videoStream->metadata, get("videoMetadata"), "videoMetadata"))
+        return false;
+      impl.audioMetadata = get("audioMetadata");
+      if(!setMetadata(impl.muxerOptions, get("muxerOptions"), "muxerOptions"))
+        return false;
+      // MP4 keeps tags other than the standard ones (title, comment, creation_time, ...) only with this flag.
+      const bool anyTags = get("metadata").is_object() || get("videoMetadata").is_object() || get("audioMetadata").is_object();
+      if(anyTags && isMovFamily(impl.format->oformat)) {
+        const AVDictionaryEntry *flags = av_dict_get(impl.muxerOptions, "movflags", nullptr, 0);
+        const std::string current = flags != nullptr ? flags->value : "";
+        if(current.find("use_metadata_tags") == std::string::npos)
+          av_dict_set(&impl.muxerOptions, "movflags", (current + "+use_metadata_tags").c_str(), 0);
+      }
+      // Files stored in the container (Matroska only), e.g. a recording's sidecar JSON:
+      // [{"name": "sidecar.json", "mimeType": "application/json", "data": "..."}].
+      const nlohmann::json &attachments = get("attachments");
+      if(attachments.is_null())
+        return true;
+      if(!attachments.is_array()) {
+        SPDLOG_ERROR("FFmpeg writer option 'attachments' must be an array");
+        return false;
+      }
+      if(std::string_view(impl.format->oformat->name) != "matroska") {
+        SPDLOG_ERROR("Attachments need a Matroska (.mkv) file; '{}' is {}", impl.path, impl.format->oformat->name);
+        return false;
+      }
+      for(const auto &attachment : attachments) {
+        const std::string name = attachment.value("name", std::string());
+        const std::string mimeType = attachment.value("mimeType", std::string("application/octet-stream"));
+        const nlohmann::json &dataJson = attachment.contains("data") ? attachment.at("data") : none;
+        const std::string data = dataJson.is_string() ? dataJson.get<std::string>() : dataJson.dump();
+        if(name.empty() || dataJson.is_null()) {
+          SPDLOG_ERROR("An attachment needs a 'name' and 'data'");
+          return false;
+        }
+        AVStream *stream = avformat_new_stream(impl.format, nullptr);
+        if(!stream)
+          return false;
+        stream->codecpar->codec_type = AVMEDIA_TYPE_ATTACHMENT;
+        stream->codecpar->extradata = static_cast<uint8_t *>(av_mallocz(data.size() + AV_INPUT_BUFFER_PADDING_SIZE));
+        if(!stream->codecpar->extradata)
+          return false;
+        std::memcpy(stream->codecpar->extradata, data.data(), data.size());
+        stream->codecpar->extradata_size = static_cast<int>(data.size());
+        av_dict_set(&stream->metadata, "filename", name.c_str(), 0);
+        av_dict_set(&stream->metadata, "mimetype", mimeType.c_str(), 0);
+      }
+      return true;
     }
 
     int64_t videoPts(FfmpegMediaWriter::Impl &impl, std::optional<MediaTime> timestamp)
@@ -843,6 +932,8 @@ namespace Ravl2::Video
       SPDLOG_ERROR("FFmpeg could not create a video stream for '{}'", path);
       return VideoResult<std::shared_ptr<FfmpegMediaWriter>>(VideoErrorCode::ResourceAllocationError);
     }
+    if(!applyContainerOptions(*impl))
+      return VideoResult<std::shared_ptr<FfmpegMediaWriter>>(VideoErrorCode::InvalidArgument);
     if(!(impl->format->oformat->flags & AVFMT_NOFILE)) {
       result = avio_open(&impl->format->pb, path.c_str(), AVIO_FLAG_WRITE);
       if(result < 0) {

@@ -27,8 +27,9 @@ namespace Ravl2::Video
     struct Impl;
     //! Open a media file writer. Video dimensions are determined from the first frame.
     //! @param path Output file path.
-    //! @param options JSON options including fps, codec, crf, preset, pixelFormat, audio, hwAccel and timeOrigin
-    //!   (see Video/ReadMe.md).
+    //! @param options JSON options including fps, codec, crf, preset, pixelFormat, audio, hwAccel, timeOrigin,
+    //!   metadata / videoMetadata / audioMetadata (tags), attachments (Matroska) and muxerOptions (see
+    //!   Video/ReadMe.md).
     //! @return A writer on success, or a video error code.
     [[nodiscard]] static VideoResult<std::shared_ptr<FfmpegMediaWriter>> open(const std::string &path,
                                                                                const nlohmann::json &options = nlohmann::json::object());

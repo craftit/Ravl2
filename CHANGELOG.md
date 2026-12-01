@@ -362,6 +362,10 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- The video writer stores metadata: file tags (`metadata`), stream tags (`videoMetadata`, `audioMetadata`),
+  Matroska attachments (`attachments`, e.g. a recording's sidecar JSON) and muxer options (`muxerOptions`); MP4 gets
+  `movflags=use_metadata_tags` so custom tags survive. `FfmpegMediaContainer::attachments()` reads attachments back,
+  and `metadata(key)` ignores the key's case (Matroska upper-cases tag names).
 - RealSense: cameras open by either serial (librealsense's, or the ASIC/USB one `camera://serial=` uses);
   `DeviceInfo` has `asicSerial` and `physicalPort`. `convertCamera()` fits "Inverse Brown Conrady" intrinsics
   (D455 colour) with a `PinholeCamera4`, reporting the fit error, so `toCamera()` gives a camera for them.
