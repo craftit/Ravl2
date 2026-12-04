@@ -37,6 +37,7 @@ namespace Ravl2
     // Allocate region labels.
     mPixs = Array<uint32_t, 2>(imgRect);
     fill(mPixs, 0);
+    mLabelsClear = true;
     mOrigin = &(mPixs[rect.min()]);
     mStride = mPixs.stride(0);
 
@@ -141,6 +142,20 @@ namespace Ravl2
     auto edgeWrite = mEdgeLevelStart;
     for(const auto &edge : mEdgeScratch)
       mEdgePixels[edgeWrite[size_t(edge.mLevel)]++] = edge.mOffset;
+  }
+
+  void SegmentExtremaBase::clearRoiLabels(const IndexRange<2> &imageRange, const IndexRangeSet<2> &roi)
+  {
+    for(auto rit : roi) {
+      IndexRange<2> rng = rit;
+      if(!rng.clipBy(imageRange) || rng.empty())
+        continue;
+      for(int row = rng.min(0); row <= rng.max(0); ++row) {
+        for(int col = rng.min(1); col <= rng.max(1); ++col)
+          mPixs[toIndex(row, col)] = 0;
+      }
+    }
+    mLabelsClear = true;
   }
 
   //: Find matching label.

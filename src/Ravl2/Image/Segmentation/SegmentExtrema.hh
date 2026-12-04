@@ -306,6 +306,7 @@ namespace Ravl2
     uint32_t findLabel(uint32_t *lab);
     void preparePixelOrder();
     void prepareEdgePixels();
+    void clearRoiLabels(const IndexRange<2> &imageRange, const IndexRangeSet<2> &roi);
 
     //! Image-edge pixel offset and its intensity level.
     struct EdgePixel
@@ -315,6 +316,7 @@ namespace Ravl2
     };
 
     Array<uint32_t, 2> mPixs;
+    bool mLabelsClear = false;
     std::vector<uint32_t> mParent;
     std::vector<uint32_t> mSortedPixels;
     std::vector<uint32_t> mLevelStart;
@@ -421,9 +423,10 @@ namespace Ravl2
       return growRegionMask(img);
     }
 
-    //! Apply operation to the union of the specified regions of interest.
-    //! Overlapping rectangles are counted once. With border rejection enabled, regions touching
-    //! the ROI boundary are rejected. The returned boundaries are not ordered.
+    //! Apply operation to the specified non-overlapping regions of interest.
+    //! With border rejection enabled, regions touching the ROI boundary are rejected.
+    //! The returned boundaries are not ordered.
+    //! @throws std::invalid_argument if clipped ROI rectangles overlap.
     std::vector<Boundary> apply(const Array<PixelT, 2> &img, const IndexRangeSet<2> &roi)
     {
       if(img.range().empty())
@@ -431,17 +434,21 @@ namespace Ravl2
       sortPixels(img, roi);
       if(mValueRange.empty())
         return {};
+      mLabelsClear = false;
       GenerateRegions();
+      clearRoiLabels(img.range(), roi);
       if(mLabelAlloc == 0)
         return {};
       thresholds();
+      if(mRejectBorderRegions)
+        return growRegionBoundary(img);
       const auto roiImage = makeRoiImage(img, roi);
       return growRegionBoundary(roiImage);
     }
 
-    //! Apply operation to the union of the specified regions of interest and generate masks.
-    //! Overlapping rectangles are counted once. With border rejection enabled, regions touching
-    //! the ROI boundary are rejected.
+    //! Apply operation to the specified non-overlapping regions of interest and generate masks.
+    //! With border rejection enabled, regions touching the ROI boundary are rejected.
+    //! @throws std::invalid_argument if clipped ROI rectangles overlap.
     std::vector<Array<int, 2>> applyMask(const Array<PixelT, 2> &img, const IndexRangeSet<2> &roi)
     {
       if(img.range().empty())
@@ -449,10 +456,14 @@ namespace Ravl2
       sortPixels(img, roi);
       if(mValueRange.empty())
         return {};
+      mLabelsClear = false;
       GenerateRegions();
+      clearRoiLabels(img.range(), roi);
       if(mLabelAlloc == 0)
         return {};
       thresholds();
+      if(mRejectBorderRegions)
+        return growRegionMask(img);
       const auto roiImage = makeRoiImage(img, roi);
       return growRegionMask(roiImage);
     }
@@ -463,6 +474,7 @@ namespace Ravl2
     bool sortPixels(const Array<PixelT, 2> &nimg);
 
     //! Sort pixels in the specified regions of interest.
+    //! @throws std::invalid_argument if clipped ROI rectangles overlap.
     bool sortPixels(const Array<PixelT, 2> &img, const IndexRangeSet<2> &roi);
 
     //! Make a local image containing only the ROI pixels and a one-pixel exterior fence.
@@ -538,6 +550,7 @@ namespace Ravl2
         addEdgePixel(rows.max(), col);
     }
     prepareEdgePixels();
+    mLabelsClear = !mValueRange.empty();
     return true;
   }
 
@@ -549,21 +562,34 @@ namespace Ravl2
     mLevelStart.assign(size_t(mLimitMaxValue + 2), 0);
     mEdgeScratch.clear();
     mPerimeterExact = true;
-    fill(clipUnsafe(mPixs, img.range()), 0);
 
-    // Mark unique ROI pixels and count the levels considered by the region scan.
-    mValueRange = IndexRange<1>::mostEmpty();
-    size_t roiArea = 0;
+    std::vector<IndexRange<2>> roiRanges;
     for(auto rit : roi) {
       IndexRange<2> rng = rit;
       if(!rng.clipBy(img.range()) || rng.empty())
         continue;
+      for(const auto &previous : roiRanges) {
+        if(rng.min(0) <= previous.max(0) && previous.min(0) <= rng.max(0)
+           && rng.min(1) <= previous.max(1) && previous.min(1) <= rng.max(1))
+          throw std::invalid_argument("SegmentExtrema: ROI rectangles must not overlap");
+      }
+      roiRanges.push_back(rng);
+    }
+
+    if(!mLabelsClear) {
+      fill(clipUnsafe(mPixs, img.range()), 0);
+      mLabelsClear = true;
+    }
+
+    // Mark ROI pixels and count the levels considered by the region scan.
+    mValueRange = IndexRange<1>::mostEmpty();
+    size_t roiArea = 0;
+    mLabelsClear = false;
+    for(const auto &rng : roiRanges) {
       for(int row = rng.min(0); row <= rng.max(0); ++row) {
         for(int col = rng.min(1); col <= rng.max(1); ++col) {
           const auto index = toIndex(row, col);
           auto &mark = mPixs[index];
-          if(mark != 0)
-            continue;
           mark = 1;
           ++roiArea;
           const int val = int(img[index]);
@@ -581,17 +607,12 @@ namespace Ravl2
 
     preparePixelOrder();
 
-    // Place each unique ROI pixel once; zero-valued membership neighbours identify ROI edges.
-    for(auto rit : roi) {
-      IndexRange<2> rng = rit;
-      if(!rng.clipBy(img.range()) || rng.empty())
-        continue;
+    // Place each ROI pixel; only rectangle borders can touch the ROI boundary.
+    for(const auto &rng : roiRanges) {
       for(int row = rng.min(0); row <= rng.max(0); ++row) {
         for(int col = rng.min(1); col <= rng.max(1); ++col) {
           const auto index = toIndex(row, col);
           auto &mark = mPixs[index];
-          if(mark != 1)
-            continue;
           mark = 2;
           const int val = int(img[index]);
           if(val > mLimitMaxValue)
@@ -599,23 +620,24 @@ namespace Ravl2
           auto *label = &mark;
           const uint32_t offset = static_cast<uint32_t>(label - mOrigin);
           mSortedPixels[--mLevelWrite[size_t(val)]] = offset;
-          if(mPixs[toIndex(row - 1, col)] == 0 || mPixs[toIndex(row + 1, col)] == 0
-             || mPixs[toIndex(row, col - 1)] == 0 || mPixs[toIndex(row, col + 1)] == 0)
+          const bool rectangleBorder = row == rng.min(0) || row == rng.max(0) || col == rng.min(1)
+            || col == rng.max(1);
+          if(rectangleBorder
+             && (mPixs[toIndex(row - 1, col)] == 0 || mPixs[toIndex(row + 1, col)] == 0
+                 || mPixs[toIndex(row, col - 1)] == 0 || mPixs[toIndex(row, col + 1)] == 0))
             mEdgeScratch.push_back({offset, val});
         }
       }
     }
 
     // Restore the zero-initialized label image before GenerateRegions() consumes it.
-    for(auto rit : roi) {
-      IndexRange<2> rng = rit;
-      if(!rng.clipBy(img.range()) || rng.empty())
-        continue;
+    for(const auto &rng : roiRanges) {
       for(int row = rng.min(0); row <= rng.max(0); ++row) {
         for(int col = rng.min(1); col <= rng.max(1); ++col)
           mPixs[toIndex(row, col)] = 0;
       }
     }
+    mLabelsClear = true;
     prepareEdgePixels();
     return true;
   }

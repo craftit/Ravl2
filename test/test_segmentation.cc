@@ -357,25 +357,45 @@ namespace Ravl2
     CHECK(segmentExtrema.maxSize() == size_t(roiRange.area()));
   }
 
-  TEST_CASE("SegmentExtrema ROI sorting de-duplicates overlapping rectangles")
+  TEST_CASE("SegmentExtrema ROI sorting rejects overlapping rectangles")
   {
     Array<uint8_t, 2> img({24, 24}, 200);
     const IndexRange<2> roiRange({{2, 20}, {3, 21}});
-    fill(clip(img, IndexRange<2>({{5, 14}, {6, 15}})), uint8_t(10));
-    fill(clip(img, IndexRange<2>({{3, 18}, {4, 19}})), uint8_t(80));
-
     IndexRangeSet<2> overlappingRoi;
     overlappingRoi.push_back(roiRange);
     overlappingRoi.push_back(roiRange);
     SegmentExtrema<uint8_t> segmentExtrema(4, 10, 100);
-    const auto overlapping = segmentExtrema.apply(img, overlappingRoi);
-    const auto unique = segmentExtrema.apply(img, IndexRangeSet<2>(roiRange));
+    CHECK_THROWS_AS(segmentExtrema.apply(img, overlappingRoi), std::invalid_argument);
+  }
 
-    REQUIRE(overlapping.size() == unique.size());
-    for(size_t i = 0; i < unique.size(); ++i) {
-      CHECK(overlapping[i].area() == unique[i].area());
-      CHECK(edgeSet(overlapping[i]) == edgeSet(unique[i]));
-    }
+  TEST_CASE("SegmentExtrema ROI reuses a clean label image across calls")
+  {
+    Array<uint8_t, 2> img({32, 32}, 200);
+    fill(clip(img, IndexRange<2>({{9, 22}, {9, 22}})), uint8_t(80));
+    fill(clip(img, IndexRange<2>({{12, 19}, {12, 19}})), uint8_t(10));
+    const IndexRangeSet<2> roi(IndexRange<2>({{4, 27}, {4, 27}}));
+    const auto sameBoundaries = [](const std::vector<Boundary> &left, const std::vector<Boundary> &right) {
+      if(left.size() != right.size())
+        return false;
+      for(size_t i = 0; i < left.size(); ++i) {
+        if(left[i].area() != right[i].area() || edgeSet(left[i]) != edgeSet(right[i]))
+          return false;
+      }
+      return true;
+    };
+
+    SegmentExtrema<uint8_t> reused(4, 10, 200);
+    const auto fullResult = reused.apply(img);
+    SegmentExtrema<uint8_t> fullReference(4, 10, 200);
+    CHECK(sameBoundaries(fullResult, fullReference.apply(img)));
+
+    const auto firstRoiResult = reused.apply(img, roi);
+    SegmentExtrema<uint8_t> roiReference(4, 10, 200);
+    const auto expectedRoiResult = roiReference.apply(img, roi);
+    CHECK(sameBoundaries(firstRoiResult, expectedRoiResult));
+
+    const auto secondRoiResult = reused.apply(img, roi);
+    CHECK(sameBoundaries(secondRoiResult, expectedRoiResult));
   }
 
   TEST_CASE("SegmentExtrema ROI border rejection uses the ROI boundary")
