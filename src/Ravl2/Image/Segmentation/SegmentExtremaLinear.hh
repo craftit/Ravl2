@@ -90,16 +90,20 @@ namespace Ravl2
       uint8_t mState = 0;
     };
 
+    //! Stack entry; pixels added at mLevel are counted here and flushed to the region record lazily.
     struct Component {
       int mLevel;
       uint32_t mLabel;
+      uint32_t mArea = 0;
+      int32_t mPerimeter = 0;
+      bool mTouched = false;
     };
 
     FloodRegionC<PixelT> mFlood;
     std::vector<Cell> mCells;
     std::vector<uint32_t> mLevelCounts;
     std::vector<uint32_t> mBucketStart;
-    std::vector<uint32_t> mBucketSize;
+    std::vector<uint32_t> mBucketTop;
     std::vector<uint32_t> mBoundaryPixels;
     std::vector<uint64_t> mLevelBitmap;
     std::vector<Component> mComponents;
