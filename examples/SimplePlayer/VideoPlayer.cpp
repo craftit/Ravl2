@@ -2,88 +2,97 @@
 // Created on September 12, 2025
 //
 
-#include "VideoPlayer.h"
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <limits>
+#include <string>
+#include <QImage>
+#include <spdlog/spdlog.h>
+
+#include "Ravl2/Pixel/Pixel.hh"
+#include "Ravl2/Qt/Image.hh"
+#include "Ravl2/Video/Frame.hh"
 #include "Ravl2/Video/MediaContainer.hh"
 #include "Ravl2/Video/StreamIterator.hh"
-#include "Ravl2/Video/VideoFrame.hh"
 #include "Ravl2/Video/VideoTypes.hh"
-#include "Ravl2/Qt/Image.hh"
-
-#include <QImage>
-#include <QMutexLocker>
-#include <QDebug>
+#include "VideoPlayer.h"
 
 VideoPlayer::VideoPlayer(QObject *parent)
-  : QObject(parent) {}
+    : QObject(parent) {}
 
 VideoPlayer::~VideoPlayer()
 {
-  //! Clean up resources
-  if(mediaContainer) {
-    mediaContainer->close();
+  if(mMediaContainer) {
+    mMediaContainer->close();
   }
 }
 
 bool VideoPlayer::openFile(const QString &filePath)
 {
-  QMutexLocker locker(&mutex);
-
-  //! Close any existing container
-  if(mediaContainer) {
-    mediaContainer->close();
-    mediaContainer.reset();
-    videoIterator.reset();
+  if(mMediaContainer) {
+    mMediaContainer->close();
+    mMediaContainer.reset();
+    mVideoIterator.reset();
   }
+  mVideoStreamIndex = 0;
+  mFrameIntervalMilliseconds = 40;
+  mCurrentFrame = QPixmap();
 
-  //! Open the file with Ravl2 MediaContainer
   auto result = Ravl2::Video::MediaContainer::openFile(filePath.toStdString());
   if(!result.isSuccess()) {
-    qWarning() << "Failed to open file:" << filePath
-      << "Error:" << QString::fromUtf8(Ravl2::Video::toString(result.error()));
+    SPDLOG_ERROR("Failed to open video file {}: {}", filePath.toStdString(),
+                 std::string(Ravl2::Video::toString(result.error())));
     return false;
   }
 
-  mediaContainer = result.value();
+  mMediaContainer = result.value();
 
-  //! Find the first video stream
   bool foundVideoStream = false;
-  for(std::size_t i = 0; i < mediaContainer->streamCount(); ++i) {
-    if(mediaContainer->streamType(i) == Ravl2::Video::StreamType::Video) {
-      videoStreamIndex = i;
+  for(std::size_t i = 0; i < mMediaContainer->streamCount(); ++i) {
+    if(mMediaContainer->streamType(i) == Ravl2::Video::StreamType::Video) {
+      mVideoStreamIndex = i;
       foundVideoStream = true;
       break;
     }
   }
 
   if(!foundVideoStream) {
-    qWarning() << "No video stream found in file:" << filePath;
-    mediaContainer->close();
-    mediaContainer.reset();
+    SPDLOG_WARN("No video stream found in file {}", filePath.toStdString());
+    mMediaContainer->close();
+    mMediaContainer.reset();
     return false;
   }
 
-  //! Create an iterator for the video stream
-  auto iteratorResult = mediaContainer->createIterator(videoStreamIndex);
+  using VideoFrameData = Ravl2::Array<Ravl2::PixelRGB8, 2>;
+  auto iteratorResult = mMediaContainer->createIterator(typeid(VideoFrameData), mVideoStreamIndex);
   if(!iteratorResult.isSuccess()) {
-    qWarning() << "Failed to create stream iterator. Error:"
-      << QString::fromUtf8(Ravl2::Video::toString(iteratorResult.error()));
-    mediaContainer->close();
-    mediaContainer.reset();
+    SPDLOG_ERROR("Failed to create video iterator: {}", std::string(Ravl2::Video::toString(iteratorResult.error())));
+    mMediaContainer->close();
+    mMediaContainer.reset();
     return false;
   }
 
-  videoIterator = iteratorResult.value();
+  mVideoIterator = iteratorResult.value();
 
-  //! Get the first frame
+  const auto propertiesResult = mMediaContainer->videoProperties(mVideoStreamIndex);
+  if(propertiesResult.isSuccess()) {
+    const auto &properties = propertiesResult.value();
+    if(!properties.isVariableFrameRate && std::isfinite(properties.frameRate) && properties.frameRate > 0) {
+      const double interval = std::clamp(1000.0 / static_cast<double>(properties.frameRate), 1.0,
+                                         static_cast<double>(std::numeric_limits<int>::max()));
+      mFrameIntervalMilliseconds = static_cast<int>(std::lround(interval));
+    }
+  }
+
   if(!updateFrame()) {
-    qWarning() << "Failed to get the first video frame";
-    mediaContainer->close();
-    mediaContainer.reset();
-    videoIterator.reset();
+    SPDLOG_ERROR("Failed to decode the first video frame in {}", filePath.toStdString());
+    mMediaContainer->close();
+    mMediaContainer.reset();
+    mVideoIterator.reset();
     return false;
   }
 
-  //! Emit signals with video information
   emit durationChanged(getDuration());
   emit positionChanged(getPosition());
   emit videoInfoChanged(getVideoInfo());
@@ -91,231 +100,167 @@ bool VideoPlayer::openFile(const QString &filePath)
   return true;
 }
 
-void VideoPlayer::play()
-{
-  if(!mediaContainer || !videoIterator) {
-    return;
-  }
-
-  isPlaying = true;
-}
-
-void VideoPlayer::pause()
-{
-  isPlaying = false;
-}
-
 void VideoPlayer::stop()
 {
-  QMutexLocker locker(&mutex);
-
-  if(!mediaContainer || !videoIterator) {
+  if(!mMediaContainer || !mVideoIterator) {
     return;
   }
 
-  isPlaying = false;
-
-  //! Seek to the beginning
-  auto result = videoIterator->reset();
+  auto result = mVideoIterator->reset();
   if(!result.isSuccess()) {
-    qWarning() << "Failed to reset video iterator. Error:"
-      << QString::fromUtf8(Ravl2::Video::toString(result.error()));
+    SPDLOG_ERROR("Failed to reset video iterator: {}", std::string(Ravl2::Video::toString(result.error())));
     return;
   }
 
-  updateFrame();
-  emit positionChanged(getPosition());
+  if(updateFrame()) {
+    emit positionChanged(getPosition());
+  }
 }
 
 void VideoPlayer::seek(int64_t position)
 {
-  QMutexLocker locker(&mutex);
-
-  if(!mediaContainer || !videoIterator) {
+  if(!mMediaContainer || !mVideoIterator) {
     return;
   }
 
-  //! Convert position to Ravl2 MediaTime
   Ravl2::Video::MediaTime timestamp(position);
-
-  //! Seek to the specified position
-  auto result = videoIterator->seek(timestamp, Ravl2::Video::SeekFlags::Keyframe);
+  auto result = mVideoIterator->seek(timestamp, Ravl2::Video::SeekFlags::Keyframe);
   if(!result.isSuccess()) {
-    qWarning() << "Failed to seek to position:" << position
-      << "Error:" << QString::fromUtf8(Ravl2::Video::toString(result.error()));
+    SPDLOG_WARN("Failed to seek to position {}: {}", position, std::string(Ravl2::Video::toString(result.error())));
     return;
   }
 
-  updateFrame();
-  emit positionChanged(getPosition());
+  if(updateFrame()) {
+    emit positionChanged(getPosition());
+  }
 }
 
 bool VideoPlayer::nextFrame()
 {
-  QMutexLocker locker(&mutex);
-
-  if(!mediaContainer || !videoIterator) {
+  if(!mMediaContainer || !mVideoIterator) {
     return false;
   }
 
-  //! Move to the next frame
-  auto result = videoIterator->next();
+  auto result = mVideoIterator->next();
   if(!result.isSuccess()) {
     if(result.error() == Ravl2::Video::VideoErrorCode::EndOfStream) {
-      //! Reached the end of the stream
       return false;
     }
 
-    qWarning() << "Failed to move to next frame. Error:"
-      << QString::fromUtf8(Ravl2::Video::toString(result.error()));
+    SPDLOG_ERROR("Failed to move to next video frame: {}", std::string(Ravl2::Video::toString(result.error())));
     return false;
   }
 
-  updateFrame();
+  if(!updateFrame()) {
+    return false;
+  }
   emit positionChanged(getPosition());
   return true;
 }
 
 bool VideoPlayer::previousFrame()
 {
-  QMutexLocker locker(&mutex);
-
-  if(!mediaContainer || !videoIterator) {
+  if(!mMediaContainer || !mVideoIterator) {
     return false;
   }
 
-  //! Check if we can seek backward
-  if(!videoIterator->canSeek()) {
+  if(!mVideoIterator->canSeek()) {
     return false;
   }
 
-  //! Move to the previous frame
-  auto result = videoIterator->previous();
+  auto result = mVideoIterator->previous();
   if(!result.isSuccess()) {
-    qWarning() << "Failed to move to previous frame. Error:"
-      << QString::fromUtf8(Ravl2::Video::toString(result.error()));
+    SPDLOG_WARN("Failed to move to previous video frame: {}", std::string(Ravl2::Video::toString(result.error())));
     return false;
   }
 
-  updateFrame();
+  if(!updateFrame()) {
+    return false;
+  }
   emit positionChanged(getPosition());
   return true;
 }
 
 int64_t VideoPlayer::getPosition() const
 {
-  if(!videoIterator) {
+  if(!mVideoIterator) {
     return 0;
   }
 
-  return videoIterator->position().count();
+  return mVideoIterator->position().count();
 }
 
 int64_t VideoPlayer::getDuration() const
 {
-  if(!mediaContainer) {
+  if(!mMediaContainer) {
     return 0;
   }
 
-  return mediaContainer->duration().count();
+  return mMediaContainer->duration().count();
 }
 
 bool VideoPlayer::isFileLoaded() const
 {
-  return (mediaContainer && videoIterator);
+  return mMediaContainer && mVideoIterator;
 }
 
-QPixmap VideoPlayer::getCurrentFrame()
+bool VideoPlayer::isAtEnd() const
 {
-  QMutexLocker locker(&mutex);
-  // Do not advance playback here; rendering should be independent of stepping to avoid jitter.
-  return currentFrame;
+  return !mVideoIterator || mVideoIterator->isAtEnd();
 }
 
-void VideoPlayer::updatePlaybackState()
+int VideoPlayer::frameIntervalMilliseconds() const
 {
-  if(!(isPlaying && mediaContainer && videoIterator))
-    return;
+  return mFrameIntervalMilliseconds;
+}
 
-  // Advance exactly one frame per call; UI timer drives cadence.
-  auto result = videoIterator->next();
-  if(!result.isSuccess()) {
-    if(result.error() == Ravl2::Video::VideoErrorCode::EndOfStream) {
-      // Reached end of stream: reset to beginning
-      auto resetRes = videoIterator->reset();
-      if(!resetRes.isSuccess()) {
-        qWarning() << "Failed to reset video iterator. Error:"
-                   << QString::fromUtf8(Ravl2::Video::toString(resetRes.error()));
-        return;
-      }
-    } else {
-      qWarning() << "Failed to move to next frame. Error:"
-                 << QString::fromUtf8(Ravl2::Video::toString(result.error()));
-      return;
-    }
-  }
-
-  // Update the current frame and notify position change.
-  if(updateFrame()) {
-    emit positionChanged(getPosition());
-  }
+QPixmap VideoPlayer::getCurrentFrame() const
+{
+  return mCurrentFrame;
 }
 
 bool VideoPlayer::updateFrame()
 {
-  if(!videoIterator) {
+  if(!mVideoIterator) {
     return false;
   }
 
-  //! Get the current frame
-  auto frame = videoIterator->currentFrame();
+  const auto &frame = mVideoIterator->currentFrame();
   if(!frame) {
     return false;
   }
 
-  //! Check if it's a video frame
-  auto videoFrame = std::dynamic_pointer_cast<Ravl2::Video::VideoFrameBase>(frame);
-  if(!videoFrame) {
-    return false;
-  }
-
-  //! Convert frame to QPixmap
-  currentFrame = convertFrameToPixmap(videoFrame);
-  return !currentFrame.isNull();
+  mCurrentFrame = convertFrameToPixmap(frame);
+  return !mCurrentFrame.isNull();
 }
 
-QPixmap VideoPlayer::convertFrameToPixmap(const std::shared_ptr<Ravl2::Video::VideoFrameBase> &frame)
+QPixmap VideoPlayer::convertFrameToPixmap(const std::shared_ptr<Ravl2::Video::Frame> &frame)
 {
   if(!frame) {
-    return QPixmap();
-  }
-
-  //! Get frame dimensions
-  int width = frame->width();
-  int height = frame->height();
-
-  if(width <= 0 || height <= 0) {
-    return QPixmap();
+    return {};
   }
 
   try {
-    //! Try to get the frame data using the frameData() method which returns std::any
-    auto bgrArray = frame->cast<Ravl2::Array<Ravl2::PixelRGB8,2>>();
-    auto qImage = Ravl2::toQImage(bgrArray);
-    return QPixmap::fromImage(qImage);
+    using VideoFrameData = Ravl2::Array<Ravl2::PixelRGB8, 2>;
+    const auto rgbArray = frame->castOpt<VideoFrameData>();
+    if(!rgbArray) {
+      SPDLOG_ERROR("Unable to convert video frame to RGB8 pixels");
+      return {};
+    }
+    return QPixmap::fromImage(Ravl2::toQImage(*rgbArray));
   } catch(const std::exception &e) {
-    qWarning() << "Error creating QImage from frame: " << e.what();
-    return QPixmap();
+    SPDLOG_ERROR("Error creating QImage from video frame: {}", e.what());
+    return {};
   }
 }
 
 QString VideoPlayer::getVideoInfo() const
 {
-  if(!mediaContainer || !videoIterator) {
+  if(!mMediaContainer || !mVideoIterator) {
     return QString();
   }
 
-  auto propertiesResult = mediaContainer->videoProperties(videoStreamIndex);
+  auto propertiesResult = mMediaContainer->videoProperties(mVideoStreamIndex);
   if(!propertiesResult.isSuccess()) {
     return QString("Error getting video properties");
   }
@@ -323,8 +268,8 @@ QString VideoPlayer::getVideoInfo() const
   auto properties = propertiesResult.value();
 
   return QString("%1x%2, %3 fps, %4 codec")
-         .arg(properties.width)
-         .arg(properties.height)
-         .arg(properties.frameRate, 0, 'f', 2)
-         .arg(QString::fromStdString(properties.codec.name));
+    .arg(properties.width)
+    .arg(properties.height)
+    .arg(properties.frameRate, 0, 'f', 2)
+    .arg(QString::fromStdString(properties.codec.name));
 }

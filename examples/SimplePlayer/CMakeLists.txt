@@ -1,17 +1,8 @@
-cmake_minimum_required(VERSION 3.21)
+find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets)
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
 
-project(SimplePlayer VERSION 0.1.0 LANGUAGES CXX)
-
-# Set C++ standard
-set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
-# Find Qt6 components
-find_package(Qt6 COMPONENTS Core Gui Widgets REQUIRED)
-
-# Enable automatic handling of Qt resources and UI files
+# Enable automatic handling of Qt UI files
 set(CMAKE_AUTOMOC ON)
-set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
 # Add the executable
@@ -25,14 +16,13 @@ add_executable(SimplePlayer
 
 # Link Qt and Ravl2 libraries
 target_link_libraries(SimplePlayer PRIVATE
-    Qt6::Core
-    Qt6::Gui
-    Qt6::Widgets
+    Qt${QT_VERSION_MAJOR}::Widgets
     Ravl2Video
     Ravl2Qt
 )
 
-target_compile_definitions(SimplePlayer PUBLIC -DRAVL_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_compile_features(SimplePlayer PRIVATE cxx_std_23)
+target_compile_definitions(SimplePlayer PRIVATE RAVL_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
 # Set installation target
 install(TARGETS SimplePlayer

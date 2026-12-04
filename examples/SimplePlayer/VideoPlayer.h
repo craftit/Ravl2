@@ -4,19 +4,19 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <QObject>
 #include <QPixmap>
 #include <QString>
-#include <QMutex>
-#include <memory>
-#include <string>
 
 namespace Ravl2::Video
 {
   class MediaContainer;
+  class Frame;
   class StreamIterator;
-  class VideoFrameBase; //!< Base class for video frames
-}
+}// namespace Ravl2::Video
 
 //! VideoPlayer class that interfaces with Ravl2 MediaContainer
 class VideoPlayer : public QObject
@@ -25,19 +25,13 @@ class VideoPlayer : public QObject
 
 public:
   //! Constructor
-  explicit VideoPlayer(QObject* parent = nullptr);
+  explicit VideoPlayer(QObject *parent = nullptr);
 
   //! Destructor
   ~VideoPlayer() override;
 
   //! Open a video file
-  bool openFile(const QString&filePath);
-
-  //! Start playback
-  void play();
-
-  //! Pause playback
-  void pause();
+  bool openFile(const QString &filePath);
 
   //! Stop playback and reset to beginning
   void stop();
@@ -60,8 +54,14 @@ public:
   //! Check if a file is loaded
   bool isFileLoaded() const;
 
+  //! Check if the iterator has reached the end of the video
+  bool isAtEnd() const;
+
+  //! Get the playback timer interval in milliseconds
+  int frameIntervalMilliseconds() const;
+
   //! Get the current frame as a QPixmap
-  QPixmap getCurrentFrame();
+  QPixmap getCurrentFrame() const;
 
 signals:
   //! Signal emitted when the video duration changes
@@ -71,25 +71,21 @@ signals:
   void positionChanged(int64_t position);
 
   //! Signal emitted when video information changes
-  void videoInfoChanged(const QString&info);
+  void videoInfoChanged(const QString &info);
 
 private:
   //! Update the current frame
   bool updateFrame();
 
-  //! Handle playback state updates and frame advancement
-  void updatePlaybackState();
-
-  //! Convert Ravl2 VideoFrame to QPixmap
-  QPixmap convertFrameToPixmap(const std::shared_ptr<Ravl2::Video::VideoFrameBase>&frame);
+  //! Convert a Ravl2 frame to QPixmap
+  QPixmap convertFrameToPixmap(const std::shared_ptr<Ravl2::Video::Frame> &frame);
 
   //! Get video stream information as a string
   QString getVideoInfo() const;
 
-  std::shared_ptr<Ravl2::Video::MediaContainer> mediaContainer; //!< The media container
-  std::shared_ptr<Ravl2::Video::StreamIterator> videoIterator; //!< Iterator for the video stream
-  std::size_t videoStreamIndex = 0; //!< Index of the video stream in the container
-  QMutex mutex; //!< Mutex for thread safety
-  QPixmap currentFrame; //!< Current frame as a QPixmap
-  bool isPlaying = false; //!< Flag indicating whether playback is active
+  std::shared_ptr<Ravl2::Video::MediaContainer> mMediaContainer;//!< The media container
+  std::shared_ptr<Ravl2::Video::StreamIterator> mVideoIterator; //!< Iterator for the video stream
+  std::size_t mVideoStreamIndex = 0;                            //!< Index of the video stream in the container
+  int mFrameIntervalMilliseconds = 40;                          //!< Playback interval, defaulting to 25 fps
+  QPixmap mCurrentFrame;                                        //!< Current frame as a QPixmap
 };

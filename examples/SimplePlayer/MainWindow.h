@@ -4,17 +4,19 @@
 
 #pragma once
 
+#include <cstdint>
+#include <memory>
 #include <QMainWindow>
+#include <QResizeEvent>
 #include <QTimer>
 #include <QString>
-#include <memory>
+
+#include "VideoPlayer.h"
 
 namespace Ui
 {
   class MainWindow;
 }
-
-class VideoPlayer;
 
 //! Main window for the SimplePlayer application
 class MainWindow : public QMainWindow
@@ -67,8 +69,8 @@ private:
   //! Format time display (HH:MM:SS.ms)
   QString formatTime(int64_t microseconds) const;
 
-  std::unique_ptr<Ui::MainWindow> ui;
-  std::unique_ptr<VideoPlayer> videoPlayer;
-  QTimer updateTimer;
-  bool isPlaying = false;
+  std::unique_ptr<Ui::MainWindow> mUi;
+  VideoPlayer mVideoPlayer;
+  QTimer mUpdateTimer;
+  bool mIsPlaying = false;
 };
