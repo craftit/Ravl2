@@ -3,6 +3,8 @@
 //
 
 #include <stdexcept>
+#include <random>
+#include <unordered_set>
 #include <catch2/catch_test_macros.hpp>
 #include <spdlog/spdlog.h>
 #include "Ravl2/Image/Segmentation/FloodRegion.hh"
@@ -19,6 +21,28 @@
 
 namespace Ravl2
 {
+  class SegmentExtremaTracerProbe : public SegmentExtrema<uint8_t>
+  {
+  public:
+    using SegmentExtrema<uint8_t>::SegmentExtrema;
+
+    bool trace(const Array<uint8_t, 2> &img,
+               const Index<2> &seed,
+               int threshold,
+               uint32_t area,
+               int32_t perimeter,
+               Boundary &boundary,
+               bool touchesImageBorder = true) const
+    {
+      return traceRegionBoundary(img, seed, threshold, area, perimeter, boundary, touchesImageBorder);
+    }
+  };
+
+  std::unordered_set<CrackC> edgeSet(const Boundary &boundary)
+  {
+    return {boundary.edges().begin(), boundary.edges().end()};
+  }
+
   TEST_CASE("FloodRegion")
   {
     using PixelT = int;
@@ -145,6 +169,129 @@ namespace Ravl2
         CHECK(area <= seg.maxSize());
       });
       CHECK(seg.maxSize() == size_t(large.range().area()));
+    }
+  }
+
+  TEST_CASE("SegmentExtrema counting sort respects ROI")
+  {
+    Array<uint8_t, 2> img({20, 20}, 200);
+    const IndexRange<2> firstPatch({{1, 8}, {1, 8}});
+    const IndexRange<2> firstCore({{3, 6}, {3, 6}});
+    const IndexRange<2> secondPatch({{11, 18}, {11, 18}});
+    const IndexRange<2> secondCore({{13, 16}, {13, 16}});
+    fill(clip(img, firstPatch), uint8_t(80));
+    fill(clip(img, firstCore), uint8_t(10));
+    fill(clip(img, secondPatch), uint8_t(80));
+    fill(clip(img, secondCore), uint8_t(10));
+
+    SegmentExtrema<uint8_t> segmentExtrema(4, 10, 100);
+    const auto allRegions = segmentExtrema.apply(img);
+    const auto roiRegions = segmentExtrema.apply(img, IndexRangeSet<2>(firstPatch));
+
+    REQUIRE(allRegions.size() == 2);
+    REQUIRE(roiRegions.size() == 1);
+    CHECK((roiRegions[0].boundingBox() == allRegions[0].boundingBox()
+           || roiRegions[0].boundingBox() == allRegions[1].boundingBox()));
+    CHECK((roiRegions[0].area() == allRegions[0].area() || roiRegions[0].area() == allRegions[1].area()));
+  }
+
+  TEST_CASE("SegmentExtrema can reject regions touching the image boundary")
+  {
+    Array<uint8_t, 2> img({24, 24}, 200);
+    fill(clip(img, IndexRange<2>({{0, 8}, {0, 8}})), uint8_t(80));
+    fill(clip(img, IndexRange<2>({{0, 4}, {0, 4}})), uint8_t(10));
+    fill(clip(img, IndexRange<2>({{12, 20}, {12, 20}})), uint8_t(80));
+    fill(clip(img, IndexRange<2>({{14, 18}, {14, 18}})), uint8_t(10));
+
+    SegmentExtrema<uint8_t> segmentExtrema(4, 10, 100);
+    const auto allRegions = segmentExtrema.apply(img);
+    segmentExtrema.setRejectBorderRegions(true);
+    const auto interiorRegions = segmentExtrema.apply(img);
+
+    CHECK(segmentExtrema.rejectBorderRegions());
+    CHECK(interiorRegions.size() < allRegions.size());
+    REQUIRE_FALSE(interiorRegions.empty());
+    for(const auto &boundary : interiorRegions) {
+      const auto box = boundary.boundingBox();
+      CHECK(box.min(0) > img.range().min(0));
+      CHECK(box.min(1) > img.range().min(1));
+      CHECK(box.max(0) < img.range().max(0));
+      CHECK(box.max(1) < img.range().max(1));
+    }
+  }
+
+  TEST_CASE("SegmentExtrema contour tracing matches flood boundaries")
+  {
+    const auto compareTraceWithFlood = [](const Array<uint8_t, 2> &img, const Index<2> &seed) {
+      FloodRegionC<uint8_t> flood(img);
+      Boundary expected;
+      REQUIRE(flood.GrowRegion(seed, FloodRegionLessThanThresholdC<uint8_t>(10), expected));
+
+      SegmentExtremaTracerProbe tracer(1, 0, 10);
+      Boundary actual;
+      REQUIRE(tracer.trace(img, seed, 10, uint32_t(expected.area()), int32_t(expected.size()), actual));
+      CHECK(actual.area() == expected.area());
+      CHECK(actual.size() == expected.size());
+      CHECK(edgeSet(actual) == edgeSet(expected));
+    };
+
+    SECTION("Solid component")
+    {
+      Array<uint8_t, 2> img({12, 12}, 200);
+      fill(clip(img, IndexRange<2>({{2, 9}, {3, 8}})), uint8_t(10));
+      compareTraceWithFlood(img, toIndex(5, 5));
+    }
+
+    SECTION("Hole and disconnected island")
+    {
+      Array<uint8_t, 2> img({12, 12}, 200);
+      fill(clip(img, IndexRange<2>({{2, 9}, {2, 9}})), uint8_t(10));
+      fill(clip(img, IndexRange<2>({{4, 7}, {4, 7}})), uint8_t(200));
+      fill(clip(img, IndexRange<2>({{5, 6}, {5, 6}})), uint8_t(10));
+      compareTraceWithFlood(img, toIndex(2, 2));
+    }
+
+    SECTION("Diagonal contacts and image border")
+    {
+      Array<uint8_t, 2> img({8, 8}, 200);
+      img[0][0] = 10;
+      img[0][1] = 10;
+      img[1][1] = 10;
+      img[1][2] = 10;
+      img[2][2] = 10;
+      img[2][1] = 10;
+      img[3][1] = 10;
+      compareTraceWithFlood(img, toIndex(0, 0));
+    }
+
+    SECTION("Deterministic small images")
+    {
+      std::mt19937 random(0x5E6D);
+      std::uniform_int_distribution<int> value(0, 2);
+      unsigned compared = 0;
+      for(int imageIndex = 0; imageIndex < 40; ++imageIndex) {
+        Array<uint8_t, 2> img({8, 9}, 200);
+        for(auto pixel = img.begin(); pixel.valid(); ++pixel) {
+          const int valueIndex = value(random);
+          *pixel = valueIndex == 0 ? uint8_t(10) : valueIndex == 1 ? uint8_t(40) : uint8_t(200);
+        }
+        for(int row = img.range().min(0); row <= img.range().max(0); ++row) {
+          for(int col = img.range().min(1); col <= img.range().max(1); ++col) {
+            if(img[toIndex(row, col)] > 10)
+              continue;
+            FloodRegionC<uint8_t> flood(img);
+            Boundary expected;
+            REQUIRE(flood.GrowRegion(toIndex(row, col), FloodRegionLessThanThresholdC<uint8_t>(10), expected));
+            SegmentExtremaTracerProbe tracer(1, 0, 10);
+            Boundary actual;
+            if(tracer.trace(img, toIndex(row, col), 10, uint32_t(expected.area()), int32_t(expected.size()), actual)) {
+              CHECK(edgeSet(actual) == edgeSet(expected));
+              ++compared;
+            }
+          }
+        }
+      }
+      CHECK(compared >= 20);
     }
   }
 

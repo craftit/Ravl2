@@ -159,6 +159,7 @@ int main(int argc, char **argv)
   size_t frameLimit = 0;
   size_t repeat = 1;
   bool invert = false;
+  bool rejectBorder = false;
 
   app.add_option("-i,--input", filePath, "Input video file");
   app.add_option("--ms", minSize, "Minimum region size");
@@ -168,6 +169,7 @@ int main(int argc, char **argv)
   app.add_option("--repeat", repeat, "Number of benchmark passes over the preloaded frames");
   app.add_option("--mode", modeName, "Output mode: boundary, mask, or callback");
   app.add_flag("--inv", invert, "Invert luma before segmentation");
+  app.add_flag("--reject-border", rejectBorder, "Reject regions that touch the image boundary");
   CLI11_PARSE(app, argc, argv);
 
   if(minSize <= 0 || minMargin < 0 || limit < 0 || repeat == 0) {
@@ -225,6 +227,7 @@ int main(int argc, char **argv)
     }
 
     TimedSegmentExtrema segment(minSize, minMargin, limit);
+    segment.setRejectBorderRegions(rejectBorder);
     PhaseTimes totalTimes;
     uint64_t totalRegionCount = 0;
     uint64_t totalThresholdCount = 0;
