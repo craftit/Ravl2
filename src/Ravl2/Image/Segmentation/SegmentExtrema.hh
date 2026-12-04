@@ -13,6 +13,7 @@
 #include <type_traits>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -397,21 +398,22 @@ namespace Ravl2
     void growRegionBoundary(const Array<PixelT, 2> &img, std::vector<Boundary> &boundaries, ExtremaRegion &region);
 
     //! Trace one contour from a known crack edge.
+    template <bool kCheckBounds>
     bool traceContour(const Array<PixelT, 2> &img,
                       int threshold,
                       const CrackC &startEdge,
                       Boundary &boundary,
-                      size_t reserveEdges = 0,
-                      bool touchesImageBorder = false) const;
+                      size_t reserveEdges,
+                      uint64_t maxEdges) const;
 
     //! Trace the outer contour and discover hole contours until the perimeter is complete.
+    template <bool kCheckBounds>
     bool traceRegionBoundary(const Array<PixelT, 2> &img,
                              const Index<2> &seed,
                              int threshold,
                              uint32_t area,
                              int32_t perimeter,
-                             Boundary &boundary,
-                             bool touchesImageBorder = false) const;
+                             Boundary &boundary) const;
 
     //! Grow regions.
     std::vector<Array<int, 2>> growRegionMask(const Array<PixelT, 2> &img);
@@ -535,15 +537,27 @@ namespace Ravl2
   }
 
   template <class PixelT>
+  template <bool kCheckBounds>
   bool SegmentExtrema<PixelT>::traceContour(const Array<PixelT, 2> &img,
                                              int threshold,
                                              const CrackC &startEdge,
                                              Boundary &boundary,
                                              size_t reserveEdges,
-                                             bool touchesImageBorder) const
+                                             uint64_t maxEdges) const
   {
-    const auto inside = [&img, threshold, touchesImageBorder](const Index<2> &at) {
-      return (!touchesImageBorder || img.range().contains(at)) && int(img[at]) <= threshold;
+    const auto *origin = img.origin_address();
+    const std::ptrdiff_t rowStride = img.strides()[0];
+    const std::ptrdiff_t colStride = img.strides()[1];
+    const auto pixelAddress = [origin, rowStride, colStride](const Index<2> &at) {
+      return origin + rowStride * at[0] + colStride * at[1];
+    };
+    const auto inside = [&img, threshold, &pixelAddress](const Index<2> &at) {
+      if constexpr(kCheckBounds) {
+        return img.range().contains(at) && int(*pixelAddress(at)) <= threshold;
+      } else {
+        assert(img.range().contains(at));
+        return int(*pixelAddress(at)) <= threshold;
+      }
     };
     if(!inside(startEdge.leftPixel()) || inside(startEdge.rightPixel()))
       return false;
@@ -551,17 +565,32 @@ namespace Ravl2
     CrackC edge = startEdge;
     std::vector<CrackC> edges;
     edges.reserve(reserveEdges);
-    const uint64_t maxEdges = uint64_t(img.range().area()) * 4 + 4;
 
     for(uint64_t count = 0; count < maxEdges; ++count) {
       edges.push_back(edge);
       const auto vertex = edge.vertexEnd();
       CrackC nextEdge;
       int nextRank = std::numeric_limits<int>::max();
-      const bool northwest = inside(toIndex(vertex[0] - 1, vertex[1] - 1));
-      const bool northeast = inside(toIndex(vertex[0] - 1, vertex[1]));
-      const bool southwest = inside(toIndex(vertex[0], vertex[1] - 1));
-      const bool southeast = inside(vertex);
+      bool northwest;
+      bool northeast;
+      bool southwest;
+      bool southeast;
+      if constexpr(kCheckBounds) {
+        northwest = inside(toIndex(vertex[0] - 1, vertex[1] - 1));
+        northeast = inside(toIndex(vertex[0] - 1, vertex[1]));
+        southwest = inside(toIndex(vertex[0], vertex[1] - 1));
+        southeast = inside(vertex);
+      } else {
+        assert(img.range().contains(toIndex(vertex[0] - 1, vertex[1] - 1)));
+        assert(img.range().contains(toIndex(vertex[0] - 1, vertex[1])));
+        assert(img.range().contains(toIndex(vertex[0], vertex[1] - 1)));
+        assert(img.range().contains(vertex));
+        const PixelT *vertexPixel = pixelAddress(vertex);
+        northwest = int(*(vertexPixel - rowStride - colStride)) <= threshold;
+        northeast = int(*(vertexPixel - rowStride)) <= threshold;
+        southwest = int(*(vertexPixel - colStride)) <= threshold;
+        southeast = int(*vertexPixel) <= threshold;
+      }
       for(int direction = 0; direction < 4; ++direction) {
         const bool isBoundary = direction == 0 ? southeast && !southwest : direction == 1 ? northeast && !southeast : direction == 2 ? northwest && !northeast : southwest && !northwest;
         if(!isBoundary)
@@ -587,18 +616,29 @@ namespace Ravl2
   }
 
   template <class PixelT>
+  template <bool kCheckBounds>
   bool SegmentExtrema<PixelT>::traceRegionBoundary(const Array<PixelT, 2> &img,
                                                    const Index<2> &seed,
                                                    int threshold,
                                                    uint32_t area,
                                                    int32_t perimeter,
-                                                   Boundary &boundary,
-                                                   bool touchesImageBorder) const
+                                                   Boundary &boundary) const
   {
     if(perimeter <= 0 || !img.range().contains(seed))
       return false;
-    const auto inside = [&img, threshold, touchesImageBorder](const Index<2> &at) {
-      return (!touchesImageBorder || img.range().contains(at)) && int(img[at]) <= threshold;
+    const auto *origin = img.origin_address();
+    const std::ptrdiff_t rowStride = img.strides()[0];
+    const std::ptrdiff_t colStride = img.strides()[1];
+    const auto pixelAddress = [origin, rowStride, colStride](const Index<2> &at) {
+      return origin + rowStride * at[0] + colStride * at[1];
+    };
+    const auto inside = [&img, threshold, &pixelAddress](const Index<2> &at) {
+      if constexpr(kCheckBounds) {
+        return img.range().contains(at) && int(*pixelAddress(at)) <= threshold;
+      } else {
+        assert(img.range().contains(at));
+        return int(*pixelAddress(at)) <= threshold;
+      }
     };
     if(!inside(seed))
       return false;
@@ -609,18 +649,28 @@ namespace Ravl2
     int64_t outerArea = 0;
     int64_t initialHoleArea = 0;
     std::vector<Boundary> initialHoles;
-    while(scanColumn <= img.range().max(1)) {
-      while(scanColumn <= img.range().max(1) && !inside(toIndex(row, scanColumn)))
-        scanColumn++;
-      if(scanColumn > img.range().max(1))
-        return false;
+    while(true) {
+      if constexpr(kCheckBounds) {
+        while(scanColumn <= img.range().max(1) && !inside(toIndex(row, scanColumn)))
+          scanColumn++;
+        if(scanColumn > img.range().max(1))
+          return false;
+      } else {
+        assert(scanColumn <= img.range().max(1));
+        assert(inside(toIndex(row, scanColumn)));
+      }
       int rightColumn = scanColumn;
-      while(rightColumn < img.range().max(1) && inside(toIndex(row, rightColumn + 1)))
-        rightColumn++;
+      if constexpr(kCheckBounds) {
+        while(rightColumn < img.range().max(1) && inside(toIndex(row, rightColumn + 1)))
+          rightColumn++;
+      } else {
+        while(inside(toIndex(row, rightColumn + 1)))
+          rightColumn++;
+      }
 
       Boundary contour;
       const CrackC startEdge = CrackC::fromPixel(toIndex(row, rightColumn), CrackCode(CrackCodeT::CR_UP));
-      if(!traceContour(img, threshold, startEdge, contour, size_t(perimeter), touchesImageBorder))
+      if(!traceContour<kCheckBounds>(img, threshold, startEdge, contour, size_t(perimeter), uint64_t(perimeter)))
         return false;
       if(initialHoles.empty() && contour.size() == size_t(perimeter)) {
         boundary = std::move(contour);
@@ -636,7 +686,29 @@ namespace Ravl2
         return false;
       initialHoleArea += contourArea;
       initialHoles.push_back(std::move(contour));
-      scanColumn = rightColumn + 1;
+
+      int rightCrossing = std::numeric_limits<int>::min();
+      for(const auto &edge : initialHoles.back().edges()) {
+        int crossingRow;
+        if(edge.crackCode() == CrackCodeT::CR_DOWN)
+          crossingRow = edge.at()[0];
+        else if(edge.crackCode() == CrackCodeT::CR_UP)
+          crossingRow = edge.at()[0] - 1;
+        else
+          continue;
+        if(crossingRow == row)
+          rightCrossing = std::max(rightCrossing, edge.at()[1]);
+      }
+      if(rightCrossing == std::numeric_limits<int>::min())
+        return false;
+      if(rightCrossing <= rightColumn)
+        return false;
+      scanColumn = rightCrossing;
+      if constexpr(kCheckBounds) {
+        if(scanColumn > img.range().max(1))
+          return false;
+      }
+      assert(inside(toIndex(row, scanColumn)));
     }
 
     if(initialHoles.empty() && outer.size() == size_t(perimeter) && outerArea == area) {
@@ -671,7 +743,8 @@ namespace Ravl2
 
     const auto &rows = img.range().range(0);
     const auto &cols = img.range().range(1);
-    std::vector<std::vector<int>> crossings(size_t(rows.size()));
+    int firstCrossingRow = std::numeric_limits<int>::max();
+    int lastCrossingRow = std::numeric_limits<int>::min();
     for(const auto &edge : outer.edges()) {
       int crossingRow;
       if(edge.crackCode() == CrackCodeT::CR_DOWN)
@@ -680,15 +753,58 @@ namespace Ravl2
         crossingRow = edge.at()[0] - 1;
       else
         continue;
-      if(rows.contains(crossingRow))
-        crossings[size_t(crossingRow - rows.min())].push_back(edge.at()[1]);
+      firstCrossingRow = std::min(firstCrossingRow, crossingRow);
+      lastCrossingRow = std::max(lastCrossingRow, crossingRow);
     }
+    if(firstCrossingRow > lastCrossingRow)
+      return false;
+    if constexpr(kCheckBounds) {
+      firstCrossingRow = std::max(firstCrossingRow, rows.min());
+      lastCrossingRow = std::min(lastCrossingRow, rows.max());
+    } else {
+      assert(firstCrossingRow >= rows.min());
+      assert(lastCrossingRow <= rows.max());
+    }
+    if(firstCrossingRow > lastCrossingRow)
+      return false;
+    std::vector<std::vector<int>> crossings(size_t(lastCrossingRow - firstCrossingRow + 1));
+    for(const auto &edge : outer.edges()) {
+      int crossingRow;
+      if(edge.crackCode() == CrackCodeT::CR_DOWN)
+        crossingRow = edge.at()[0];
+      else if(edge.crackCode() == CrackCodeT::CR_UP)
+        crossingRow = edge.at()[0] - 1;
+      else
+        continue;
+      if constexpr(kCheckBounds) {
+        if(!rows.contains(crossingRow))
+          continue;
+      } else {
+        assert(crossingRow >= firstCrossingRow && crossingRow <= lastCrossingRow);
+      }
+      crossings[size_t(crossingRow - firstCrossingRow)].push_back(edge.at()[1]);
+    }
+
+    int minOuterRow = std::numeric_limits<int>::max();
+    int maxOuterRow = std::numeric_limits<int>::min();
+    int minOuterCol = std::numeric_limits<int>::max();
+    int maxOuterCol = std::numeric_limits<int>::min();
+    for(const auto &edge : outer.edges()) {
+      const auto endVertex = edge.vertexEnd();
+      minOuterRow = std::min({minOuterRow, edge.at()[0], endVertex[0]});
+      maxOuterRow = std::max({maxOuterRow, edge.at()[0], endVertex[0]});
+      minOuterCol = std::min({minOuterCol, edge.at()[1], endVertex[1]});
+      maxOuterCol = std::max({maxOuterCol, edge.at()[1], endVertex[1]});
+    }
+    const uint64_t outerBoxArea = uint64_t(int64_t(maxOuterRow) - minOuterRow) *
+                                  uint64_t(int64_t(maxOuterCol) - minOuterCol);
+    const uint64_t maxContourEdges = outerBoxArea * 4 + 4;
 
     const auto processContour = [&](const CrackC &startEdge) {
       if(seenEdges.contains(startEdge))
         return true;
       Boundary contour;
-      if(!traceContour(img, threshold, startEdge, contour, 0, touchesImageBorder))
+      if(!traceContour<kCheckBounds>(img, threshold, startEdge, contour, 0, maxContourEdges))
         return false;
       for(const auto &edge : contour.edges())
         seenEdges.insert(edge);
@@ -712,10 +828,17 @@ namespace Ravl2
       std::sort(rowCrossings.begin(), rowCrossings.end());
       if(rowCrossings.size() % 2 != 0)
         return false;
-      const int currentRow = rows.min() + int(rowOffset);
+      const int currentRow = firstCrossingRow + int(rowOffset);
       for(size_t crossing = 0; crossing + 1 < rowCrossings.size(); crossing += 2) {
-        const int firstColumn = std::max(rowCrossings[crossing], cols.min());
-        const int lastColumn = std::min(rowCrossings[crossing + 1], cols.max() + 1);
+        int firstColumn = rowCrossings[crossing];
+        int lastColumn = rowCrossings[crossing + 1];
+        if constexpr(kCheckBounds) {
+          firstColumn = std::max(firstColumn, cols.min());
+          lastColumn = std::min(lastColumn, cols.max() + 1);
+        } else {
+          assert(firstColumn >= cols.min());
+          assert(lastColumn <= cols.max() + 1);
+        }
         for(int col = firstColumn; col < lastColumn; ++col) {
           const auto pixel = toIndex(currentRow, col);
           if(!inside(pixel))
@@ -770,13 +893,21 @@ namespace Ravl2
       Boundary boundary;
       const auto &threshold = region.mThresh[i];
       const bool touchesImageBorder = region.mTouchLevel <= threshold.mThresh;
-      const bool traced = mPerimeterExact && traceRegionBoundary(img,
+      bool traced = false;
+      if(mPerimeterExact) {
+        traced = touchesImageBorder ? traceRegionBoundary<true>(img,
+                                                                region.mMinat,
+                                                                threshold.mThresh,
+                                                                threshold.mArea,
+                                                                threshold.mPerimeter,
+                                                                boundary)
+                                    : traceRegionBoundary<false>(img,
                                                                  region.mMinat,
                                                                  threshold.mThresh,
                                                                  threshold.mArea,
                                                                  threshold.mPerimeter,
-                                                                 boundary,
-                                                                 touchesImageBorder);
+                                                                 boundary);
+      }
       if(!traced && !mFlood.GrowRegion(region.mMinat, FloodRegionLessThanThresholdC<PixelT>(PixelT(threshold.mThresh)), boundary, mMaxSize)) {
         SPDLOG_WARN("growRegionBoundary, Failed to grow region at:{} Threshold:{} Area:{} SeedValue:{}", region.mMinat, threshold.mThresh, threshold.mArea, mFlood.Image()[region.mMinat]);
         continue;

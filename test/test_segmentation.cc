@@ -34,7 +34,8 @@ namespace Ravl2
                Boundary &boundary,
                bool touchesImageBorder = true) const
     {
-      return traceRegionBoundary(img, seed, threshold, area, perimeter, boundary, touchesImageBorder);
+      return touchesImageBorder ? traceRegionBoundary<true>(img, seed, threshold, area, perimeter, boundary)
+                                : traceRegionBoundary<false>(img, seed, threshold, area, perimeter, boundary);
     }
   };
 
