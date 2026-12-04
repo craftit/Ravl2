@@ -135,9 +135,6 @@ namespace Ravl2
 
       //! The histogram, indexed by pixel value.
       [[nodiscard]] LevelStats *hist() const { return mHist.get(); }
-      uint32_t mTotal = 0;
-      int32_t mPerimeter = 0;
-      int mTouchLevel = std::numeric_limits<int>::max();//!< First level at which this region touches the image edge.
 
       std::vector<ExtremaThreshold> mThresh;//!< thresholds
 
@@ -145,6 +142,15 @@ namespace Ravl2
       int mMinValue = 0;
       Index<2> mMinat {};
       ExtremaRegion *mClosed = nullptr;
+    };
+
+    //! Frequently accessed counters and histogram pointer for one region.
+    struct RegionCounts
+    {
+      LevelStats *mHist = nullptr;
+      uint32_t mTotal = 0;
+      int32_t mPerimeter = 0;
+      int mTouchLevel = std::numeric_limits<int>::max();//!< First level at which this region touches the image edge.
     };
 
     struct HistStackC
@@ -174,6 +180,13 @@ namespace Ravl2
     {
       assert(label != 0);
       return mRegionMap[size_t(label - 1)];
+    }
+
+    //! Get frequently accessed counters for a non-zero label.
+    [[nodiscard]] RegionCounts &counts(uint32_t label)
+    {
+      assert(label != 0);
+      return mRegionCounts[size_t(label)];
     }
 
     //! Get a new histogram.
@@ -237,6 +250,7 @@ namespace Ravl2
 
     bool mPerimeterExact = false;
     std::vector<ExtremaRegion> mRegionMap;
+    std::vector<RegionCounts> mRegionCounts;//!< Hot counters indexed by region label; slot zero is unused.
     unsigned mLabelAlloc = 0;
     IndexRange<1> mValueRange;            // Range of pixel values.
 
@@ -927,7 +941,8 @@ namespace Ravl2
     for(size_t i = 0; i < region.mThresh.size(); i++) {
       Boundary boundary;
       const auto &threshold = region.mThresh[i];
-      const bool touchesImageBorder = region.mTouchLevel <= threshold.mThresh;
+      const size_t regionLabel = size_t(&region - mRegionMap.data()) + 1;
+      const bool touchesImageBorder = mRegionCounts[regionLabel].mTouchLevel <= threshold.mThresh;
       bool traced = false;
       if(mPerimeterExact) {
         traced = touchesImageBorder ? traceRegionBoundary<true>(img,

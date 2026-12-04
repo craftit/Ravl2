@@ -56,6 +56,7 @@ namespace Ravl2
     const size_t regionCapacity = minCapacity != 0 ? minCapacity : size_t((rect.area() + 1) / 2);
     if(mRegionMap.size() < regionCapacity)
       mRegionMap.resize(regionCapacity);
+    mRegionCounts.resize(mRegionMap.size() + 1);
   }
 
   uint32_t SegmentExtremaCore::newRegion(const Index<2> &seed, int level, int perimeterDelta)
@@ -64,9 +65,10 @@ namespace Ravl2
       throw std::logic_error("SegmentExtrema: more regions than the region map allows");
     const uint32_t label = static_cast<uint32_t>(mLabelAlloc + 1);
     ExtremaRegion &newRegion = mRegionMap[mLabelAlloc++];
-    newRegion.mTotal = 1;
-    newRegion.mPerimeter = perimeterDelta;
-    newRegion.mTouchLevel = std::numeric_limits<int>::max();
+    RegionCounts &newCounts = counts(label);
+    newCounts.mTotal = 1;
+    newCounts.mPerimeter = perimeterDelta;
+    newCounts.mTouchLevel = std::numeric_limits<int>::max();
     const int firstUnusedLevel = level + 1;
     if(newRegion.mHist == nullptr) {
       newRegion.mHist = popHist(firstUnusedLevel);
@@ -83,6 +85,7 @@ namespace Ravl2
       }
     }
 #endif
+    newCounts.mHist = newRegion.hist();
     newRegion.mMinat = seed;
     newRegion.mMinValue = level;
     newRegion.mMaxValue = mValueRange.max();
@@ -97,19 +100,22 @@ namespace Ravl2
   {
     ExtremaRegion &oldRegion = region(fromLabel);
     ExtremaRegion &parentRegion = region(intoLabel);
+    RegionCounts &oldCounts = counts(fromLabel);
+    RegionCounts &parentCounts = counts(intoLabel);
     oldRegion.mMaxValue = level;
     oldRegion.mClosed = &parentRegion;
-    parentRegion.mTouchLevel = std::min(parentRegion.mTouchLevel, oldRegion.mTouchLevel);
+    parentCounts.mTouchLevel = std::min(parentCounts.mTouchLevel, oldCounts.mTouchLevel);
 
     if(oldRegion.mHist != nullptr
-       && (oldRegion.mTotal < mMinSize || ((level - oldRegion.mMinValue) < mMinMargin))) {
+       && (oldCounts.mTotal < mMinSize || ((level - oldRegion.mMinValue) < mMinMargin))) {
       pushHist(std::move(oldRegion.mHist), level);
+      oldCounts.mHist = nullptr;
     }
 
-    parentRegion.mTotal += oldRegion.mTotal;
-    parentRegion.mPerimeter += oldRegion.mPerimeter;
-    parentRegion.hist()[level].mArea += oldRegion.mTotal;
-    parentRegion.hist()[level].mPerimeter += oldRegion.mPerimeter;
+    parentCounts.mTotal += oldCounts.mTotal;
+    parentCounts.mPerimeter += oldCounts.mPerimeter;
+    parentCounts.mHist[level].mArea += oldCounts.mTotal;
+    parentCounts.mHist[level].mPerimeter += oldCounts.mPerimeter;
   }
 
   void SegmentExtremaBase::preparePixelOrder()
@@ -209,11 +215,11 @@ namespace Ravl2
 
   inline void SegmentExtremaBase::addPixel(uint32_t *pix, int level, uint32_t regLabel, int perimeterDelta)
   {
-    ExtremaRegion *reg = &region(regLabel);
-    reg->hist()[level].mArea++;
-    reg->hist()[level].mPerimeter += perimeterDelta;
-    reg->mTotal++;
-    reg->mPerimeter += perimeterDelta;
+    RegionCounts &regCounts = counts(regLabel);
+    regCounts.mHist[level].mArea++;
+    regCounts.mHist[level].mPerimeter += perimeterDelta;
+    regCounts.mTotal++;
+    regCounts.mPerimeter += perimeterDelta;
     *pix = regLabel;
   }
 
@@ -222,13 +228,13 @@ namespace Ravl2
   inline void SegmentExtremaBase::mergeRegions(uint32_t *pix, int level, uint32_t *labels, int n, int perimeterDelta)
   {
     ONDEBUG(SPDLOG_INFO("mergeRegions() Pix={} Level={} N={}", static_cast<void *>(pix), level, n));
-    auto maxValue = region(labels[0]).mTotal;
+    auto maxValue = counts(labels[0]).mTotal;
     uint32_t maxLabel = labels[0];
 
     // Find largest region.
     int i;
     for(i = 1; i < n; i++) {
-      auto tot = region(labels[i]).mTotal;
+      auto tot = counts(labels[i]).mTotal;
       if(maxValue < tot) {
         maxLabel = labels[i];
         maxValue = tot;
@@ -288,7 +294,7 @@ namespace Ravl2
       for(uint32_t edge = edgeStart; edge < edgeEnd; ++edge) {
         uint32_t label = findLabel(mOrigin + mEdgePixels[edge]);
         if(label != 0)
-          region(label).mTouchLevel = std::min(region(label).mTouchLevel, clevel);
+          counts(label).mTouchLevel = std::min(counts(label).mTouchLevel, clevel);
       }
     }
     ONDEBUG(SPDLOG_INFO("Regions labeled={}", mLabelAlloc));
@@ -310,10 +316,14 @@ namespace Ravl2
     auto end = mRegionMap.begin() + mLabelAlloc;
 
     for(auto it = mRegionMap.begin(); it != end; ++it) {
-      if(it->mTotal < mMinSize || (it->mMaxValue - it->mMinValue) < mMinMargin) {
+      const size_t label = size_t(it - mRegionMap.begin()) + 1;
+      RegionCounts &regionCounts = mRegionCounts[label];
+      if(regionCounts.mTotal < mMinSize || (it->mMaxValue - it->mMinValue) < mMinMargin) {
         it->mThresh.clear();// Ignore these regions.
         continue;       // Not enough levels in the region.
       }
+      assert(regionCounts.mHist != nullptr);
+      LevelStats *const hist = regionCounts.mHist;
       // Build the cumulative histogram.
       int maxValue = it->mMaxValue;
       int minValue = it->mMinValue;
@@ -324,11 +334,11 @@ namespace Ravl2
       ONDEBUG(std::string histStr = fmt::format("Hist= {}->{} :", it->minValue, it->maxValue));
       // Build cumulative histogram.
       for(int i = minValue; i <= maxValue; i++) {
-        sum += it->hist()[i].mArea;
-        perimeter += it->hist()[i].mPerimeter;
+        sum += hist[i].mArea;
+        perimeter += hist[i].mPerimeter;
         chist[size_t(i)] = sum;
         mCumPerimeter[size_t(i)] = perimeter;
-        ONDEBUG(histStr += fmt::format(" {}", it->hist()[i].mArea));
+        ONDEBUG(histStr += fmt::format(" {}", hist[i].mArea));
       }
       assert(chist[size_t(maxValue)] == sum);
       ONDEBUG(SPDLOG_INFO("{}", histStr));
@@ -411,7 +421,7 @@ namespace Ravl2
 
       if(!newthresh.empty()) {
         if(mRejectBorderRegions) {
-          newthresh.erase(std::remove_if(newthresh.begin(), newthresh.end(), [touchLevel = it->mTouchLevel](const ExtremaThreshold &threshold) {
+          newthresh.erase(std::remove_if(newthresh.begin(), newthresh.end(), [touchLevel = regionCounts.mTouchLevel](const ExtremaThreshold &threshold) {
                             return threshold.mThresh >= touchLevel;
                           }),
                           newthresh.end());

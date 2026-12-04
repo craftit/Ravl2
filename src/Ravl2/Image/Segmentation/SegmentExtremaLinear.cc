@@ -169,14 +169,14 @@ namespace Ravl2
       if(component.mArea == 0 && !component.mTouched)
         return;
       assert(component.mLabel != 0);
-      auto &reg = this->region(component.mLabel);
-      auto &stats = reg.hist()[component.mLevel];
+      auto &regCounts = this->counts(component.mLabel);
+      auto &stats = regCounts.mHist[component.mLevel];
       stats.mArea += component.mArea;
       stats.mPerimeter += component.mPerimeter;
-      reg.mTotal += component.mArea;
-      reg.mPerimeter += component.mPerimeter;
+      regCounts.mTotal += component.mArea;
+      regCounts.mPerimeter += component.mPerimeter;
       if(component.mTouched)
-        reg.mTouchLevel = std::min(reg.mTouchLevel, component.mLevel);
+        regCounts.mTouchLevel = std::min(regCounts.mTouchLevel, component.mLevel);
       component.mArea = 0;
       component.mPerimeter = 0;
       component.mTouched = false;
@@ -186,7 +186,7 @@ namespace Ravl2
         return second;
       if(second == 0 || first == second)
         return first;
-      if(this->region(first).mTotal < this->region(second).mTotal)
+      if(this->counts(first).mTotal < this->counts(second).mTotal)
         std::swap(first, second);
       this->closeRegion(second, first, level);
       return first;
