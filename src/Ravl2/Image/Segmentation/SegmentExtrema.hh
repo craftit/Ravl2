@@ -43,7 +43,7 @@ namespace Ravl2
     //! \param maxRegionSize - Maximum region size. (0 = the area of each image processed)
     SegmentExtremaBase(uint32_t minRegionSize, int nMinMargin, int nlimitMaxValue = 255, size_t maxRegionSize = 0)
         : mStride(0),
-          mLabelAlloc(1),
+          mLabelAlloc(0),
           mOrigin(nullptr),
           mMinSize(minRegionSize),
           mMaxSize(maxRegionSize),
@@ -152,7 +152,6 @@ namespace Ravl2
       ExtremaRegion &operator=(ExtremaRegion &&) noexcept = default;
       ~ExtremaRegion() = default;
 
-      ExtremaRegion *mMerge = nullptr;//!< Region to merge with.
       std::unique_ptr<LevelStats[]> mHist;//!< Histogram of area and perimeter changes by level.
 
       //! The histogram, indexed by pixel value.
@@ -173,22 +172,29 @@ namespace Ravl2
     //! Find the labels around the pixel 'pix'
     // put the results into 'labelArray' which must be at least 4 labels long.
     // The number of labels found is returned.
-    int connectedLabels(ExtremaRegion **pix, ExtremaRegion **labelArray, int &labelledNeighbours);
+    int connectedLabels(uint32_t *pix, uint32_t *labelArray, int &labelledNeighbours);
 
     //! Add a new region.
-    void addRegion(ExtremaRegion **pix, int level, int perimeterDelta);
+    void addRegion(uint32_t *pix, int level, int perimeterDelta);
 
     //! Add pixel to region.
-    void addPixel(ExtremaRegion **pix, int level, ExtremaRegion *reg, int perimeterDelta);
+    void addPixel(uint32_t *pix, int level, uint32_t reg, int perimeterDelta);
 
     //! Add pixel to region.
-    void mergeRegions(ExtremaRegion **pix, int level, ExtremaRegion **labels, int n, int perimeterDelta);
+    void mergeRegions(uint32_t *pix, int level, uint32_t *labels, int n, int perimeterDelta);
 
     //! Generate thresholds
     void thresholds();
 
     //! Find matching label.
-    static ExtremaRegion *findLabel(ExtremaRegion **lab);
+    uint32_t findLabel(uint32_t *lab);
+
+    //! Resolve a non-zero label to its region record.
+    [[nodiscard]] ExtremaRegion &region(uint32_t label)
+    {
+      assert(label != 0);
+      return mRegionMap[size_t(label - 1)];
+    }
 
     //! Convert per-level counts into offsets and set up reverse-order cursors.
     void preparePixelOrder();
@@ -196,7 +202,10 @@ namespace Ravl2
     //! Group image-edge pixel offsets by intensity level.
     void prepareEdgePixels();
 
-    Array<ExtremaRegion *, 2> mPixs;
+    //! Label image; zero means unassigned.
+    Array<uint32_t, 2> mPixs;
+    //! Union-find parent by label; zero marks a root.
+    std::vector<uint32_t> mParent;
     std::vector<uint32_t> mSortedPixels;
     std::vector<uint32_t> mLevelStart;
     std::vector<uint32_t> mLevelWrite;
@@ -209,7 +218,7 @@ namespace Ravl2
     std::ptrdiff_t mStride = 0;// Image stride.
     unsigned mLabelAlloc = 0;
     IndexRange<1> mValueRange;            // Range of pixel values.
-    ExtremaRegion **mOrigin = nullptr;// Origin of image.
+    uint32_t *mOrigin = nullptr;// Origin of image.
 
     // Parameters.
 
@@ -432,7 +441,7 @@ namespace Ravl2
     mLevelStart.assign(size_t(mLimitMaxValue + 2), 0);
     mEdgeScratch.clear();
     mPerimeterExact = true;
-    fill(clipUnsafe(mPixs, img.range()), nullptr);
+    fill(clipUnsafe(mPixs, img.range()), 0);
 
     // Count pixels at each level, finding the range of values as we go.
     mValueRange = IndexRange<1>::mostEmpty();
@@ -491,7 +500,7 @@ namespace Ravl2
     mLevelStart.assign(size_t(mLimitMaxValue + 2), 0);
     mEdgeScratch.clear();
     mPerimeterExact = false;
-    fill(clipUnsafe(mPixs, img.range()), nullptr);
+    fill(clipUnsafe(mPixs, img.range()), 0);
 
     // Count pixels in the ROI, finding the range of values as we go.
     mValueRange = IndexRange<1>::mostEmpty();

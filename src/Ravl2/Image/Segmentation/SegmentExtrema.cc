@@ -41,18 +41,21 @@ namespace Ravl2
       throw std::length_error("SegmentExtrema: image is too large for 32-bit pixel offsets");
 
     // Allocate region labels.
-    mPixs = Array<ExtremaRegion *, 2>(imgRect);
-    fill(mPixs, nullptr);
+    mPixs = Array<uint32_t, 2>(imgRect);
+    fill(mPixs, 0);
     mOrigin = &(mPixs[rect.min()]);
     mStride = mPixs.stride(0);
 
     assert(!rect.empty());
-    // Create region map. Pixels point into it, so it can't grow later. A region is only created for a pixel with
-    // no labelled 4-neighbour, so creators form an independent set of the grid: at most ceil(area / 2).
+    // Create region map. Labels index it, so it can't grow during region generation. A region is only
+    // created for a pixel with no labelled 4-neighbour, so creators form an independent set of the grid:
+    // at most ceil(area / 2).
     // (area / 2 rounded down overflowed on checkerboard images and 1x1 images.)
     size_t newSize = size_t((rect.area() + 1) / 2);
     if(mRegionMap.size() < newSize)
       mRegionMap.resize(newSize);
+    if(mParent.size() < mRegionMap.size() + 1)
+      mParent.resize(mRegionMap.size() + 1);
   }
 
   void SegmentExtremaBase::preparePixelOrder()
@@ -84,22 +87,21 @@ namespace Ravl2
   // This looks at the region assosciated with a given pixel,
   // and resolves any merged regions to the current label.
 
-  inline SegmentExtremaBase::ExtremaRegion *SegmentExtremaBase::findLabel(ExtremaRegion **pix)
+  inline uint32_t SegmentExtremaBase::findLabel(uint32_t *pix)
   {
-    ExtremaRegion *lab = *pix;
-    if(lab == nullptr || lab->mMerge == nullptr)
-      return lab;
-    ExtremaRegion *at = lab->mMerge;
-    while(at->mMerge != nullptr)
-      at = at->mMerge;
-    // Relabel mappings so its faster next time.
-    do {
-      ExtremaRegion *tmp = lab;
-      lab = lab->mMerge;
-      tmp->mMerge = at;
-    } while(lab != at);
-    *pix = at;// This makes things run slightly faster, but we loose info about the pixel.
-    return at;
+    uint32_t label = *pix;
+    if(label == 0)
+      return 0;
+    uint32_t root = label;
+    while(mParent[root] != 0)
+      root = mParent[root];
+    while(label != root) {
+      uint32_t next = mParent[label];
+      mParent[label] = root;
+      label = next;
+    }
+    *pix = root;// This makes things run slightly faster, but we lose info about the pixel.
+    return root;
   }
 
   //: Find the number of distinct labels around the pixel 'pix'
@@ -108,30 +110,30 @@ namespace Ravl2
   // Puts the results into 'labelArray' which must be at least 4 labels long.
   // The total number of labels found is returned.
 
-  inline int SegmentExtremaBase::connectedLabels(ExtremaRegion **pix, ExtremaRegion **labelArray, int &labelledNeighbours)
+  inline int SegmentExtremaBase::connectedLabels(uint32_t *pix, uint32_t *labelArray, int &labelledNeighbours)
   {
     //cerr << "SegmentExtremaBase::connectedLabels(), Pix=" << ((void *) pix) << "\n";
     int n = 0;
     labelledNeighbours = 0;
-    ExtremaRegion *l1 = findLabel(pix + 1);
-    if(l1 != nullptr) {
+    uint32_t l1 = findLabel(pix + 1);
+    if(l1 != 0) {
       labelledNeighbours++;
       labelArray[n++] = l1;
     }
-    ExtremaRegion *l2 = findLabel(pix + mStride);
-    if(l2 != nullptr) {
+    uint32_t l2 = findLabel(pix + mStride);
+    if(l2 != 0) {
       labelledNeighbours++;
       if(l2 != l1)
         labelArray[n++] = l2;
     }
-    ExtremaRegion *l3 = findLabel(pix - 1);
-    if(l3 != nullptr) {
+    uint32_t l3 = findLabel(pix - 1);
+    if(l3 != 0) {
       labelledNeighbours++;
       if(l3 != l1 && l3 != l2)
         labelArray[n++] = l3;
     }
-    ExtremaRegion *l4 = findLabel(pix - mStride);
-    if(l4 != nullptr) {
+    uint32_t l4 = findLabel(pix - mStride);
+    if(l4 != 0) {
       labelledNeighbours++;
       if(l4 != l1 && l4 != l2 && l4 != l3)
         labelArray[n++] = l4;
@@ -139,29 +141,31 @@ namespace Ravl2
     return n;
   }
 
-  inline void SegmentExtremaBase::addRegion(ExtremaRegion **pix, int level, int perimeterDelta)
+  inline void SegmentExtremaBase::addRegion(uint32_t *pix, int level, int perimeterDelta)
   {
     if(mLabelAlloc >= mRegionMap.size())
       throw std::logic_error("SegmentExtrema: more regions than the region map allows");
-    ExtremaRegion &region = mRegionMap[mLabelAlloc++];
-    *pix = &region;
-    region.mTotal = 0;
-    region.mPerimeter = perimeterDelta;
-    region.mTouchLevel = std::numeric_limits<int>::max();
-    region.mMerge = nullptr;//&region;
+    const uint32_t label = static_cast<uint32_t>(mLabelAlloc + 1);
+    ++mLabelAlloc;
+    ExtremaRegion &newRegion = region(label);
+    *pix = label;
+    mParent[label] = 0;
+    newRegion.mTotal = 0;
+    newRegion.mPerimeter = perimeterDelta;
+    newRegion.mTouchLevel = std::numeric_limits<int>::max();
     int nlevel = level + 1;// Don't need to clear this level as its going to be set anyway
-    if(region.mHist == nullptr) {
-      region.mHist = popHist(nlevel);
+    if(newRegion.mHist == nullptr) {
+      newRegion.mHist = popHist(nlevel);
     } else {
-      int clearSize = (region.mMaxValue + 1) - nlevel;
+      int clearSize = (newRegion.mMaxValue + 1) - nlevel;
       if(clearSize > 0) {
-        memset(&(region.hist()[nlevel]), 0, size_t(clearSize) * sizeof(LevelStats));
+        memset(&(newRegion.hist()[nlevel]), 0, size_t(clearSize) * sizeof(LevelStats));
       }
     }
 #ifndef NDEBUG
     // Check the histogram is clear.
     for(int i = nlevel; i <= mValueRange.max(); i++) {
-      if(region.hist()[i].mArea != 0 || region.hist()[i].mPerimeter != 0) {
+      if(newRegion.hist()[i].mArea != 0 || newRegion.hist()[i].mPerimeter != 0) {
         SPDLOG_WARN("Non zero at {} Max={}", i, mValueRange.max());
         abort();
       }
@@ -169,68 +173,70 @@ namespace Ravl2
 #endif
 
     auto offset = pix - mOrigin;
-    region.mMinat = toIndex((offset / mStride) + 1, (offset % mStride) + 1) + mPixs.range().min();
-    ONDEBUG(SPDLOG_INFO("Region mMinat={} level={} Pix={} Offset={} Stride={} origin={}", region.mMinat, level, static_cast<void *>(pix), offset, mStride, static_cast<void *>(mOrigin)));
-    RavlAssert(&mPixs[region.mMinat] == pix);
-    region.mMinValue = level;
-    region.mMaxValue = mValueRange.max();
-    region.hist()[level].mArea = 1;
-    region.hist()[level].mPerimeter = perimeterDelta;
-    region.mTotal = 1;
-    region.mThresh.clear();
-    region.mClosed = nullptr;
+    newRegion.mMinat = toIndex((offset / mStride) + 1, (offset % mStride) + 1) + mPixs.range().min();
+    ONDEBUG(SPDLOG_INFO("Region mMinat={} level={} Pix={} Offset={} Stride={} origin={}", newRegion.mMinat, level, static_cast<void *>(pix), offset, mStride, static_cast<void *>(mOrigin)));
+    RavlAssert(&mPixs[newRegion.mMinat] == pix);
+    newRegion.mMinValue = level;
+    newRegion.mMaxValue = mValueRange.max();
+    newRegion.hist()[level].mArea = 1;
+    newRegion.hist()[level].mPerimeter = perimeterDelta;
+    newRegion.mTotal = 1;
+    newRegion.mThresh.clear();
+    newRegion.mClosed = nullptr;
   }
 
   //: Add pixel to region.
 
-  inline void SegmentExtremaBase::addPixel(ExtremaRegion **pix, int level, ExtremaRegion *reg, int perimeterDelta)
+  inline void SegmentExtremaBase::addPixel(uint32_t *pix, int level, uint32_t regLabel, int perimeterDelta)
   {
+    ExtremaRegion *reg = &region(regLabel);
     reg->hist()[level].mArea++;
     reg->hist()[level].mPerimeter += perimeterDelta;
     reg->mTotal++;
     reg->mPerimeter += perimeterDelta;
-    *pix = reg;
+    *pix = regLabel;
   }
 
   //: Add pixel to region.
 
-  inline void SegmentExtremaBase::mergeRegions(ExtremaRegion **pix, int level, ExtremaRegion **labels, int n, int perimeterDelta)
+  inline void SegmentExtremaBase::mergeRegions(uint32_t *pix, int level, uint32_t *labels, int n, int perimeterDelta)
   {
     ONDEBUG(SPDLOG_INFO("mergeRegions() Pix={} Level={} N={}", static_cast<void *>(pix), level, n));
-    auto maxValue = labels[0]->mTotal;
-    ExtremaRegion *max = labels[0];
+    auto maxValue = region(labels[0]).mTotal;
+    uint32_t maxLabel = labels[0];
 
     // Find largest region.
     int i;
     for(i = 1; i < n; i++) {
-      auto tot = labels[i]->mTotal;
+      auto tot = region(labels[i]).mTotal;
       if(maxValue < tot) {
-        max = labels[i];
+        maxLabel = labels[i];
         maxValue = tot;
       }
     }
 
     // Merge regions, and finalise
     for(i = 0; i < n; i++) {
-      if(labels[i] == max)
+      if(labels[i] == maxLabel)
         continue;
-      ExtremaRegion &oldr = *labels[i];
+      ExtremaRegion &oldr = region(labels[i]);
+      ExtremaRegion &maxRegion = region(maxLabel);
       oldr.mMaxValue = level;
-      oldr.mMerge = max;
-      oldr.mClosed = max;
-      max->mTouchLevel = std::min(max->mTouchLevel, oldr.mTouchLevel);
+      mParent[labels[i]] = maxLabel;
+      oldr.mClosed = &maxRegion;
+      maxRegion.mTouchLevel = std::min(maxRegion.mTouchLevel, oldr.mTouchLevel);
 
       // If we don't need the histogram, put it back in a pool
       if(oldr.mHist != nullptr && (oldr.mTotal < mMinSize || ((level - oldr.mMinValue) < mMinMargin))) {
         pushHist(std::move(oldr.mHist), level);
       }
 
-      max->mTotal += oldr.mTotal;
-      max->mPerimeter += oldr.mPerimeter;
-      max->hist()[level].mArea += oldr.mTotal;
-      max->hist()[level].mPerimeter += oldr.mPerimeter;
+      maxRegion.mTotal += oldr.mTotal;
+      maxRegion.mPerimeter += oldr.mPerimeter;
+      maxRegion.hist()[level].mArea += oldr.mTotal;
+      maxRegion.hist()[level].mPerimeter += oldr.mPerimeter;
     }
-    addPixel(pix, level, max, perimeterDelta);
+    addPixel(pix, level, maxLabel, perimeterDelta);
   }
 
   //: Generate regions.
@@ -240,14 +246,14 @@ namespace Ravl2
     if(mValueRange.empty())
       return;// Every pixel is above the value limit.
     int clevel = mValueRange.min();
-    ExtremaRegion *labels[6];
+    uint32_t labels[6];
 
     // For each grey level value in image.
     for(; clevel <= mValueRange.max(); clevel++) {
       const uint32_t levelStart = mLevelStart[size_t(clevel)];
       const uint32_t levelEnd = mLevelStart[size_t(clevel + 1)];
       for(uint32_t pixel = levelStart; pixel < levelEnd; ++pixel) {
-        ExtremaRegion **at = mOrigin + mSortedPixels[pixel];
+        uint32_t *at = mOrigin + mSortedPixels[pixel];
         // Got a standard pixel.
         // ONDEBUG(SPDLOG_INFO("Pixel={} Region={}", static_cast<void *>(at), static_cast<void *>(at->region)));
 
@@ -274,9 +280,9 @@ namespace Ravl2
       const uint32_t edgeStart = mEdgeLevelStart[size_t(clevel)];
       const uint32_t edgeEnd = mEdgeLevelStart[size_t(clevel + 1)];
       for(uint32_t edge = edgeStart; edge < edgeEnd; ++edge) {
-        ExtremaRegion *region = findLabel(mOrigin + mEdgePixels[edge]);
-        if(region != nullptr)
-          region->mTouchLevel = std::min(region->mTouchLevel, clevel);
+        uint32_t label = findLabel(mOrigin + mEdgePixels[edge]);
+        if(label != 0)
+          region(label).mTouchLevel = std::min(region(label).mTouchLevel, clevel);
       }
     }
     ONDEBUG(SPDLOG_INFO("Regions labeled={}", mLabelAlloc));
