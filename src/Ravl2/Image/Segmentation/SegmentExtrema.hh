@@ -13,8 +13,10 @@
 #include <type_traits>
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -29,9 +31,8 @@
 namespace Ravl2
 {
 
-  //: Common parts to segmenting extrema.
-
-  class SegmentExtremaBase
+  //! Shared region records, threshold selection, and output generation for extrema extractors.
+  class SegmentExtremaCore
   {
   public:
     using RealT = float;
@@ -41,10 +42,8 @@ namespace Ravl2
     //! \param nMinMargin - Threshold for region stability.
     //! \param nlimitMaxValue - Maximum pixel value.
     //! \param maxRegionSize - Maximum region size. (0 = the area of each image processed)
-    SegmentExtremaBase(uint32_t minRegionSize, int nMinMargin, int nlimitMaxValue = 255, size_t maxRegionSize = 0)
-        : mStride(0),
-          mLabelAlloc(0),
-          mOrigin(nullptr),
+    SegmentExtremaCore(uint32_t minRegionSize, int nMinMargin, int nlimitMaxValue = 255, size_t maxRegionSize = 0)
+        : mLabelAlloc(0),
           mMinSize(minRegionSize),
           mMaxSize(maxRegionSize),
           mMaxSizeIsImageArea(maxRegionSize == 0),
@@ -54,24 +53,12 @@ namespace Ravl2
       histStack.reserve(100);
     }
 
-    SegmentExtremaBase(const SegmentExtremaBase &) = delete;
-    SegmentExtremaBase &operator=(const SegmentExtremaBase &) = delete;
+    SegmentExtremaCore(const SegmentExtremaCore &) = delete;
+    SegmentExtremaCore &operator=(const SegmentExtremaCore &) = delete;
 
-    //! Destructor.
-    ~SegmentExtremaBase();
+    ~SegmentExtremaCore() = default;
 
-    //! Setup structures for a given image size.
-    void SetupImage(const IndexRange<2> &rect);
-
-    //! Generate regions.
-    void GenerateRegions();
-
-    //! Get number of levels being considered.
-    [[nodiscard]] unsigned levels() const
-    {
-      return mLevelStart.empty() ? 0u : unsigned(mLevelStart.size() - 1);
-    }
-
+  public:
     //! Access minimum size.
     [[nodiscard]] auto minSize() const
     {
@@ -110,7 +97,6 @@ namespace Ravl2
 
 
   protected:
-
     //! Extrema threshold information.
 
     class ExtremaThreshold
@@ -128,13 +114,6 @@ namespace Ravl2
     {
       uint32_t mArea = 0;
       int32_t mPerimeter = 0;
-    };
-
-    //! Image-edge pixel offset and its intensity level.
-    struct EdgePixel
-    {
-      uint32_t mOffset;
-      int mLevel;
     };
 
     //! Extremal region
@@ -168,26 +147,27 @@ namespace Ravl2
       ExtremaRegion *mClosed = nullptr;
     };
 
+    struct HistStackC
+    {
+      HistStackC(int nmax, std::unique_ptr<LevelStats[]> nstack)
+          : max(nmax),
+            data(std::move(nstack))
+      {}
+      int max = 0;
+      std::unique_ptr<LevelStats[]> data;
+    };
 
-    //! Find the labels around the pixel 'pix'
-    // put the results into 'labelArray' which must be at least 4 labels long.
-    // The number of labels found is returned.
-    int connectedLabels(uint32_t *pix, uint32_t *labelArray, int &labelledNeighbours);
+    //! Prepare region records for an image, keeping at least the requested capacity.
+    void setupRegions(const IndexRange<2> &rect, size_t minCapacity = 0);
 
-    //! Add a new region.
-    void addRegion(uint32_t *pix, int level, int perimeterDelta);
+    //! Create a region record and return its non-zero label.
+    uint32_t newRegion(const Index<2> &seed, int level, int perimeterDelta);
 
-    //! Add pixel to region.
-    void addPixel(uint32_t *pix, int level, uint32_t reg, int perimeterDelta);
+    //! Close one region into another at the given level.
+    void closeRegion(uint32_t fromLabel, uint32_t intoLabel, int level);
 
-    //! Add pixel to region.
-    void mergeRegions(uint32_t *pix, int level, uint32_t *labels, int n, int perimeterDelta);
-
-    //! Generate thresholds
+    //! Generate thresholds.
     void thresholds();
-
-    //! Find matching label.
-    uint32_t findLabel(uint32_t *lab);
 
     //! Resolve a non-zero label to its region record.
     [[nodiscard]] ExtremaRegion &region(uint32_t label)
@@ -196,29 +176,69 @@ namespace Ravl2
       return mRegionMap[size_t(label - 1)];
     }
 
-    //! Convert per-level counts into offsets and set up reverse-order cursors.
-    void preparePixelOrder();
+    //! Get a new histogram.
+    std::unique_ptr<LevelStats[]> popHist(int level)
+    {
+      assert(level >= 0);
+      if(histStack.empty()) {
+        assert(mLimitMaxValue > 0);
+        return std::make_unique<LevelStats[]>(size_t(mLimitMaxValue + 2));
+      }
+      HistStackC &ret = histStack.back();
+      std::unique_ptr<LevelStats[]> rret = std::move(ret.data);
+      int clearSize = std::max(ret.max + 1, 3) - level;
+      histStack.pop_back();
+      if(clearSize > 0)
+        memset(rret.get() + level, 0, sizeof(LevelStats) * size_t(clearSize));
+      return rret;
+    }
 
-    //! Group image-edge pixel offsets by intensity level.
-    void prepareEdgePixels();
+    //! Return an unused histogram to the pool.
+    void pushHist(std::unique_ptr<LevelStats[]> stack, int used)
+    {
+      histStack.emplace_back(used, std::move(stack));
+    }
 
-    //! Label image; zero means unassigned.
-    Array<uint32_t, 2> mPixs;
-    //! Union-find parent by label; zero marks a root.
-    std::vector<uint32_t> mParent;
-    std::vector<uint32_t> mSortedPixels;
-    std::vector<uint32_t> mLevelStart;
-    std::vector<uint32_t> mLevelWrite;
-    std::vector<uint32_t> mEdgePixels;
-    std::vector<uint32_t> mEdgeLevelStart;
-    std::vector<EdgePixel> mEdgeScratch;
+    //! Trace one contour from a known crack edge.
+    template <bool kCheckBounds, class PixelT>
+    bool traceContour(const Array<PixelT, 2> &img,
+                      int threshold,
+                      const CrackC &startEdge,
+                      Boundary &boundary,
+                      size_t reserveEdges,
+                      uint64_t maxEdges) const;
+
+    //! Trace the outer contour and discover hole contours until the perimeter is complete.
+    template <bool kCheckBounds, class PixelT>
+    bool traceRegionBoundary(const Array<PixelT, 2> &img,
+                             const Index<2> &seed,
+                             int threshold,
+                             uint32_t area,
+                             int32_t perimeter,
+                             Boundary &boundary) const;
+
+    //! Build region boundaries with the supplied flood-fill workspace.
+    template <class PixelT>
+    std::vector<Boundary> growRegionBoundary(const Array<PixelT, 2> &img, FloodRegionC<PixelT> &flood);
+
+    template <class PixelT>
+    void growRegionBoundary(const Array<PixelT, 2> &img,
+                            FloodRegionC<PixelT> &flood,
+                            std::vector<Boundary> &boundaries,
+                            ExtremaRegion &region);
+
+    //! Build region masks with the supplied flood-fill workspace.
+    template <class PixelT>
+    std::vector<Array<int, 2>> growRegionMask(const Array<PixelT, 2> &img, FloodRegionC<PixelT> &flood);
+
+    template <class PixelT>
+    std::vector<Array<int, 2>> growRegionMask(FloodRegionC<PixelT> &flood, ExtremaRegion &region);
+
+
     bool mPerimeterExact = false;
-
     std::vector<ExtremaRegion> mRegionMap;
-    std::ptrdiff_t mStride = 0;// Image stride.
     unsigned mLabelAlloc = 0;
     IndexRange<1> mValueRange;            // Range of pixel values.
-    uint32_t *mOrigin = nullptr;// Origin of image.
 
     // Parameters.
 
@@ -234,41 +254,62 @@ namespace Ravl2
     std::vector<uint32_t> mCumHist;          //!< Working space for thresholds().
     std::vector<int32_t> mCumPerimeter;      //!< Working space for thresholds().
 
-    struct HistStackC {
-      HistStackC(int nmax, std::unique_ptr<LevelStats[]> nstack)
-        : max(nmax),
-          data(std::move(nstack))
-      {}
-      int max = 0;
-      std::unique_ptr<LevelStats[]> data;
+    std::vector<HistStackC> histStack;
+  };
+
+  //! Matas sorted-pixel traversal state and region-generation implementation.
+  class SegmentExtremaBase : public SegmentExtremaCore
+  {
+  public:
+    SegmentExtremaBase(uint32_t minRegionSize, int nMinMargin, int limitMaxValue = 255, size_t maxRegionSize = 0)
+        : SegmentExtremaCore(minRegionSize, nMinMargin, limitMaxValue, maxRegionSize),
+          mStride(0),
+          mOrigin(nullptr)
+    {}
+
+    SegmentExtremaBase(const SegmentExtremaBase &) = delete;
+    SegmentExtremaBase &operator=(const SegmentExtremaBase &) = delete;
+    ~SegmentExtremaBase() = default;
+
+    //! Setup Matas traversal buffers for an image size.
+    void SetupImage(const IndexRange<2> &rect);
+
+    //! Generate regions using the sorted-pixel traversal.
+    void GenerateRegions();
+
+    //! Get number of levels being considered.
+    [[nodiscard]] unsigned levels() const
+    {
+      return mLevelStart.empty() ? 0u : unsigned(mLevelStart.size() - 1);
+    }
+
+  protected:
+    //! Find the labels around the pixel 'pix'.
+    int connectedLabels(uint32_t *pix, uint32_t *labelArray, int &labelledNeighbours);
+    void addRegion(uint32_t *pix, int level, int perimeterDelta);
+    void addPixel(uint32_t *pix, int level, uint32_t reg, int perimeterDelta);
+    void mergeRegions(uint32_t *pix, int level, uint32_t *labels, int n, int perimeterDelta);
+    uint32_t findLabel(uint32_t *lab);
+    void preparePixelOrder();
+    void prepareEdgePixels();
+
+    //! Image-edge pixel offset and its intensity level.
+    struct EdgePixel
+    {
+      uint32_t mOffset;
+      int mLevel;
     };
 
-    std::vector<HistStackC> histStack;
-
-    //! Get a new histogram.
-    std::unique_ptr<LevelStats[]> popHist(int level)
-    {
-      assert(level >= 0);
-      if(histStack.empty()) {
-        // Should this deal with negative pixel values?
-        assert(mLimitMaxValue > 0);
-        auto val = std::make_unique<LevelStats[]>(size_t(mLimitMaxValue + 2));// zeroed
-        return val;
-      }
-      HistStackC &ret = histStack.back();
-      std::unique_ptr<LevelStats[]> rret = std::move(ret.data);
-      int clearSize = std::max(ret.max + 1, 3) - level;
-      histStack.pop_back();
-      if(clearSize > 0)
-        memset(rret.get() + level, 0, sizeof(LevelStats) * size_t(clearSize));
-      return rret;
-    }
-
-    //! Push unused histogram
-    void pushHist(std::unique_ptr<LevelStats[]> stack, int used)
-    {
-      histStack.emplace_back(used, std::move(stack));
-    }
+    Array<uint32_t, 2> mPixs;
+    std::vector<uint32_t> mParent;
+    std::vector<uint32_t> mSortedPixels;
+    std::vector<uint32_t> mLevelStart;
+    std::vector<uint32_t> mLevelWrite;
+    std::vector<uint32_t> mEdgePixels;
+    std::vector<uint32_t> mEdgeLevelStart;
+    std::vector<EdgePixel> mEdgeScratch;
+    std::ptrdiff_t mStride;
+    uint32_t *mOrigin;
   };
 
   //! @brief Maximally Stable Extremal Region's  (MSER's)
@@ -400,35 +441,17 @@ namespace Ravl2
     //! Sort pixels in the specified regions of interest.
     bool sortPixels(const Array<PixelT, 2> &img, const IndexRangeSet<2> &roi);
 
-    //! Grow regions.
-    std::vector<Boundary> growRegionBoundary(const Array<PixelT, 2> &img);
+    //! Grow regions using the shared output implementation.
+    std::vector<Boundary> growRegionBoundary(const Array<PixelT, 2> &img)
+    {
+      return SegmentExtremaCore::growRegionBoundary(img, mFlood);
+    }
 
-    //! Grow regions associated with a extrema.
-    void growRegionBoundary(const Array<PixelT, 2> &img, std::vector<Boundary> &boundaries, ExtremaRegion &region);
-
-    //! Trace one contour from a known crack edge.
-    template <bool kCheckBounds>
-    bool traceContour(const Array<PixelT, 2> &img,
-                      int threshold,
-                      const CrackC &startEdge,
-                      Boundary &boundary,
-                      size_t reserveEdges,
-                      uint64_t maxEdges) const;
-
-    //! Trace the outer contour and discover hole contours until the perimeter is complete.
-    template <bool kCheckBounds>
-    bool traceRegionBoundary(const Array<PixelT, 2> &img,
-                             const Index<2> &seed,
-                             int threshold,
-                             uint32_t area,
-                             int32_t perimeter,
-                             Boundary &boundary) const;
-
-    //! Grow regions.
-    std::vector<Array<int, 2>> growRegionMask(const Array<PixelT, 2> &img);
-
-    //! Grow regions associated with a extrema.
-    std::vector<Array<int, 2>> growRegionMask(ExtremaRegion &region);
+    //! Grow masks using the shared output implementation.
+    std::vector<Array<int, 2>> growRegionMask(const Array<PixelT, 2> &img)
+    {
+      return SegmentExtremaCore::growRegionMask(img, mFlood);
+    }
 
     FloodRegionC<PixelT> mFlood;//!< Region fill code.
   };
@@ -545,14 +568,13 @@ namespace Ravl2
     return true;
   }
 
-  template <class PixelT>
-  template <bool kCheckBounds>
-  bool SegmentExtrema<PixelT>::traceContour(const Array<PixelT, 2> &img,
-                                             int threshold,
-                                             const CrackC &startEdge,
-                                             Boundary &boundary,
-                                             size_t reserveEdges,
-                                             uint64_t maxEdges) const
+  template <bool kCheckBounds, class PixelT>
+  bool SegmentExtremaCore::traceContour(const Array<PixelT, 2> &img,
+                                        int threshold,
+                                        const CrackC &startEdge,
+                                        Boundary &boundary,
+                                        size_t reserveEdges,
+                                        uint64_t maxEdges) const
   {
     const auto *origin = img.origin_address();
     const std::ptrdiff_t rowStride = img.strides()[0];
@@ -561,6 +583,7 @@ namespace Ravl2
       return origin + rowStride * at[0] + colStride * at[1];
     };
     const auto inside = [&img, threshold, &pixelAddress](const Index<2> &at) {
+      (void)img;
       if constexpr(kCheckBounds) {
         return img.range().contains(at) && int(*pixelAddress(at)) <= threshold;
       } else {
@@ -624,14 +647,13 @@ namespace Ravl2
     return false;
   }
 
-  template <class PixelT>
-  template <bool kCheckBounds>
-  bool SegmentExtrema<PixelT>::traceRegionBoundary(const Array<PixelT, 2> &img,
-                                                   const Index<2> &seed,
-                                                   int threshold,
-                                                   uint32_t area,
-                                                   int32_t perimeter,
-                                                   Boundary &boundary) const
+  template <bool kCheckBounds, class PixelT>
+  bool SegmentExtremaCore::traceRegionBoundary(const Array<PixelT, 2> &img,
+                                               const Index<2> &seed,
+                                               int threshold,
+                                               uint32_t area,
+                                               int32_t perimeter,
+                                               Boundary &boundary) const
   {
     if(perimeter <= 0 || !img.range().contains(seed))
       return false;
@@ -642,6 +664,7 @@ namespace Ravl2
       return origin + rowStride * at[0] + colStride * at[1];
     };
     const auto inside = [&img, threshold, &pixelAddress](const Index<2> &at) {
+      (void)img;
       if constexpr(kCheckBounds) {
         return img.range().contains(at) && int(*pixelAddress(at)) <= threshold;
       } else {
@@ -874,10 +897,10 @@ namespace Ravl2
   }
 
   template <class PixelT>
-  std::vector<Boundary> SegmentExtrema<PixelT>::growRegionBoundary(const Array<PixelT, 2> &img)
+  std::vector<Boundary> SegmentExtremaCore::growRegionBoundary(const Array<PixelT, 2> &img,
+                                                                FloodRegionC<PixelT> &flood)
   {
-    //cerr << "SegmentExtremaBase::GrowRegions() \n";
-    mFlood.SetupImage(img);
+    flood.SetupImage(img);
 
     std::vector<Boundary> bounds;
     bounds.reserve(size_t(img.range().area()) / (mMinSize * 3u));
@@ -887,7 +910,7 @@ namespace Ravl2
     end += mLabelAlloc;
     for(auto it = mRegionMap.begin(); it != end; ++it) {
       if(!it->mThresh.empty()) {
-        growRegionBoundary(img, bounds, *it);
+        growRegionBoundary(img, flood, bounds, *it);
       }
       it->mThresh.clear();
     }
@@ -896,7 +919,10 @@ namespace Ravl2
   }
 
   template <class PixelT>
-  void SegmentExtrema<PixelT>::growRegionBoundary(const Array<PixelT, 2> &img, std::vector<Boundary> &ret, ExtremaRegion &region)
+  void SegmentExtremaCore::growRegionBoundary(const Array<PixelT, 2> &img,
+                                               FloodRegionC<PixelT> &flood,
+                                               std::vector<Boundary> &ret,
+                                               ExtremaRegion &region)
   {
     for(size_t i = 0; i < region.mThresh.size(); i++) {
       Boundary boundary;
@@ -917,8 +943,8 @@ namespace Ravl2
                                                                  threshold.mPerimeter,
                                                                  boundary);
       }
-      if(!traced && !mFlood.GrowRegion(region.mMinat, FloodRegionLessThanThresholdC<PixelT>(PixelT(threshold.mThresh)), boundary, mMaxSize)) {
-        SPDLOG_WARN("growRegionBoundary, Failed to grow region at:{} Threshold:{} Area:{} SeedValue:{}", region.mMinat, threshold.mThresh, threshold.mArea, mFlood.Image()[region.mMinat]);
+      if(!traced && !flood.GrowRegion(region.mMinat, FloodRegionLessThanThresholdC<PixelT>(PixelT(threshold.mThresh)), boundary, mMaxSize)) {
+        SPDLOG_WARN("growRegionBoundary, Failed to grow region at:{} Threshold:{} Area:{} SeedValue:{}", region.mMinat, threshold.mThresh, threshold.mArea, flood.Image()[region.mMinat]);
         continue;
       }
 #ifndef NDEBUG
@@ -933,10 +959,10 @@ namespace Ravl2
   }
 
   template <class PixelT>
-  std::vector<Array<int, 2>> SegmentExtrema<PixelT>::growRegionMask(const Array<PixelT, 2> &img)
+  std::vector<Array<int, 2>> SegmentExtremaCore::growRegionMask(const Array<PixelT, 2> &img,
+                                                                 FloodRegionC<PixelT> &flood)
   {
-    //cerr << "SegmentExtremaBase::GrowRegions() \n";
-    mFlood.SetupImage(img);
+    flood.SetupImage(img);
 
     std::vector<Array<int, 2>> masks;
     if(mLabelAlloc == 0)
@@ -944,7 +970,7 @@ namespace Ravl2
     auto end = mRegionMap.begin() + mLabelAlloc;
     for(auto it = mRegionMap.begin(); it != end; ++it) {
       if(!it->mThresh.empty()) {
-        auto regions = growRegionMask(*it);
+        auto regions = growRegionMask(flood, *it);
         masks.insert(masks.end(), regions.begin(), regions.end());
       }
       it->mThresh.clear();
@@ -954,13 +980,13 @@ namespace Ravl2
   }
 
   template <class PixelT>
-  std::vector<Array<int, 2>> SegmentExtrema<PixelT>::growRegionMask(ExtremaRegion &region)
+  std::vector<Array<int, 2>> SegmentExtremaCore::growRegionMask(FloodRegionC<PixelT> &flood, ExtremaRegion &region)
   {
     std::vector<Array<int, 2>> ret;
     //cerr << " thresholds=" << region.nThresh << "\n";
     for(size_t i = 0; i < region.mThresh.size(); i++) {
       Array<int, 2> mask;
-      if(mFlood.GrowRegion(region.mMinat, FloodRegionLessThanThresholdC<PixelT>(PixelT(region.mThresh[i].mThresh)), mask, 1, mMaxSize))
+      if(flood.GrowRegion(region.mMinat, FloodRegionLessThanThresholdC<PixelT>(PixelT(region.mThresh[i].mThresh)), mask, 1, mMaxSize))
         ret.push_back(std::move(mask));
     }
     return ret;

@@ -5,10 +5,14 @@
 #include <stdexcept>
 #include <random>
 #include <unordered_set>
+#include <algorithm>
+#include <tuple>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <spdlog/spdlog.h>
 #include "Ravl2/Image/Segmentation/FloodRegion.hh"
 #include "Ravl2/Image/Segmentation/SegmentExtrema.hh"
+#include "Ravl2/Image/Segmentation/SegmentExtremaLinear.hh"
 #include "Ravl2/Image/Segmentation/ConnectedComponents.hh"
 #include "Ravl2/Image/Segmentation/Segmentation.hh"
 
@@ -110,6 +114,136 @@ namespace Ravl2
     Array<uint8_t, 2> single({1, 1}, 50);
     SegmentExtrema<uint8_t> segmentSingle(1);
     CHECK_NOTHROW((void)segmentSingle.apply(single));
+  }
+
+  TEST_CASE("SegmentExtremaLinear matches nested regions and flood-fill areas")
+  {
+    Array<uint8_t, 2> nested({32, 32}, 220);
+    fill(clip(nested, IndexRange<2>({{5, 26}, {5, 26}})), 80);
+    fill(clip(nested, IndexRange<2>({{10, 21}, {10, 21}})), 20);
+
+    struct Candidate
+    {
+      Index<2> mSeed;
+      int mThreshold;
+      uint32_t mArea;
+    };
+    const auto collect = [](auto &segment, const auto &image) {
+      std::vector<Candidate> found;
+      segment.apply(image, [&](const Index<2> &seed, int threshold, uint32_t area) {
+        found.push_back({seed, threshold, area});
+      });
+      return found;
+    };
+    const auto sortCandidates = [](std::vector<Candidate> &found) {
+      std::sort(found.begin(), found.end(), [](const Candidate &a, const Candidate &b) {
+        return std::tuple {a.mSeed[0], a.mSeed[1], a.mThreshold, a.mArea} <
+               std::tuple {b.mSeed[0], b.mSeed[1], b.mThreshold, b.mArea};
+      });
+    };
+
+    SegmentExtrema<uint8_t> reference(3, 2);
+    SegmentExtremaLinear<uint8_t> linear(3, 2);
+    auto referenceCandidates = collect(reference, nested);
+    auto linearCandidates = collect(linear, nested);
+    auto sortedReferenceCandidates = referenceCandidates;
+    auto sortedLinearCandidates = linearCandidates;
+    sortCandidates(sortedReferenceCandidates);
+    sortCandidates(sortedLinearCandidates);
+    REQUIRE_FALSE(linearCandidates.empty());
+    REQUIRE(sortedLinearCandidates.size() == sortedReferenceCandidates.size());
+    for(size_t i = 0; i < sortedLinearCandidates.size(); ++i) {
+      CHECK(sortedLinearCandidates[i].mThreshold == sortedReferenceCandidates[i].mThreshold);
+      CHECK(sortedLinearCandidates[i].mArea == sortedReferenceCandidates[i].mArea);
+    }
+
+    SegmentExtremaLinear<uint8_t> boundaryExtractor(3, 2);
+    const auto boundaries = boundaryExtractor.apply(nested);
+    REQUIRE(boundaries.size() == linearCandidates.size());
+    FloodRegionC<uint8_t> flood(nested);
+    for(size_t i = 0; i < linearCandidates.size(); ++i) {
+      Boundary expected;
+      REQUIRE(flood.GrowRegion(linearCandidates[i].mSeed,
+                               FloodRegionLessThanThresholdC(linearCandidates[i].mThreshold),
+                               expected));
+      CHECK(uint32_t(expected.area()) == linearCandidates[i].mArea);
+      CHECK(edgeSet(boundaries[i]) == edgeSet(expected));
+    }
+    const auto masks = boundaryExtractor.applyMask(nested);
+    REQUIRE(masks.size() == linearCandidates.size());
+    for(size_t i = 0; i < masks.size(); ++i) {
+      uint32_t area = 0;
+      for(auto pixel = masks[i].begin(); pixel.valid(); ++pixel)
+        area += *pixel == 1 ? 1U : 0U;
+      CHECK(area == linearCandidates[i].mArea);
+    }
+
+    const auto verifyRandomImage = []<typename PixelT>(const Array<PixelT, 2> &image, int valueLimit) {
+      SegmentExtremaLinear<PixelT> extractor(2, 2, valueLimit);
+      std::vector<Candidate> found;
+      extractor.apply(image, [&](const Index<2> &seed, int threshold, uint32_t area) {
+        found.push_back({seed, threshold, area});
+      });
+      REQUIRE_FALSE(found.empty());
+      const auto actualBoundaries = extractor.apply(image);
+      REQUIRE(actualBoundaries.size() == found.size());
+      FloodRegionC<PixelT> floodFill(image);
+      for(size_t i = 0; i < found.size(); ++i) {
+        Boundary expected;
+        REQUIRE(floodFill.GrowRegion(found[i].mSeed, FloodRegionLessThanThresholdC(found[i].mThreshold), expected));
+        CHECK(uint32_t(expected.area()) == found[i].mArea);
+        CHECK(edgeSet(actualBoundaries[i]) == edgeSet(expected));
+      }
+    };
+
+    std::mt19937 random(0x5EED);
+    std::uniform_int_distribution<int> random8(0, 40);
+    Array<uint8_t, 2> image8({12, 12});
+    for(int row = 0; row < 12; ++row)
+      for(int col = 0; col < 12; ++col)
+        image8[row][col] = uint8_t(random8(random));
+    verifyRandomImage(image8, 40);
+
+    std::uniform_int_distribution<int> random16(0, 511);
+    Array<uint16_t, 2> image16({12, 12});
+    for(int row = 0; row < 12; ++row)
+      for(int col = 0; col < 12; ++col)
+        image16[row][col] = uint16_t(random16(random));
+    verifyRandomImage(image16, 511);
+  }
+
+  TEST_CASE("SegmentExtremaLinear handles 16-bit input, limits, and border rejection")
+  {
+    Array<uint16_t, 2> image16({14, 14}, 900);
+    fill(clip(image16, IndexRange<2>({{2, 11}, {2, 11}})), 500);
+    fill(clip(image16, IndexRange<2>({{5, 8}, {5, 8}})), 100);
+    SegmentExtremaLinear<uint16_t> linear16(2, 2, 1023);
+    size_t candidateCount = 0;
+    linear16.apply(image16, [&](const Index<2> &, int, uint32_t) { ++candidateCount; });
+    CHECK(candidateCount > 0);
+
+    Array<uint8_t, 2> aboveLimit({8, 8}, 200);
+    SegmentExtremaLinear<uint8_t> limited(1, 1, 100);
+    CHECK(limited.apply(aboveLimit).empty());
+
+    Array<uint8_t, 2> borderImage({24, 24}, 220);
+    fill(clip(borderImage, IndexRange<2>({{0, 7}, {0, 7}})), 10);
+    fill(clip(borderImage, IndexRange<2>({{10, 15}, {10, 15}})), 20);
+    SegmentExtremaLinear<uint8_t> rejecting(2, 2);
+    rejecting.setRejectBorderRegions(true);
+    size_t kept = 0;
+    rejecting.apply(borderImage, [&](const Index<2> &seed, int threshold, uint32_t) {
+      Boundary boundary;
+      FloodRegionC<uint8_t> floodFill(borderImage);
+      REQUIRE(floodFill.GrowRegion(seed, FloodRegionLessThanThresholdC(threshold), boundary));
+      const auto &box = boundary.boundingBox();
+      CHECK(box.min(0) > borderImage.range().min(0));
+      CHECK(box.max(0) < borderImage.range().max(0));
+      CHECK(box.min(1) > borderImage.range().min(1));
+      CHECK(box.max(1) < borderImage.range().max(1));
+      ++kept;
+    });
+    CHECK(kept > 0);
   }
 
   TEST_CASE("SegmentExtrema value limits and image reuse")

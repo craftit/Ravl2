@@ -22,18 +22,12 @@
 namespace Ravl2
 {
 
-  //: Destructor.
-
-  SegmentExtremaBase::~SegmentExtremaBase() = default;// histograms are owned by unique_ptrs
-
   //: Setup structures for a given image size.
 
   void SegmentExtremaBase::SetupImage(const IndexRange<2> &rect)
   {
+    setupRegions(rect);
     IndexRange<2> imgRect = rect.expand(1);
-    mLabelAlloc = 0;// Reset region allocation counter.
-    if(mMaxSizeIsImageArea)
-      mMaxSize = size_t(rect.area());
     if(imgRect == mPixs.range())
       return;// Done already.
 
@@ -46,16 +40,76 @@ namespace Ravl2
     mOrigin = &(mPixs[rect.min()]);
     mStride = mPixs.stride(0);
 
-    assert(!rect.empty());
-    // Create region map. Labels index it, so it can't grow during region generation. A region is only
-    // created for a pixel with no labelled 4-neighbour, so creators form an independent set of the grid:
-    // at most ceil(area / 2).
-    // (area / 2 rounded down overflowed on checkerboard images and 1x1 images.)
-    size_t newSize = size_t((rect.area() + 1) / 2);
-    if(mRegionMap.size() < newSize)
-      mRegionMap.resize(newSize);
     if(mParent.size() < mRegionMap.size() + 1)
       mParent.resize(mRegionMap.size() + 1);
+  }
+
+  void SegmentExtremaCore::setupRegions(const IndexRange<2> &rect, size_t minCapacity)
+  {
+    mLabelAlloc = 0;
+    if(mMaxSizeIsImageArea)
+      mMaxSize = size_t(rect.area());
+    if(rect.empty())
+      return;
+    // Regions are created only at pixels with no accumulated 4-neighbour, so their seeds form an
+    // independent set on the 4-connected grid. Other traversals may request a larger capacity.
+    const size_t regionCapacity = minCapacity != 0 ? minCapacity : size_t((rect.area() + 1) / 2);
+    if(mRegionMap.size() < regionCapacity)
+      mRegionMap.resize(regionCapacity);
+  }
+
+  uint32_t SegmentExtremaCore::newRegion(const Index<2> &seed, int level, int perimeterDelta)
+  {
+    if(mLabelAlloc >= mRegionMap.size())
+      throw std::logic_error("SegmentExtrema: more regions than the region map allows");
+    const uint32_t label = static_cast<uint32_t>(mLabelAlloc + 1);
+    ExtremaRegion &newRegion = mRegionMap[mLabelAlloc++];
+    newRegion.mTotal = 1;
+    newRegion.mPerimeter = perimeterDelta;
+    newRegion.mTouchLevel = std::numeric_limits<int>::max();
+    const int firstUnusedLevel = level + 1;
+    if(newRegion.mHist == nullptr) {
+      newRegion.mHist = popHist(firstUnusedLevel);
+    } else {
+      const int clearSize = (newRegion.mMaxValue + 1) - firstUnusedLevel;
+      if(clearSize > 0)
+        memset(&newRegion.hist()[firstUnusedLevel], 0, size_t(clearSize) * sizeof(LevelStats));
+    }
+#ifndef NDEBUG
+    for(int i = firstUnusedLevel; i <= mValueRange.max(); ++i) {
+      if(newRegion.hist()[i].mArea != 0 || newRegion.hist()[i].mPerimeter != 0) {
+        SPDLOG_WARN("Non zero at {} Max={}", i, mValueRange.max());
+        abort();
+      }
+    }
+#endif
+    newRegion.mMinat = seed;
+    newRegion.mMinValue = level;
+    newRegion.mMaxValue = mValueRange.max();
+    newRegion.hist()[level].mArea = 1;
+    newRegion.hist()[level].mPerimeter = perimeterDelta;
+    newRegion.mThresh.clear();
+    newRegion.mClosed = nullptr;
+    return label;
+  }
+
+  void SegmentExtremaCore::closeRegion(uint32_t fromLabel, uint32_t intoLabel, int level)
+  {
+    ExtremaRegion &oldRegion = region(fromLabel);
+    ExtremaRegion &parentRegion = region(intoLabel);
+    oldRegion.mMaxValue = level;
+    oldRegion.mClosed = &parentRegion;
+    parentRegion.mTouchLevel = std::min(parentRegion.mTouchLevel, oldRegion.mTouchLevel);
+
+    if(oldRegion.mHist != nullptr
+       && (oldRegion.mTotal < mMinSize || ((level - oldRegion.mMinValue) < mMinMargin))) {
+      pushHist(std::move(oldRegion.mHist), level);
+    }
+
+    parentRegion.mTotal += oldRegion.mTotal;
+    parentRegion.mPerimeter += oldRegion.mPerimeter;
+    parentRegion.hist()[level].mArea += oldRegion.mTotal;
+    parentRegion.hist()[level].mPerimeter += oldRegion.mPerimeter;
   }
 
   void SegmentExtremaBase::preparePixelOrder()
@@ -143,46 +197,13 @@ namespace Ravl2
 
   inline void SegmentExtremaBase::addRegion(uint32_t *pix, int level, int perimeterDelta)
   {
-    if(mLabelAlloc >= mRegionMap.size())
-      throw std::logic_error("SegmentExtrema: more regions than the region map allows");
-    const uint32_t label = static_cast<uint32_t>(mLabelAlloc + 1);
-    ++mLabelAlloc;
-    ExtremaRegion &newRegion = region(label);
+    auto offset = pix - mOrigin;
+    const Index<2> seed = toIndex((offset / mStride) + 1, (offset % mStride) + 1) + mPixs.range().min();
+    const uint32_t label = newRegion(seed, level, perimeterDelta);
     *pix = label;
     mParent[label] = 0;
-    newRegion.mTotal = 0;
-    newRegion.mPerimeter = perimeterDelta;
-    newRegion.mTouchLevel = std::numeric_limits<int>::max();
-    int nlevel = level + 1;// Don't need to clear this level as its going to be set anyway
-    if(newRegion.mHist == nullptr) {
-      newRegion.mHist = popHist(nlevel);
-    } else {
-      int clearSize = (newRegion.mMaxValue + 1) - nlevel;
-      if(clearSize > 0) {
-        memset(&(newRegion.hist()[nlevel]), 0, size_t(clearSize) * sizeof(LevelStats));
-      }
-    }
-#ifndef NDEBUG
-    // Check the histogram is clear.
-    for(int i = nlevel; i <= mValueRange.max(); i++) {
-      if(newRegion.hist()[i].mArea != 0 || newRegion.hist()[i].mPerimeter != 0) {
-        SPDLOG_WARN("Non zero at {} Max={}", i, mValueRange.max());
-        abort();
-      }
-    }
-#endif
-
-    auto offset = pix - mOrigin;
-    newRegion.mMinat = toIndex((offset / mStride) + 1, (offset % mStride) + 1) + mPixs.range().min();
-    ONDEBUG(SPDLOG_INFO("Region mMinat={} level={} Pix={} Offset={} Stride={} origin={}", newRegion.mMinat, level, static_cast<void *>(pix), offset, mStride, static_cast<void *>(mOrigin)));
-    RavlAssert(&mPixs[newRegion.mMinat] == pix);
-    newRegion.mMinValue = level;
-    newRegion.mMaxValue = mValueRange.max();
-    newRegion.hist()[level].mArea = 1;
-    newRegion.hist()[level].mPerimeter = perimeterDelta;
-    newRegion.mTotal = 1;
-    newRegion.mThresh.clear();
-    newRegion.mClosed = nullptr;
+    ONDEBUG(SPDLOG_INFO("Region mMinat={} level={} Pix={} Offset={} Stride={} origin={}", region(label).mMinat, level, static_cast<void *>(pix), offset, mStride, static_cast<void *>(mOrigin)));
+    RavlAssert(&mPixs[region(label).mMinat] == pix);
   }
 
   //: Add pixel to region.
@@ -219,22 +240,8 @@ namespace Ravl2
     for(i = 0; i < n; i++) {
       if(labels[i] == maxLabel)
         continue;
-      ExtremaRegion &oldr = region(labels[i]);
-      ExtremaRegion &maxRegion = region(maxLabel);
-      oldr.mMaxValue = level;
       mParent[labels[i]] = maxLabel;
-      oldr.mClosed = &maxRegion;
-      maxRegion.mTouchLevel = std::min(maxRegion.mTouchLevel, oldr.mTouchLevel);
-
-      // If we don't need the histogram, put it back in a pool
-      if(oldr.mHist != nullptr && (oldr.mTotal < mMinSize || ((level - oldr.mMinValue) < mMinMargin))) {
-        pushHist(std::move(oldr.mHist), level);
-      }
-
-      maxRegion.mTotal += oldr.mTotal;
-      maxRegion.mPerimeter += oldr.mPerimeter;
-      maxRegion.hist()[level].mArea += oldr.mTotal;
-      maxRegion.hist()[level].mPerimeter += oldr.mPerimeter;
+      closeRegion(labels[i], maxLabel, level);
     }
     addPixel(pix, level, maxLabel, perimeterDelta);
   }
@@ -290,7 +297,7 @@ namespace Ravl2
 
   //: Generate thresholds
 
-  void SegmentExtremaBase::thresholds()
+  void SegmentExtremaCore::thresholds()
   {
     ONDEBUG(SPDLOG_INFO("Computing thresholds **********************************************"));
     assert(mLimitMaxValue + 2 < std::numeric_limits<int>::max());

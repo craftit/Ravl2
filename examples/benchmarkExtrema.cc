@@ -16,6 +16,7 @@
 #include "Ravl2/Pixel/PixelPlane.hh"
 #include "Ravl2/Resource.hh"
 #include "Ravl2/Image/Segmentation/SegmentExtrema.hh"
+#include "Ravl2/Image/Segmentation/SegmentExtremaLinear.hh"
 #include "Ravl2/Video/VideoIO.hh"
 
 namespace
@@ -142,6 +143,76 @@ namespace
     }
   };
 
+  class TimedSegmentExtremaLinear : public Ravl2::SegmentExtremaLinear<uint8_t>
+  {
+  public:
+    using SegmentExtremaLinear::SegmentExtremaLinear;
+
+    FrameResult process(const ImageT &image, Mode mode)
+    {
+      FrameResult result;
+      const auto callback = [](const Ravl2::Index<2> &, int, uint32_t) {};
+
+      auto start = Clock::now();
+      generateRegions(image);
+      result.times.regions = Clock::now() - start;
+
+      start = Clock::now();
+      thresholds();
+      result.times.thresholds = Clock::now() - start;
+
+      auto end = mRegionMap.begin() + mLabelAlloc;
+      for(auto region = mRegionMap.begin(); region != end; ++region) {
+        if(region->mThresh.empty())
+          continue;
+        ++result.regionCount;
+        for(const auto &threshold : region->mThresh) {
+          ++result.thresholdCount;
+          result.candidateArea += threshold.mArea;
+          updateChecksum(result.checksum, static_cast<uint32_t>(region->mMinat[0]));
+          updateChecksum(result.checksum, static_cast<uint32_t>(region->mMinat[1]));
+          updateChecksum(result.checksum, static_cast<uint32_t>(threshold.mThresh));
+          updateChecksum(result.checksum, threshold.mArea);
+          if(mode == Mode::Callback)
+            callback(region->mMinat, threshold.mThresh, threshold.mArea);
+        }
+      }
+
+      if(mode == Mode::Boundary) {
+        start = Clock::now();
+        auto boundaries = growRegionBoundary(image);
+        result.times.growing = Clock::now() - start;
+        result.outputCount = boundaries.size();
+        for(const auto &boundary : boundaries) {
+          const uint64_t area = static_cast<uint64_t>(boundary.area());
+          result.outputArea += area;
+          updateChecksum(result.checksum, area);
+          updateChecksum(result.checksum, boundary.size());
+        }
+      } else if(mode == Mode::Mask) {
+        start = Clock::now();
+        auto masks = growRegionMask(image);
+        result.times.growing = Clock::now() - start;
+        result.outputCount = masks.size();
+        for(const auto &mask : masks) {
+          uint64_t area = 0;
+          for(auto pixel = mask.begin(); pixel.valid(); ++pixel) {
+            if(*pixel == 1)
+              ++area;
+          }
+          result.outputArea += area;
+          updateChecksum(result.checksum, area);
+        }
+      } else {
+        result.outputCount = result.thresholdCount;
+        result.outputArea = result.candidateArea;
+        for(auto region = mRegionMap.begin(); region != end; ++region)
+          region->mThresh.clear();
+      }
+      return result;
+    }
+  };
+
   double milliseconds(Duration duration)
   {
     return std::chrono::duration<double, std::milli>(duration).count();
@@ -152,6 +223,7 @@ int main(int argc, char **argv)
 {
   CLI::App app{"SegmentExtrema video benchmark (decode is excluded from segmentation timings)"};
   std::string filePath = "sample-5s.mp4";
+  std::string algorithmName = "matas";
   std::string modeName = "boundary";
   int minSize = 12;
   int minMargin = 10;
@@ -162,6 +234,7 @@ int main(int argc, char **argv)
   bool rejectBorder = false;
 
   app.add_option("-i,--input", filePath, "Input video file");
+  app.add_option("--algorithm", algorithmName, "Extractor: matas or linear");
   app.add_option("--ms", minSize, "Minimum region size");
   app.add_option("--mm", minMargin, "Minimum stability margin");
   app.add_option("-l,--limit", limit, "Maximum pixel value considered");
@@ -174,6 +247,11 @@ int main(int argc, char **argv)
 
   if(minSize <= 0 || minMargin < 0 || limit < 0 || repeat == 0) {
     std::cerr << "--ms and --repeat must be positive; --mm and --limit must be non-negative\n";
+    return EXIT_FAILURE;
+  }
+
+  if(algorithmName != "matas" && algorithmName != "linear") {
+    std::cerr << "Invalid --algorithm: expected matas or linear\n";
     return EXIT_FAILURE;
   }
 
@@ -226,8 +304,6 @@ int main(int argc, char **argv)
       return EXIT_FAILURE;
     }
 
-    TimedSegmentExtrema segment(minSize, minMargin, limit);
-    segment.setRejectBorderRegions(rejectBorder);
     PhaseTimes totalTimes;
     uint64_t totalRegionCount = 0;
     uint64_t totalThresholdCount = 0;
@@ -239,18 +315,28 @@ int main(int argc, char **argv)
     uint64_t pixelCount = 0;
 
     const auto benchmarkStart = Clock::now();
-    for(size_t pass = 0; pass < repeat; ++pass) {
-      for(const auto &frame : frames) {
-        FrameResult result = segment.process(frame, mode);
-        totalTimes += result.times;
-        totalRegionCount += result.regionCount;
-        totalThresholdCount += result.thresholdCount;
-        totalCandidateArea += result.candidateArea;
-        totalOutputCount += result.outputCount;
-        totalOutputArea += result.outputArea;
-        pixelCount += static_cast<uint64_t>(frame.range().area());
-        updateChecksum(checksum, result.checksum);
+    const auto run = [&](auto &segment) {
+      segment.setRejectBorderRegions(rejectBorder);
+      for(size_t pass = 0; pass < repeat; ++pass) {
+        for(const auto &frame : frames) {
+          FrameResult result = segment.process(frame, mode);
+          totalTimes += result.times;
+          totalRegionCount += result.regionCount;
+          totalThresholdCount += result.thresholdCount;
+          totalCandidateArea += result.candidateArea;
+          totalOutputCount += result.outputCount;
+          totalOutputArea += result.outputArea;
+          pixelCount += static_cast<uint64_t>(frame.range().area());
+          updateChecksum(checksum, result.checksum);
+        }
       }
+    };
+    if(algorithmName == "linear") {
+      TimedSegmentExtremaLinear segment(minSize, minMargin, limit);
+      run(segment);
+    } else {
+      TimedSegmentExtrema segment(minSize, minMargin, limit);
+      run(segment);
     }
     const Duration wallTime = Clock::now() - benchmarkStart;
     const Duration phaseTime = totalTimes.sorting + totalTimes.regions + totalTimes.thresholds + totalTimes.growing;
@@ -258,6 +344,7 @@ int main(int argc, char **argv)
 
     std::cout << "Input: " << filePath << "\n"
               << "Mode: " << modeName << (invert ? " (inverted)" : "") << "\n"
+              << "Algorithm: " << algorithmName << "\n"
               << "Frames: " << frames.size() << " x " << repeat << " = " << frameCount << "\n"
               << "Decode + preload (excluded): " << std::fixed << std::setprecision(2) << milliseconds(decodeTime) << " ms\n"
               << "\nPhase timings (decode excluded)\n"

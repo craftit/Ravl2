@@ -8,6 +8,7 @@ add_library (Ravl2ImageSegmentation
         Segmentation.hh Segmentation.cc
         FloodRegion.cc FloodRegion.hh
         SegmentExtrema.cc SegmentExtrema.hh
+        SegmentExtremaLinear.cc SegmentExtremaLinear.hh
         ConnectedComponents.cc ConnectedComponents.hh
         BoundaryMoments.cc BoundaryMoments.hh
 )
