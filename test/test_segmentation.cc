@@ -330,6 +330,76 @@ namespace Ravl2
     CHECK((roiRegions[0].area() == allRegions[0].area() || roiRegions[0].area() == allRegions[1].area()));
   }
 
+  TEST_CASE("SegmentExtrema ROI output is clipped to the selected pixels")
+  {
+    Array<uint8_t, 2> img({24, 24}, 200);
+    const IndexRange<2> blob({{4, 13}, {4, 13}});
+    const IndexRange<2> roiRange({{7, 16}, {5, 16}});
+    fill(clip(img, blob), uint8_t(10));
+
+    SegmentExtrema<uint8_t> segmentExtrema(4, 10, 200);
+    const IndexRangeSet<2> roi(roiRange);
+    const auto boundaries = segmentExtrema.apply(img, roi);
+    REQUIRE_FALSE(boundaries.empty());
+    CHECK(boundaries.front().area() == 63);
+    CHECK(roiRange.contains(boundaries.front().boundingBox()));
+
+    const auto masks = segmentExtrema.applyMask(img, roi);
+    REQUIRE_FALSE(masks.empty());
+    size_t maskArea = 0;
+    for(auto it = masks.front().begin(); it.valid(); ++it) {
+      if(*it == 1) {
+        ++maskArea;
+        CHECK(roiRange.contains(it.index()));
+      }
+    }
+    CHECK(maskArea == 63);
+    CHECK(segmentExtrema.maxSize() == size_t(roiRange.area()));
+  }
+
+  TEST_CASE("SegmentExtrema ROI sorting de-duplicates overlapping rectangles")
+  {
+    Array<uint8_t, 2> img({24, 24}, 200);
+    const IndexRange<2> roiRange({{2, 20}, {3, 21}});
+    fill(clip(img, IndexRange<2>({{5, 14}, {6, 15}})), uint8_t(10));
+    fill(clip(img, IndexRange<2>({{3, 18}, {4, 19}})), uint8_t(80));
+
+    IndexRangeSet<2> overlappingRoi;
+    overlappingRoi.push_back(roiRange);
+    overlappingRoi.push_back(roiRange);
+    SegmentExtrema<uint8_t> segmentExtrema(4, 10, 100);
+    const auto overlapping = segmentExtrema.apply(img, overlappingRoi);
+    const auto unique = segmentExtrema.apply(img, IndexRangeSet<2>(roiRange));
+
+    REQUIRE(overlapping.size() == unique.size());
+    for(size_t i = 0; i < unique.size(); ++i) {
+      CHECK(overlapping[i].area() == unique[i].area());
+      CHECK(edgeSet(overlapping[i]) == edgeSet(unique[i]));
+    }
+  }
+
+  TEST_CASE("SegmentExtrema ROI border rejection uses the ROI boundary")
+  {
+    Array<uint8_t, 2> img({40, 40}, 200);
+    fill(clip(img, IndexRange<2>({{2, 11}, {2, 11}})), uint8_t(80));
+    fill(clip(img, IndexRange<2>({{2, 6}, {2, 6}})), uint8_t(10));
+    fill(clip(img, IndexRange<2>({{20, 33}, {20, 33}})), uint8_t(80));
+    fill(clip(img, IndexRange<2>({{22, 31}, {22, 31}})), uint8_t(10));
+    const IndexRange<2> roiRange({{4, 35}, {4, 35}});
+    SegmentExtrema<uint8_t> segmentExtrema(4, 10, 100);
+    segmentExtrema.setRejectBorderRegions(true);
+
+    const auto boundaries = segmentExtrema.apply(img, IndexRangeSet<2>(roiRange));
+    REQUIRE_FALSE(boundaries.empty());
+    for(const auto &boundary : boundaries)
+      CHECK(roiRange.contains(boundary.boundingBox()));
+    CHECK(std::ranges::all_of(boundaries, [&roiRange](const Boundary &boundary) {
+      const auto box = boundary.boundingBox();
+      return box.min(0) > roiRange.min(0) && box.min(1) > roiRange.min(1)
+        && box.max(0) < roiRange.max(0) && box.max(1) < roiRange.max(1);
+    }));
+  }
+
   TEST_CASE("SegmentExtrema can reject regions touching the image boundary")
   {
     Array<uint8_t, 2> img({24, 24}, 200);
