@@ -144,8 +144,8 @@ namespace Ravl2
   inline uint32_t SegmentExtremaBase::findLabel(uint32_t *pix)
   {
     uint32_t label = *pix;
-    if(label == 0)
-      return 0;
+    if(label == 0 || mParent[label] == 0)
+      return label;
     uint32_t root = label;
     while(mParent[root] != 0)
       root = mParent[root];
@@ -154,7 +154,8 @@ namespace Ravl2
       mParent[label] = root;
       label = next;
     }
-    *pix = root;// This makes things run slightly faster, but we lose info about the pixel.
+    if(*pix != root)
+      *pix = root;
     return root;
   }
 
@@ -169,29 +170,27 @@ namespace Ravl2
     //cerr << "SegmentExtremaBase::connectedLabels(), Pix=" << ((void *) pix) << "\n";
     int n = 0;
     labelledNeighbours = 0;
-    uint32_t l1 = findLabel(pix + 1);
-    if(l1 != 0) {
-      labelledNeighbours++;
+    const uint32_t raw1 = pix[1];
+    const uint32_t raw2 = pix[mStride];
+    const uint32_t raw3 = pix[-1];
+    const uint32_t raw4 = pix[-mStride];
+    labelledNeighbours = (raw1 != 0) + (raw2 != 0) + (raw3 != 0) + (raw4 != 0);
+
+    const uint32_t l1 = raw1 == 0 ? 0 : findLabel(pix + 1);
+    if(l1 != 0)
       labelArray[n++] = l1;
-    }
-    uint32_t l2 = findLabel(pix + mStride);
-    if(l2 != 0) {
-      labelledNeighbours++;
-      if(l2 != l1)
-        labelArray[n++] = l2;
-    }
-    uint32_t l3 = findLabel(pix - 1);
-    if(l3 != 0) {
-      labelledNeighbours++;
-      if(l3 != l1 && l3 != l2)
-        labelArray[n++] = l3;
-    }
-    uint32_t l4 = findLabel(pix - mStride);
-    if(l4 != 0) {
-      labelledNeighbours++;
-      if(l4 != l1 && l4 != l2 && l4 != l3)
-        labelArray[n++] = l4;
-    }
+
+    const uint32_t l2 = raw2 == 0 ? 0 : (raw2 == raw1 ? l1 : findLabel(pix + mStride));
+    if(l2 != 0 && l2 != l1)
+      labelArray[n++] = l2;
+
+    const uint32_t l3 = raw3 == 0 ? 0 : (raw3 == raw1 ? l1 : (raw3 == raw2 ? l2 : findLabel(pix - 1)));
+    if(l3 != 0 && l3 != l1 && l3 != l2)
+      labelArray[n++] = l3;
+
+    const uint32_t l4 = raw4 == 0 ? 0 : (raw4 == raw1 ? l1 : (raw4 == raw2 ? l2 : (raw4 == raw3 ? l3 : findLabel(pix - mStride))));
+    if(l4 != 0 && l4 != l1 && l4 != l2 && l4 != l3)
+      labelArray[n++] = l4;
     return n;
   }
 
