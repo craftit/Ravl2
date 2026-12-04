@@ -355,6 +355,30 @@ namespace Ravl2
     }
   }
 
+  TEST_CASE("SegmentExtrema border rejection keeps interior thresholds")
+  {
+    // The blob is stable at area 100 until a line to the top edge joins at level 60.
+    // The later border-touching candidate has a similar area and a bigger margin, so
+    // it must not displace the interior threshold during de-duplication.
+    Array<uint8_t, 2> img({30, 30}, 250);
+    fill(clip(img, IndexRange<2>({{10, 19}, {10, 19}})), uint8_t(10));
+    fill(clip(img, IndexRange<2>({{0, 9}, {15, 15}})), uint8_t(60));
+    fill(clip(img, IndexRange<2>({{20, 20}, {10, 19}})), uint8_t(70));
+    fill(clip(img, IndexRange<2>({{21, 21}, {10, 11}})), uint8_t(70));
+    fill(clip(img, IndexRange<2>({{22, 25}, {10, 19}})), uint8_t(200));
+
+    SegmentExtrema<uint8_t> segmentExtrema(4, 10, 255);
+    segmentExtrema.setRejectBorderRegions(true);
+    std::vector<std::pair<int, uint32_t>> found;
+    segmentExtrema.apply(img, [&](const Index<2> &, int threshold, uint32_t area) {
+      found.emplace_back(threshold, area);
+    });
+
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].first < 60);
+    CHECK(found[0].second == 100);
+  }
+
   TEST_CASE("SegmentExtrema contour tracing matches flood boundaries")
   {
     const auto compareTraceWithFlood = [](const Array<uint8_t, 2> &img, const Index<2> &seed) {

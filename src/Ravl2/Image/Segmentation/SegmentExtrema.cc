@@ -327,6 +327,11 @@ namespace Ravl2
       // Build the cumulative histogram.
       int maxValue = it->mMaxValue;
       int minValue = it->mMinValue;
+      const int touchLimit = mRejectBorderRegions ? regionCounts.mTouchLevel : maxValue;
+      if(mRejectBorderRegions && touchLimit <= minValue) {
+        it->mThresh.clear();
+        continue;
+      }
       uint32_t sum = 0;
       int32_t perimeter = 0;
 
@@ -357,7 +362,7 @@ namespace Ravl2
       nthresh = 0;
       ONDEBUG(SPDLOG_INFO("Min={} Max={} Init={} MaxSize={}", minValue, maxValue, i, mMaxSize));
       size_t lastThresh = 0;
-      for(up = i + 1; up < maxValue && i < maxValue; i++) {
+      for(up = i + 1; up < maxValue && i < maxValue && i < touchLimit; i++) {
         auto area_i = chist[size_t(i)];
         if(area_i > mMaxSize) {
           ONDEBUG(SPDLOG_INFO("Size limit reached. "));
