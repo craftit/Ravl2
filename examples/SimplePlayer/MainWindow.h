@@ -47,7 +47,7 @@ private slots:
   //! Handle stop button
   void on_stopButton_clicked();
 
-  //! Handle slider position change
+  //! Update the displayed time while dragging the slider
   void on_positionSlider_sliderMoved(int position);
 
   //! Handle frame step forward

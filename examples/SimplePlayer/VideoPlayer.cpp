@@ -37,6 +37,8 @@ bool VideoPlayer::openFile(const QString &filePath)
   }
   mVideoStreamIndex = 0;
   mFrameIntervalMilliseconds = 40;
+  mFrameDurationUs = 0;
+  mLastTimestamp = 0;
   mCurrentFrame = QPixmap();
 
   auto result = Ravl2::Video::MediaContainer::openFile(filePath.toStdString());
@@ -79,9 +81,12 @@ bool VideoPlayer::openFile(const QString &filePath)
   if(propertiesResult.isSuccess()) {
     const auto &properties = propertiesResult.value();
     if(!properties.isVariableFrameRate && std::isfinite(properties.frameRate) && properties.frameRate > 0) {
-      const double interval = std::clamp(1000.0 / static_cast<double>(properties.frameRate), 1.0,
-                                         static_cast<double>(std::numeric_limits<int>::max()));
-      mFrameIntervalMilliseconds = static_cast<int>(std::lround(interval));
+      const double frameDurationUs = 1000000.0 / static_cast<double>(properties.frameRate);
+      const double maxFrameDurationUs = 1000.0 * static_cast<double>(std::numeric_limits<int>::max());
+      mFrameDurationUs = static_cast<int64_t>(std::llround(std::clamp(frameDurationUs, 1.0, maxFrameDurationUs)));
+      const double intervalMilliseconds = std::clamp(frameDurationUs / 1000.0, 1.0,
+                                                     static_cast<double>(std::numeric_limits<int>::max()));
+      mFrameIntervalMilliseconds = static_cast<int>(std::lround(intervalMilliseconds));
     }
   }
 
@@ -123,10 +128,19 @@ void VideoPlayer::seek(int64_t position)
     return;
   }
 
+  const int64_t duration = getDuration();
+  position = std::max<int64_t>(position, 0);
+  if(duration > 0) {
+    const int64_t frameDuration = mFrameDurationUs > 0 ? mFrameDurationUs
+                                                       : static_cast<int64_t>(mFrameIntervalMilliseconds) * 1000;
+    const int64_t lastFramePosition = std::max<int64_t>(0, duration - frameDuration);
+    position = std::min(position, lastFramePosition);
+  }
+
   Ravl2::Video::MediaTime timestamp(position);
-  auto result = mVideoIterator->seek(timestamp, Ravl2::Video::SeekFlags::Keyframe);
+  auto result = mVideoIterator->seek(timestamp, Ravl2::Video::SeekFlags::Precise);
   if(!result.isSuccess()) {
-    SPDLOG_WARN("Failed to seek to position {}: {}", position, std::string(Ravl2::Video::toString(result.error())));
+    SPDLOG_DEBUG("Failed to seek to position {}: {}", position, std::string(Ravl2::Video::toString(result.error())));
     return;
   }
 
@@ -164,11 +178,26 @@ bool VideoPlayer::previousFrame()
     return false;
   }
 
+  const int64_t currentPosition = mVideoIterator->isAtEnd() ? mLastTimestamp : getPosition();
+  if(currentPosition <= 0) {
+    return false;
+  }
+
+  if(mFrameDurationUs > 0 && mVideoIterator->canSeek()) {
+    const int64_t targetPosition = std::max<int64_t>(0, currentPosition - mFrameDurationUs - 1);
+    const auto seekResult = mVideoIterator->seek(Ravl2::Video::MediaTime(targetPosition), Ravl2::Video::SeekFlags::Precise);
+    if(seekResult.isSuccess() && updateFrame() && getPosition() < currentPosition) {
+      emit positionChanged(getPosition());
+      return true;
+    }
+    SPDLOG_DEBUG("Precise backward seek failed; falling back to previous frame");
+  }
+
   if(!mVideoIterator->canSeek()) {
     return false;
   }
 
-  auto result = mVideoIterator->previous();
+  const auto result = mVideoIterator->previous();
   if(!result.isSuccess()) {
     SPDLOG_WARN("Failed to move to previous video frame: {}", std::string(Ravl2::Video::toString(result.error())));
     return false;
@@ -187,7 +216,7 @@ int64_t VideoPlayer::getPosition() const
     return 0;
   }
 
-  return mVideoIterator->position().count();
+  return mVideoIterator->isAtEnd() ? mLastTimestamp : mVideoIterator->position().count();
 }
 
 int64_t VideoPlayer::getDuration() const
@@ -231,7 +260,12 @@ bool VideoPlayer::updateFrame()
   }
 
   mCurrentFrame = convertFrameToPixmap(frame);
-  return !mCurrentFrame.isNull();
+  if(mCurrentFrame.isNull()) {
+    return false;
+  }
+
+  mLastTimestamp = frame->timestamp().count();
+  return true;
 }
 
 QPixmap VideoPlayer::convertFrameToPixmap(const std::shared_ptr<Ravl2::Video::Frame> &frame)

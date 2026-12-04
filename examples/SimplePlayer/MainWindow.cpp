@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <QAbstractSlider>
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QPixmap>
@@ -30,8 +31,8 @@ MainWindow::MainWindow(QWidget *parent)
   connect(&mVideoPlayer, &VideoPlayer::positionChanged, this, [this](int64_t position) {
     if(!mUi->positionSlider->isSliderDown()) {
       mUi->positionSlider->setValue(static_cast<int>(position / 1000));
+      mUi->currentTimeLabel->setText(formatTime(position));
     }
-    mUi->currentTimeLabel->setText(formatTime(position));
     updateUI();
   });
 
@@ -40,6 +41,14 @@ MainWindow::MainWindow(QWidget *parent)
   });
 
   connect(&mUpdateTimer, &QTimer::timeout, this, &MainWindow::updatePlaybackState);
+  connect(mUi->positionSlider, &QSlider::actionTriggered, this, [this](int action) {
+    if(action != QAbstractSlider::SliderMove) {
+      mVideoPlayer.seek(static_cast<int64_t>(mUi->positionSlider->sliderPosition()) * 1000);
+    }
+  });
+  connect(mUi->positionSlider, &QSlider::sliderReleased, this, [this]() {
+    mVideoPlayer.seek(static_cast<int64_t>(mUi->positionSlider->value()) * 1000);
+  });
 
   updateUI();
 }
@@ -114,7 +123,7 @@ void MainWindow::on_stopButton_clicked()
 
 void MainWindow::on_positionSlider_sliderMoved(int position)
 {
-  mVideoPlayer.seek(static_cast<int64_t>(position) * 1000);
+  mUi->currentTimeLabel->setText(formatTime(static_cast<int64_t>(position) * 1000));
 }
 
 void MainWindow::on_nextFrameButton_clicked()

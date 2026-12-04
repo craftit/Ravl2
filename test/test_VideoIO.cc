@@ -2,6 +2,9 @@
 // Created by charles galambos on 12/09/2025.
 //
 
+#include <set>
+#include <vector>
+
 #include "Ravl2/Catch2checks.hh"
 #include "Ravl2/Resource.hh"
 #include "Ravl2/IO/InputSequence.hh"
@@ -11,7 +14,6 @@
 #include "Ravl2/Video/FfmpegMultiStreamIterator.hh"
 #include "Ravl2/Video/FfmpegMediaContainer.hh"
 #include "Ravl2/Logging.hh"
-#include <set>
 
 namespace Ravl2::Video
 {
@@ -268,6 +270,63 @@ namespace Ravl2::Video
 
     //! First frame should have a small timestamp
     CHECK(frame->timestamp().count() < 1000000); // Less than 1 second
+  }
+
+  TEST_CASE("Single-stream iterator steps backwards through frames", "[Video]")
+  {
+    initIO();
+    addResourcePath("data", RAVL_SOURCE_DIR "/data");
+    const std::string fn = Ravl2::findFileResource("data", "sample-5s.mp4", true);
+
+    auto containerResult = FfmpegMediaContainer::openFile(fn);
+    REQUIRE(containerResult.isSuccess());
+    auto container = std::dynamic_pointer_cast<FfmpegMediaContainer>(containerResult.value());
+    REQUIRE(container != nullptr);
+
+    std::vector<std::size_t> videoStreams;
+    for(std::size_t i = 0; i < container->streamCount(); ++i) {
+      if(container->streamType(i) == StreamType::Video) {
+        videoStreams.push_back(i);
+        break;
+      }
+    }
+    REQUIRE(!videoStreams.empty());
+
+    FfmpegMultiStreamIterator iterator(container, videoStreams);
+    constexpr int kForwardFrameCount = 45;
+    constexpr int kBackwardFrameCount = 5;
+    std::vector<int64_t> timestamps;
+    timestamps.reserve(kForwardFrameCount);
+
+    for(int i = 0; i < kForwardFrameCount; ++i) {
+      const auto frame = iterator.currentFrame();
+      REQUIRE(frame != nullptr);
+      timestamps.push_back(frame->timestamp().count());
+      if(i + 1 < kForwardFrameCount) {
+        REQUIRE(iterator.next().isSuccess());
+      }
+    }
+
+    for(int i = 1; i <= kBackwardFrameCount; ++i) {
+      REQUIRE(iterator.previous().isSuccess());
+      const auto frame = iterator.currentFrame();
+      REQUIRE(frame != nullptr);
+      const auto expectedTimestamp = timestamps[static_cast<std::size_t>(kForwardFrameCount - i - 1)];
+      CHECK(frame->timestamp().count() == expectedTimestamp);
+    }
+
+    const int64_t frameDuration = timestamps[1] - timestamps[0];
+    REQUIRE(iterator.seek(MediaTime(timestamps.back()), SeekFlags::Precise).isSuccess());
+    for(int i = 1; i <= kBackwardFrameCount; ++i) {
+      const auto currentFrame = iterator.currentFrame();
+      REQUIRE(currentFrame != nullptr);
+      const int64_t targetTimestamp = currentFrame->timestamp().count() - frameDuration - 1;
+      REQUIRE(iterator.seek(MediaTime(targetTimestamp), SeekFlags::Precise).isSuccess());
+      const auto frame = iterator.currentFrame();
+      REQUIRE(frame != nullptr);
+      const auto expectedTimestamp = timestamps[static_cast<std::size_t>(kForwardFrameCount - i - 1)];
+      CHECK(frame->timestamp().count() == expectedTimestamp);
+    }
   }
 
   TEST_CASE("FfmpegMultiStreamIterator_Multiple_Streams", "[Video]")

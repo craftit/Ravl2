@@ -87,5 +87,7 @@ private:
   std::shared_ptr<Ravl2::Video::StreamIterator> mVideoIterator; //!< Iterator for the video stream
   std::size_t mVideoStreamIndex = 0;                            //!< Index of the video stream in the container
   int mFrameIntervalMilliseconds = 40;                          //!< Playback interval, defaulting to 25 fps
+  int64_t mFrameDurationUs = 0;                                 //!< Frame duration for constant-rate video
+  int64_t mLastTimestamp = 0;                                   //!< Timestamp of the last successfully displayed frame
   QPixmap mCurrentFrame;                                        //!< Current frame as a QPixmap
 };
