@@ -31,6 +31,8 @@ namespace Ravl2
   {
     IndexRange<2> imgRect = rect.expand(1);
     mLabelAlloc = 0;// Reset region allocation counter.
+    if(mMaxSizeIsImageArea)
+      mMaxSize = size_t(rect.area());
     if(imgRect == mPixs.range())
       return;// Done already.
 
@@ -50,10 +52,6 @@ namespace Ravl2
     size_t newSize = size_t((rect.area() + 1) / 2);
     if(mRegionMap.size() < newSize)
       mRegionMap.resize(newSize);
-
-    // ...
-    if(mMaxSize == 0)
-      mMaxSize = size_t(rect.area());
   }
 
   //: Find matching label.
@@ -121,7 +119,7 @@ namespace Ravl2
     } else {
       int clearSize = (region.mMaxValue + 1) - nlevel;
       if(clearSize > 0) {
-        memset(&(region.hist()[nlevel]), 0, size_t(clearSize) * sizeof(int));
+        memset(&(region.hist()[nlevel]), 0, size_t(clearSize) * sizeof(uint32_t));
       }
     }
 #ifndef NDEBUG
@@ -197,6 +195,8 @@ namespace Ravl2
 
   void SegmentExtremaBase::GenerateRegions()
   {
+    if(mValueRange.empty())
+      return;// Every pixel is above the value limit.
     ExtremaChainPixel *at;
     int clevel = mValueRange.min();
     ExtremaRegion *labels[6];
@@ -238,10 +238,12 @@ namespace Ravl2
   void SegmentExtremaBase::thresholds()
   {
     ONDEBUG(SPDLOG_INFO("Computing thresholds **********************************************"));
-    std::vector<ExtremaThreshold> thresh(size_t(mLimitMaxValue + 2));
-    size_t nthresh = 0;
     assert(mLimitMaxValue + 2 < std::numeric_limits<int>::max());
-    Array<uint32_t, 1> chist(IndexRange<1>(0, mLimitMaxValue + 2), 0);
+    mThreshBuf.resize(size_t(mLimitMaxValue + 2));
+    mCumHist.resize(size_t(mLimitMaxValue + 2));
+    auto &thresh = mThreshBuf;
+    auto &chist = mCumHist;
+    size_t nthresh = 0;
 
     auto end = mRegionMap.begin() + mLabelAlloc;
 
@@ -260,10 +262,10 @@ namespace Ravl2
       // Build cumulative histogram.
       for(int i = minValue; i <= maxValue; i++) {
         sum += it->hist()[i];
-        chist[i] = sum;
+        chist[size_t(i)] = sum;
         ONDEBUG(histStr += fmt::format(" {}", it->hist()[i]));
       }
-      assert(chist[maxValue] == sum);
+      assert(chist[size_t(maxValue)] == sum);
       ONDEBUG(SPDLOG_INFO("{}", histStr));
 
       //ONDEBUG(std::cerr << "  Closed=" << (it->closed != 0)<< "\n");
@@ -272,7 +274,7 @@ namespace Ravl2
       // look for threshold that guarantee area bigger than mMinSize.
       int i;
       for(i = minValue; i <= maxValue; i++) {
-        if(chist[i] >= mMinSize)
+        if(chist[size_t(i)] >= mMinSize)
           break;
       }
 
@@ -281,7 +283,7 @@ namespace Ravl2
       ONDEBUG(SPDLOG_INFO("Min={} Max={} Init={} MaxSize={}", minValue, maxValue, i, mMaxSize));
       size_t lastThresh = 0;
       for(up = i + 1; up < maxValue && i < maxValue; i++) {
-        auto area_i = chist[i];
+        auto area_i = chist[size_t(i)];
         if(area_i > mMaxSize) {
           ONDEBUG(SPDLOG_INFO("Size limit reached. "));
           break;// Quit if area is too large.
@@ -291,13 +293,14 @@ namespace Ravl2
         if(half_perimeter_i == lastThresh)
           continue;// If the thresholds are the same, the next margin will only be shorter.
         lastThresh = half_perimeter_i;
-        while(up <= maxValue && chist[up] < half_perimeter_i) {
+        while(up <= maxValue && chist[size_t(up)] < half_perimeter_i) {
           up++;
         }
 
         int margin = up - i;
         ONDEBUG(SPDLOG_INFO("Margin={}", margin));
-        if(margin > mMinMargin) {// && margin > prevMargin
+        // The reported area is at the threshold, which may be over the size limit.
+        if(margin > mMinMargin && chist[size_t(i + margin / 2)] <= mMaxSize) {// && margin > prevMargin
           ExtremaThreshold &et = thresh[nthresh++];
           et.mPos = i;
           et.mMargin = margin;
@@ -306,7 +309,9 @@ namespace Ravl2
         }
       }
 
-      if(it->mClosed == nullptr) {// Is region closed ?
+      // Is region unclosed ? If so, report it just below the maximum value, if its size is in range.
+      if(it->mClosed == nullptr && maxValue - 1 >= minValue
+         && chist[size_t(maxValue - 1)] >= mMinSize && chist[size_t(maxValue - 1)] <= mMaxSize) {
         ExtremaThreshold &et = thresh[nthresh++];
         et.mPos = maxValue - 1;
         et.mMargin = up - i;
@@ -320,18 +325,19 @@ namespace Ravl2
       unsigned lastSize = 0;
       unsigned lastInd = 0;
       for(unsigned j = 0; j < nthresh; j++) {
-        auto size = chist[thresh[j].mPos];
+        auto size = chist[size_t(thresh[j].mPos)];
         if((lastSize * 1.15) > size) {// Is size only slightly different ?
           if(thresh[j].mMargin > thresh[lastInd].mMargin) {
             newthresh.back() = thresh[j];// Move threshold if margin is bigger.
-            newthresh.back().mArea = chist[thresh[j].mThresh];
+            newthresh.back().mArea = chist[size_t(thresh[j].mThresh)];
             lastSize = size;
+            lastInd = j;
           }
           ONDEBUG(SPDLOG_INFO("Rejecting threshold={} LastArea={} Area={}", thresh[j].thresh, size, chist[thresh[j].thresh]));
           continue;// Reject it, not enough difference.
         }
         newthresh.push_back(thresh[j]);
-        newthresh.back().mArea = chist[thresh[j].mThresh];
+        newthresh.back().mArea = chist[size_t(thresh[j].mThresh)];
         lastSize = size;
         lastInd = j;
       }

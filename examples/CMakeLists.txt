@@ -39,6 +39,13 @@ if(WITH_GPMF AND HAVE_GPMF)
 endif()
 
 find_package(CLI11 CONFIG REQUIRED)
+
+if(TARGET Ravl2Video)
+    add_executable(benchmarkExtrema benchmarkExtrema.cc)
+    target_compile_definitions(benchmarkExtrema PRIVATE -DRAVL_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    target_link_libraries(benchmarkExtrema PRIVATE Ravl2ImageSegmentation Ravl2Video CLI11::CLI11)
+endif()
+
 add_executable(intro intro.cc)
 target_link_libraries (intro PUBLIC Ravl2Core CLI11::CLI11)
 

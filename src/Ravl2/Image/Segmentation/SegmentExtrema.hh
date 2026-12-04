@@ -14,6 +14,7 @@
 
 #include <memory>
 #include <cstdint>
+#include <stdexcept>
 #include <spdlog/spdlog.h>
 #include "Ravl2/Index.hh"
 #include "Ravl2/Array.hh"
@@ -34,13 +35,14 @@ namespace Ravl2
     //! \param minRegionSize - Minimum region size to detect.
     //! \param nMinMargin - Threshold for region stability.
     //! \param nlimitMaxValue - Maximum pixel value.
-    //! \param maxRegionSize - Maximum region size.
+    //! \param maxRegionSize - Maximum region size. (0 = the area of each image processed)
     SegmentExtremaBase(uint32_t minRegionSize, int nMinMargin, int nlimitMaxValue = 255, size_t maxRegionSize = 0)
         : mStride(0),
           mLabelAlloc(1),
           mOrigin(nullptr),
           mMinSize(minRegionSize),
-          mMaxSize(maxRegionSize),// If 0 this gets set to the image size.
+          mMaxSize(maxRegionSize),
+          mMaxSizeIsImageArea(maxRegionSize == 0),
           mMinMargin(nMinMargin),
           mLimitMaxValue(std::max(nlimitMaxValue, 3))
     {
@@ -182,10 +184,13 @@ namespace Ravl2
 
     size_t mMinSize = 0;
     size_t mMaxSize = 0;
+    bool mMaxSizeIsImageArea = true;// Set mMaxSize to the area of each image.
     int mMinMargin = 0;
     const int mLimitMaxValue = 0;// Maximum image value that will be encountered.
 
   private:
+    std::vector<ExtremaThreshold> mThreshBuf;//!< Working space for thresholds().
+    std::vector<uint32_t> mCumHist;          //!< Working space for thresholds().
 
     struct HistStackC {
       HistStackC(int nmax, std::unique_ptr<uint32_t[]> nstack)
@@ -254,8 +259,8 @@ namespace Ravl2
   public:
     //! @brief Constructor.
     //! @param minRegionSize - Minimum region size in pixels to detect.
-    //! @param minMargin - Threshold for region stability.
-    //! @param minRegionSize - Maximum pixel value to consider.
+    //! @param theMinMargin - Threshold for region stability.
+    //! @param nLimitMaxPixelValue - Maximum pixel value to consider; pixels above it are ignored.
     explicit SegmentExtrema(uint32_t minRegionSize = 12, int theMinMargin = 10, int nLimitMaxPixelValue = 255)
         : SegmentExtremaBase(minRegionSize, theMinMargin, nLimitMaxPixelValue)
     {
@@ -269,12 +274,8 @@ namespace Ravl2
     std::vector<Boundary> apply(const Array<PixelT, 2> &img)
     {
       if(img.range().empty())
-        return {};// nothing to segment (sorting read the first pixel of an empty image)
-      if constexpr(std::is_same_v<PixelT, uint8_t>) {
-        sortPixelsByte(img);
-      } else {
-        sortPixels(img);
-      }
+        return {};
+      sortPixels(img);
       GenerateRegions();
       thresholds();
       return growRegionBoundary(img);
@@ -296,11 +297,7 @@ namespace Ravl2
       // (Unconstrained, this overload also captured apply(img, roi), which then didn't compile.)
       if(img.range().empty())
         return;
-      if constexpr(std::is_same_v<PixelT, uint8_t>) {
-        sortPixelsByte(img);
-      } else {
-        sortPixels(img);
-      }
+      sortPixels(img);
       GenerateRegions();
       thresholds();
 
@@ -321,10 +318,7 @@ namespace Ravl2
     {
       if(img.range().empty())
         return {};
-      if constexpr(std::is_same_v<PixelT, uint8_t>)
-        sortPixelsByte(img);
-      else
-        sortPixels(img);
+      sortPixels(img);
       GenerateRegions();
       thresholds();
       return growRegionMask(img);
@@ -357,11 +351,9 @@ namespace Ravl2
     }
 
   protected:
-    //! Do initial sorting of pixels.
+    //! Sort pixels into lists by value. Pixels above the value limit are ignored.
+    //! @throws std::out_of_range if the image contains negative values.
     bool sortPixels(const Array<PixelT, 2> &nimg);
-
-    //! Do initial sorting of pixels.
-    bool sortPixelsByte(const Array<PixelT, 2> &nimg);
 
     //! Build a list from a byte image in regions of interest.
     bool sortPixels(const Array<PixelT, 2> &img, const IndexRangeSet<2> &roi);
@@ -384,77 +376,28 @@ namespace Ravl2
   template <class PixelT>
   bool SegmentExtrema<PixelT>::sortPixels(const Array<PixelT, 2> &img)
   {
-
-    SetupImage(img.range());
-    // Find range of values in image.
-    {
-      auto it = img.begin();
-      PixelT lmin = *it;
-      PixelT lmax = *it;
-      for(; it.valid(); it++) {
-        if(*it < lmin)
-          lmin = *it;
-        if(*it > lmax)
-          lmax = *it;
-      }
-      mValueRange.min() = int(lmin);
-      mValueRange.max() = int(lmax);
-    }
-
-    if(mValueRange.max() >= mLimitMaxValue)
-      mValueRange.max() = mLimitMaxValue - 1;
-
-    //cerr << "SegmentExtrema<PixelT>::sortPixels, Value Range=" << mValueRange << "\n";
-
-    // Check level list allocation.
-
-    if(!mLevels.range().contains(mValueRange))
-      mLevels = Array<ExtremaChainPixel *, 1>(mValueRange.expand(2));
-    fill(mLevels, nullptr);
-
-    // Sort pixels into appropriate lists.
-    RavlAssert(mPixs.range().contains(img.range()));
-
-    for(auto it = zip(img, clipUnsafe(mPixs, img.range())); it.valid(); it++) {
-      it.template data<1>().mRegion = 0;
-      PixelT val = it.template data<0>();
-      if(val > mLimitMaxValue) {
-        continue;
-      }
-      auto &tmp = mLevels[val];
-      it.template data<1>().mNext = tmp;
-      tmp = &it.template data<1>();
-    }
-    SPDLOG_INFO("SegmentExtrema<PixelT>::sortPixels, Value Range={}", mValueRange);
-
-    return true;
-  }
-
-  template <class PixelT>
-  bool SegmentExtrema<PixelT>::sortPixelsByte(const Array<PixelT, 2> &img)
-  {
     SetupImage(img.range());
 
     // Check level list allocation.
-    IndexRange<1> targetRange(std::numeric_limits<PixelT>::min(), std::numeric_limits<PixelT>::max());
+    const IndexRange<1> targetRange(0, mLimitMaxValue);
     if(mLevels.range() != targetRange)
       mLevels = Array<ExtremaChainPixel *, 1>(targetRange);
-    memset(&(mLevels[mLevels.range().min()]), 0, size_t(mLevels.range().size()) * sizeof(ExtremaChainPixel *));
-    static_assert(std::numeric_limits<PixelT>::max() <= std::numeric_limits<int>::max(), "PixelT must be a byte type.");
+    fill(mLevels, nullptr);
 
-    // Sort pixels into appropriate lists.
+    // Sort pixels into appropriate lists, finding the range of values as we go.
     mValueRange = IndexRange<1>::mostEmpty();
     for(auto it = zip(img, clipUnsafe(mPixs, img.range())); it.valid(); ++it) {
       it.template data<1>().mRegion = nullptr;
-      int val = it.template data<0>();
+      const int val = int(it.template data<0>());
       if(val > mLimitMaxValue)
         continue;
+      if(val < 0)
+        throw std::out_of_range("SegmentExtrema: negative pixel values are not supported");
       mValueRange.involve(val);
       ExtremaChainPixel *&tmp = mLevels[val];
       it.template data<1>().mNext = tmp;
       tmp = &it.template data<1>();
     }
-    //SPDLOG_INFO("SegmentExtrema<PixelT>::sortPixels, Value Range={}", mValueRange);
     return true;
   }
 
@@ -471,18 +414,19 @@ namespace Ravl2
       if(!rng.clipBy(img.range()) || rng.empty())
         continue;
       auto window = clipUnsafe(img, rng);
-      for(auto it = window.begin(); it.valid(); ++it)
-        mValueRange.involve(int(*it));
+      for(auto it = window.begin(); it.valid(); ++it) {
+        const int val = int(*it);
+        if(val > mLimitMaxValue)
+          continue;
+        if(val < 0)
+          throw std::out_of_range("SegmentExtrema: negative pixel values are not supported");
+        mValueRange.involve(val);
+      }
     }
-    if(mValueRange.empty())
-      mValueRange = IndexRange<1>(0, 0);
-    if(mValueRange.max() > mLimitMaxValue)
-      mValueRange.max() = mLimitMaxValue;
-    if(mValueRange.min() > mValueRange.max())
-      mValueRange.min() = mValueRange.max();
 
-    if(!mLevels.range().contains(mValueRange))
-      mLevels = Array<ExtremaChainPixel *, 1>(mValueRange.expand(2));
+    const IndexRange<1> targetRange(0, mLimitMaxValue);
+    if(mLevels.range() != targetRange)
+      mLevels = Array<ExtremaChainPixel *, 1>(targetRange);
     fill(mLevels, nullptr);
 
     // Pixels outside the ROI join no list, so they never start or join a region.
@@ -544,7 +488,7 @@ namespace Ravl2
         SPDLOG_WARN("Area mismatch, At:{} Threshold:{} Boundary Size={} Area:{} Expected:{} ", region.mMinat, region.mThresh[i].mThresh, boundary.size(), boundary.area(), region.mThresh[i].mArea);
       }
 #endif
-      ret.push_back(boundary);
+      ret.push_back(std::move(boundary));
     }
   }
 
@@ -576,8 +520,8 @@ namespace Ravl2
     //cerr << " thresholds=" << region.nThresh << "\n";
     for(size_t i = 0; i < region.mThresh.size(); i++) {
       Array<int, 2> mask;
-      if(mFlood.GrowRegion(region.mMinat, FloodRegionLessThanThresholdC<PixelT>(PixelT(region.mThresh[i].mThresh)), mask, 1))
-        ret.push_back(mask);
+      if(mFlood.GrowRegion(region.mMinat, FloodRegionLessThanThresholdC<PixelT>(PixelT(region.mThresh[i].mThresh)), mask, 1, mMaxSize))
+        ret.push_back(std::move(mask));
     }
     return ret;
   }

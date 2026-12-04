@@ -2,6 +2,7 @@
 // Created by charles galambos on 27/07/2024.
 //
 
+#include <stdexcept>
 #include <catch2/catch_test_macros.hpp>
 #include <spdlog/spdlog.h>
 #include "Ravl2/Image/Segmentation/FloodRegion.hh"
@@ -84,6 +85,67 @@ namespace Ravl2
     Array<uint8_t, 2> single({1, 1}, 50);
     SegmentExtrema<uint8_t> segmentSingle(1);
     CHECK_NOTHROW((void)segmentSingle.apply(single));
+  }
+
+  TEST_CASE("SegmentExtrema value limits and image reuse")
+  {
+    SECTION("Byte and wider pixel types agree, including pixels equal to the limit")
+    {
+      Array<uint8_t, 2> img8({20, 20}, 255);
+      Array<uint16_t, 2> img16({20, 20}, 255);
+      fill(clip(img8, IndexRange<2>({{3, 8}, {3, 8}})), uint8_t(10));
+      fill(clip(img16, IndexRange<2>({{3, 8}, {3, 8}})), uint16_t(10));
+      fill(clip(img8, IndexRange<2>({{11, 16}, {11, 16}})), uint8_t(60));
+      fill(clip(img16, IndexRange<2>({{11, 16}, {11, 16}})), uint16_t(60));
+
+      SegmentExtrema<uint8_t> seg8(8);
+      SegmentExtrema<uint16_t> seg16(8);
+      std::vector<Boundary> bnd8 = seg8.apply(img8);
+      std::vector<Boundary> bnd16 = seg16.apply(img16);
+      REQUIRE(bnd8.size() == 2);
+      REQUIRE(bnd16.size() == bnd8.size());
+      for(size_t i = 0; i < bnd8.size(); ++i) {
+        CHECK(bnd16[i].area() == bnd8[i].area());
+        CHECK(bnd16[i].boundingBox() == bnd8[i].boundingBox());
+      }
+    }
+
+    SECTION("Every pixel above the limit gives no regions")
+    {
+      Array<uint8_t, 2> img({10, 10}, 200);
+      SegmentExtrema<uint8_t> seg(4, 10, 100);
+      CHECK(seg.apply(img).empty());
+      Array<uint16_t, 2> img16({10, 10}, 200);
+      SegmentExtrema<uint16_t> seg16(4, 10, 100);
+      CHECK(seg16.apply(img16).empty());
+    }
+
+    SECTION("Negative pixel values are rejected")
+    {
+      Array<int16_t, 2> img({5, 5}, -1);
+      SegmentExtrema<int16_t> seg(4);
+      CHECK_THROWS_AS(seg.apply(img), std::out_of_range);
+    }
+
+    SECTION("One instance handles a larger second image, and respects the size limit")
+    {
+      SegmentExtrema<uint8_t> seg(8);
+      Array<uint8_t, 2> small({10, 10}, 100);
+      fill(clip(small, small.range().shrink(2)), uint8_t(10));
+      CHECK(seg.apply(small).size() == 1);
+
+      Array<uint8_t, 2> large({40, 40}, 100);
+      auto rng = large.range().shrink(5);
+      fill(clip(large, rng), uint8_t(10));
+      std::vector<Boundary> bnd = seg.apply(large);
+      REQUIRE(bnd.size() == 1);
+      CHECK(bnd[0].area() == rng.area());
+
+      seg.apply(large, [&](const Index<2> &, int, uint32_t area) {
+        CHECK(area <= seg.maxSize());
+      });
+      CHECK(seg.maxSize() == size_t(large.range().area()));
+    }
   }
 
   TEST_CASE("SegmentExtrema")
