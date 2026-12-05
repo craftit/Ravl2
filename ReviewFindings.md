@@ -210,6 +210,8 @@ GL notes: GL-1/GL-2 were checked by build and reading only (no display here).
 
   *(2026-12-05: the Euler update now reads a 1-bit "labelled" bitmap (about 260 KB at 1080p) with a 512-entry delta table instead of extra label-image reads; ER callback `Regions` fell from 59.1 to 51.6–52.4 ms/frame with the MSER checksum unchanged. Not yet tried in the Matas pass, where it could only skip unlabelled up/down neighbour reads; the expected gain is within noise, so it is deferred.)*
 
+  *(2026-12-05: ER Euler histories now clear only each slot's previously written level interval; released histories are zeroed before pooling, and histories are discarded if the level limit changes. Three alternating full-clip Release runs gave median `Regions` times of 50.71 → 47.70 ms/frame for MSER and 50.50 → 48.25 ms/frame for the stable selector (about 5.9% and 4.5% faster). Threshold counts and checksums were unchanged: MSER 259,243 / `6277540767703492383`; stable 343,084 / `9173906401237470793`.)*
+
 ## Pending checks and follow-ups (2026-11-30)
 
 Work that can't be finished or verified on the development machine, dragon (no camera; it has an X display, `:0`,

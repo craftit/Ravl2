@@ -80,6 +80,15 @@ namespace Ravl2
     //! Prepare reusable storage before processing a frame.
     void beginFrame(size_t, int maxLevel, std::ptrdiff_t stride, size_t paddedArea)
     {
+      if(mMaxLevel != maxLevel) {
+        for(auto &slot : mSlots) {
+          slot.mChanges.reset();
+          slot.mLow = 0;
+          slot.mHigh = -1;
+          slot.mTotal = 0;
+        }
+        mHistoryPool.clear();
+      }
       mMaxLevel = maxLevel;
       mStride = stride;
       mLabelled.resize((paddedArea + 7) / 8 + 1);
@@ -94,9 +103,12 @@ namespace Ravl2
       Slot &slot = mSlots[size_t(label)];
       if(!slot.mChanges)
         slot.mChanges = popHistory();
-      std::fill_n(slot.mChanges.get(), size_t(mMaxLevel + 2), 0);
+      else
+        std::fill_n(slot.mChanges.get() + slot.mLow, size_t(slot.mHigh - slot.mLow + 1), 0);
       slot.mTotal = 1;
       slot.mChanges[size_t(level)] = 1;
+      slot.mLow = level;
+      slot.mHigh = level;
       setLabelled(pixelOffset);
     }
 
@@ -110,8 +122,10 @@ namespace Ravl2
       const int32_t delta = kEulerDelta[size_t(pattern)];
       Slot &slot = mSlots[size_t(label)];
       slot.mTotal += delta;
-      if(slot.mChanges)
+      if(slot.mChanges) {
         slot.mChanges[size_t(level)] += delta;
+        slot.mHigh = level;
+      }
       setLabelled(pixelOffset);
     }
 
@@ -121,10 +135,15 @@ namespace Ravl2
       Slot &from = mSlots[size_t(fromLabel)];
       Slot &into = mSlots[size_t(intoLabel)];
       into.mTotal += from.mTotal;
-      if(into.mChanges)
+      if(into.mChanges) {
         into.mChanges[size_t(level)] += from.mTotal;
+        into.mHigh = level;
+      }
       if(historyReleased && from.mChanges) {
+        std::fill_n(from.mChanges.get() + from.mLow, size_t(from.mHigh - from.mLow + 1), 0);
         mHistoryPool.push_back(std::move(from.mChanges));
+        from.mLow = 0;
+        from.mHigh = -1;
       }
     }
 
@@ -172,6 +191,8 @@ namespace Ravl2
     struct Slot {
       int32_t mTotal = 0;
       std::unique_ptr<int32_t[]> mChanges;
+      int mLow = 0;
+      int mHigh = -1;
     };
 
     std::unique_ptr<int32_t[]> popHistory()
