@@ -3,6 +3,7 @@
 //
 #pragma once
 
+#include "Ravl2/IO/Attributes.hh"
 #include "Ravl2/IO/Save.hh"
 #include "Ravl2/Types.hh"
 
@@ -141,6 +142,12 @@ namespace Ravl2
       return mStream != nullptr && mStream->close();
     }
 
+    //! The attributes of the stream (an encoder's options, a file's metadata, ...), or null if it has none.
+    [[nodiscard]] std::shared_ptr<Attributes> attributes() const
+    {
+      return mStream ? mStream->attributes() : nullptr;
+    }
+
   private:
     std::shared_ptr<StreamOutput<ObjectT>> mStream;
   };
@@ -163,6 +170,7 @@ namespace Ravl2
         return plan.mStream->anyWrite(plan.mConversion(std::any(object)), pos); },
                                                                  outStreamPlan->mStream->beginOffset(), outStreamPlan->mStream->endOffset(),
                                                                  [stream = outStreamPlan->mStream]() { return stream->close(); });
+      outStrm->setAttributes(outStreamPlan->mStream->attributes());
 
       return StreamOutputProxy<ObjectT>(dynamic_pointer_cast<StreamOutput<ObjectT>>(outStrm));
     }

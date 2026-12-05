@@ -40,6 +40,7 @@ set(VIDEO_SOURCES
     LatestFrameReader.cc LatestFrameReader.hh
     TimedImage.cc TimedImage.hh
     V4L2RawCapture.cc V4L2RawCapture.hh
+    V4L2Controls.cc V4L2Controls.hh
 )
 
 # Add FFmpeg components if available

@@ -70,13 +70,15 @@ The library is organized into modules under `src/Ravl2/`:
 - **Qt**: Qt framework interoperability (optional)
 - **RealSense**: Intel RealSense depth cameras through librealsense2 (optional, built when the SDK is found)
 - **Video**: Video I/O using FFmpeg, frame handling, media containers, live capture (`camera://` URLs, device
-  identity and discovery, native V4L2 raw formats), RavlIO reading of images, timestamped images, audio
+  identity and discovery, native V4L2 raw formats, V4L2 controls as attributes), RavlIO reading of images, timestamped images, audio
   (`AudioChunk`) and frames; see `src/Ravl2/Video/ReadMe.md` and `src/Ravl2/Video/CaptureDevices.md`
 
 Core utilities at `src/Ravl2/`:
 - `Array.hh`, `Array1.hh`: N-dimensional array types (thread-safe reference-counted)
 - `Index.hh`, `IndexRange.hh`: Index and range types for array access
 - `Configuration.hh`: JSON-based configuration system
+- `IO/Attributes.hh`: live, named settings and metadata of streams and devices (json values, JSON Schema
+  descriptions); separate from Configuration, see "Attributes" in `IO/ReadMe.md`
 - `Types.hh`: Common type definitions and utilities
 
 ## Array Architecture

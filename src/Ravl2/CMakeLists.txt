@@ -106,6 +106,7 @@ add_library(Ravl2Core
     IO/InputFormat.cc IO/InputFormat.hh
     IO/Cereal.cc IO/Cereal.hh
     IO/StreamPosition.hh
+    IO/Attributes.hh IO/Attributes.cc
     IO/StreamInput.hh IO/StreamInput.cc
     IO/StreamOutput.cc IO/StreamOutput.hh
     IO/InputStreamContainer.cc IO/InputStreamContainer.hh

@@ -6,6 +6,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <system_error>
 #include <stdexcept>
 #include <thread>
 
@@ -14,6 +16,8 @@
 #include "Ravl2/Video/FfmpegMediaContainer.hh"
 #include "Ravl2/Video/FfmpegMediaWriter.hh"
 #include "Ravl2/Video/LatestFrameReader.hh"
+#include "Ravl2/IO/Attributes.hh"
+#include "Ravl2/Video/V4L2Controls.hh"
 #include "Ravl2/Video/V4L2RawCapture.hh"
 #include "Ravl2/Video/VideoIO.hh"
 
@@ -76,7 +80,11 @@ namespace Ravl2::Video
     CHECK(index.device.devicePath == "8");
 #endif
 
-    CHECK_THROWS_AS(parseCaptureUrl("/dev/video0?sise=640x480"), std::invalid_argument);
+    // Other keys are device attributes (controls), set when the device opens; a misspelling is refused then.
+    auto controls = parseCaptureUrl("/dev/video0?size=640x480&focus_automatic_continuous=0&focus_absolute=38");
+    CHECK(controls.device.width == 640);
+    CHECK(controls.settings == std::vector<std::pair<std::string, std::string>> {{"focus_automatic_continuous", "0"}, {"focus_absolute", "38"}});
+    CHECK_THROWS_AS(parseCaptureUrl("/dev/video0?focus_absolute"), std::invalid_argument);
     CHECK_THROWS_AS(parseCaptureUrl("/dev/video0?size=640"), std::invalid_argument);
     CHECK_THROWS_AS(parseCaptureUrl("/dev/video0?size=640x0"), std::invalid_argument);
     CHECK_THROWS_AS(parseCaptureUrl("/dev/video0?fps=fast"), std::invalid_argument);
@@ -130,10 +138,147 @@ namespace Ravl2::Video
   TEST_CASE("Bad capture URLs fail with a message instead of being ignored", "[Video][Capture]")
   {
     initIO();
-    // Unknown option: rejected before any device is touched.
-    CHECK_THROWS_AS(openRgb("camera:///dev/video0?colour=blue"), std::invalid_argument);
+    // An option that's neither a capture option nor a control of the device: refused, not ignored.
+    CHECK_THROWS_AS(openRgb("camera:///dev/ravl2-no-such-camera?colour=blue"), std::invalid_argument);
     // Options for a device that isn't there: an error, not a silent fallback to another handler or mode.
     CHECK_THROWS_AS(openRgb("camera:///dev/ravl2-no-such-camera?size=640x480"), std::invalid_argument);
+  }
+
+  //! A camera like the Logitech StreamCam (046d:0893), as its driver describes its controls: absolute focus,
+  //! exposure and white balance are inactive while their auto modes are on, and setting one then fails with
+  //! EACCES, as uvcvideo does.
+  class FakeStreamCam : public V4L2ControlDevice
+  {
+  public:
+    static constexpr uint32_t cid = 0x00980900;      // V4L2_CID_BASE
+    static constexpr uint32_t camera = 0x009a0900;   // V4L2_CID_CAMERA_CLASS_BASE
+    std::map<uint32_t, int64_t> values;
+    std::vector<std::string> writes;
+
+    FakeStreamCam()
+    {
+      for(const auto &c : base())
+        values[c.id] = c.defaultValue;
+    }
+
+    static std::vector<V4L2ControlInfo> base()
+    {
+      return {
+        {cid + 19, 1, "Gain", 0, 255, 1, 0, 0x80, {}},
+        {cid + 12, 2, "White Balance, Automatic", 0, 1, 1, 1, 0, {}},
+        {cid + 26, 1, "White Balance Temperature", 2000, 7500, 1, 4000, 0, {}},
+        {cid + 24, 3, "Power Line Frequency", 0, 2, 1, 2, 0, {{0, "Disabled"}, {1, "50 Hz"}, {2, "60 Hz"}}},
+        {camera + 1, 3, "Auto Exposure", 0, 3, 1, 3, 0, {{1, "Manual Mode"}, {3, "Aperture Priority Mode"}}},
+        {camera + 2, 1, "Exposure Time, Absolute", 3, 2047, 1, 250, 0, {}},
+        {camera + 3, 2, "Exposure, Dynamic Framerate", 0, 1, 1, 0, 0, {}},
+        {camera + 8, 1, "Pan, Absolute", -36000, 36000, 3600, 0, 0, {}},
+        {camera + 10, 1, "Focus, Absolute", 0, 255, 1, 0, 0, {}},
+        {camera + 12, 2, "Focus, Automatic Continuous", 0, 1, 1, 1, 0, {}},
+        {0x00980001, 6, "User Controls", 0, 0, 0, 0, 0, {}},// A control class: not a control
+      };
+    }
+
+    std::vector<V4L2ControlInfo> controls() override
+    {
+      auto list = base();
+      for(auto &c : list) {
+        const bool inactive = (c.id == camera + 10 && values[camera + 12] != 0) || (c.id == camera + 2 && values[camera + 1] != 1)
+                              || (c.id == cid + 26 && values[cid + 12] != 0);
+        if(inactive)
+          c.flags |= 0x10;
+      }
+      return list;
+    }
+
+    int64_t get(const V4L2ControlInfo &c) override { return values.at(c.id); }
+
+    void set(const V4L2ControlInfo &c, int64_t value) override
+    {
+      for(const auto &now : controls())
+        if(now.id == c.id && (now.flags & 0x10))
+          throw std::system_error(EACCES, std::generic_category(), "inactive");
+      writes.push_back(c.name);
+      values[c.id] = c.step > 1 ? (value - c.minimum) / int64_t(c.step) * int64_t(c.step) + c.minimum : value;
+    }
+  };
+
+  TEST_CASE("V4L2 controls as attributes", "[Video][Capture]")
+  {
+    using json = nlohmann::json;
+    auto cam = std::make_shared<FakeStreamCam>();
+    auto attrs = makeV4L2Attributes(cam, {{"serial", "7FA2D1D5"}, {"driver", "uvcvideo"}});
+
+    // Named as v4l2-ctl names them, with the driver's ranges, menus and defaults.
+    const auto schema = attrs->schema()["properties"];
+    CHECK(schema.contains("focus_automatic_continuous"));
+    CHECK(schema.contains("exposure_time_absolute"));
+    CHECK_FALSE(schema.contains("user_controls"));
+    CHECK(schema["exposure_time_absolute"]["minimum"] == 3);
+    CHECK(schema["exposure_time_absolute"]["x-unit"] == "100us");
+    CHECK(schema["auto_exposure"]["oneOf"].size() == 2);
+    CHECK(schema["auto_exposure"]["x-order"] == -1);
+    CHECK(schema["focus_automatic_continuous"]["type"] == "boolean");
+    CHECK(schema["gain"]["x-volatile"] == true);
+    CHECK(schema["serial"]["readOnly"] == true);
+    CHECK(attrs->get("serial") == "7FA2D1D5");
+    CHECK(attrs->get("focus_automatic_continuous") == true);
+    CHECK(attrs->get("auto_exposure") == 3);
+
+    // Refused clearly: inactive while auto is on, out of range, read-only, unknown.
+    CHECK(attrs->state("focus_absolute")["active"] == false);
+    auto reasonOf = [&](auto &&call) {
+      try {
+        call();
+      } catch(const AttributeError &e) {
+        return e.reason();
+      }
+      return AttributeError::Reason::Refused;
+    };
+    CHECK(reasonOf([&] { attrs->set("focus_absolute", 38); }) == AttributeError::Reason::Inactive);
+    CHECK(reasonOf([&] { attrs->set("exposure_time_absolute", 3000); }) == AttributeError::Reason::Invalid);
+    CHECK(reasonOf([&] { attrs->set("auto_exposure", 0); }) == AttributeError::Reason::Invalid);
+    CHECK(reasonOf([&] { attrs->set("serial", "x"); }) == AttributeError::Reason::ReadOnly);
+    CHECK(reasonOf([&] { (void)attrs->get("focus"); }) == AttributeError::Reason::Unknown);
+    CHECK(cam->writes.empty());
+
+    // frood's turntable settings, as a URL gives them, in any order: modes are set first.
+    applyAttributeText(*attrs, {{"focus_absolute", "38"}, {"exposure_time_absolute", "300"}, {"gain", "136"},
+                                {"white_balance_temperature", "4800"}, {"focus_automatic_continuous", "0"},
+                                {"auto_exposure", "manual"}, {"white_balance_automatic", "off"}, {"exposure_dynamic_framerate", "0"}});
+    CHECK(attrs->get("focus_absolute") == 38);
+    CHECK(attrs->get("auto_exposure") == 1);
+    CHECK(attrs->get("exposure_time_absolute") == 300);
+    CHECK(attrs->get("white_balance_temperature") == 4800);
+    CHECK(attrs->state("focus_absolute")["active"] == true);
+
+    // The value in effect comes back after the driver rounds it.
+    CHECK(attrs->set("pan_absolute", 4000) == 3600);
+
+    // Recorded, then put back to the driver's defaults: values before the modes that override them.
+    const auto saved = attrs->values();
+    CHECK(saved["focus_absolute"] == 38);
+    CHECK(saved["serial"] == "7FA2D1D5");
+    attrs->reset();
+    CHECK(attrs->get("focus_automatic_continuous") == true);
+    CHECK(attrs->get("focus_absolute") == 0);
+    CHECK(attrs->get("auto_exposure") == 3);
+    CHECK(attrs->get("power_line_frequency") == 2);
+
+    // Settings stored, then restored (settings() leaves out read-only identity, which apply() would refuse).
+    CHECK_THROWS_AS(attrs->apply(saved), AttributeError);
+    attrs->apply(json {{"focus_absolute", 38}, {"focus_automatic_continuous", false}, {"auto_exposure", 1}, {"exposure_time_absolute", 300}});
+    const auto stored = attrs->settings();
+    CHECK_FALSE(stored.contains("serial"));
+    CHECK_FALSE(stored.contains("white_balance_temperature"));// Inactive under auto white balance
+    CHECK(stored.contains("focus_absolute"));
+    attrs->reset();
+    attrs->apply(stored);
+    CHECK(attrs->get("focus_absolute") == 38);
+    CHECK(attrs->get("exposure_time_absolute") == 300);
+
+    const std::string listing = describeAttributes(*attrs);
+    CHECK(listing.find("auto_exposure") != std::string::npos);
+    CHECK(listing.find("1 (Manual Mode), 3 (Aperture Priority Mode)") != std::string::npos);
   }
 
   TEST_CASE("LatestFrameReader keeps only the newest frame", "[Video][Capture]")

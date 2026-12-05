@@ -34,6 +34,7 @@ while(true) {
 | `format` | `format=mjpeg` | Capture format, as FFmpeg/V4L2 names it: `mjpeg`, `yuyv422`, `nv12`, `h264`, and so on. `yuyv`, `yuy2`, `mjpg` and `jpeg` are accepted too. |
 | `latest` | `latest=1` | Deliver only the newest frame (see [Buffering](#buffering)). |
 | `timeout` | `timeout=2` | Seconds a read waits for a frame before failing (default 5; `0` waits forever). |
+| *a control* | `focus_absolute=38` | Any other key is a device control, set before streaming starts (Linux V4L2; see [Device controls](#device-controls)). |
 
 The device part never includes the query, so `/dev/video8?size=...` opens `/dev/video8`.
 
@@ -160,7 +161,9 @@ try {
 ```
 
 It throws when:
-- an option is unknown or malformed (`Unknown capture URL option 'colour'`);
+- an option is malformed, or is neither a capture option nor a control of the device (`Unknown capture URL option
+  'colour'`, followed by the device's controls);
+- a control can't be set: out of range, read-only, or inactive because an automatic mode overrides it;
 - the device doesn't offer a requested setting. The message names the setting and lists every mode the device
   has, for example `Capture device '/dev/video8' doesn't support size=800x600. It offers:` followed by lines such
   as `mjpeg 1280x720 @ 60, 30 fps`;
@@ -179,6 +182,52 @@ get a chance, and `openInputStream` returns a stream that isn't `valid()`.
 
 Video files go through the same interface (`openInputStream<...>("clip.mp4")`). `latest` doesn't apply to
 files.
+
+### Device controls
+
+On Linux, a camera's V4L2 controls (focus, exposure, gain, white balance, power line frequency, ...) are
+attributes of the stream (see "Attributes" in `IO/ReadMe.md`). They are named as `v4l2-ctl --list-ctrls-menus`
+names them, with the driver's ranges, steps, defaults and menus, so a setting is plainly what the hardware does.
+
+Set them in the URL, before streaming starts:
+
+    camera://serial=7FA2D1D5?size=1280x720&fps=30&format=mjpeg&focus_automatic_continuous=0&focus_absolute=38&auto_exposure=manual&exposure_time_absolute=300&gain=136&white_balance_automatic=0&white_balance_temperature=4800&exposure_dynamic_framerate=0
+
+or on the open stream, at any time (controls belong to the device, so they can be changed while it streams):
+
+```cpp
+auto attrs = camera.attributes();
+attrs->set("focus_absolute", 40);          // returns the value in effect, after the driver's rounding
+attrs->apply(cameraJson["controls"]);      // several at once, json
+sidecar["controls"] = attrs->values();     // what was in effect, with the camera's identity and mode
+```
+
+- **Order.** Absolute focus, exposure and white balance are *inactive* while their automatic mode is on, and the
+  driver refuses them (`state(name)["active"]` says which). A URL or `apply()` sets automatic modes first, so
+  `focus_absolute=38&focus_automatic_continuous=0` works in either order; a single `set()` of an inactive control
+  throws, naming it.
+- **Menus** are integers with labels; `auto_exposure` on a StreamCam has only `1` (Manual Mode) and `3`
+  (Aperture Priority Mode). Text takes the value, the label, or the start of one: `auto_exposure=manual`.
+- **Units** are the driver's: `exposure_time_absolute` is in 100 µs (300 = 30 ms), `white_balance_temperature`
+  in kelvin; focus has no unit, and its scale differs by camera.
+- **Persistence.** UVC cameras keep settings until they're unplugged or power-cycled, including after the stream
+  closes. RAVL2 doesn't restore anything on close; store `values()` with each recording, and use `reset()` (or
+  `cameraControls --reset`) to go back to the driver's defaults.
+- **Live values.** Controls marked `x-volatile` (e.g. `gain` under auto exposure) change by themselves; read them.
+  A StreamCam reports gain and white balance live while their auto modes run, but `focus_absolute` keeps its last
+  manual value while autofocus runs, so the autofocus position can't be read back.
+- **Identity and mode.** Read-only `device_path`, `driver`, `card`, `product`, `bus_info`, `serial`, `usb_id`,
+  `usb_port`, and the opened `width`, `height`, `frame_rate` and `pixel_format`, come with the controls.
+
+`examples/cameraControls` lists and sets them without streaming, like `v4l2-ctl`:
+
+    cameraControls camera://serial=7FA2D1D5
+    cameraControls camera://serial=7FA2D1D5 --set focus_automatic_continuous=0 --set focus_absolute=38
+    cameraControls camera://serial=7FA2D1D5 --json
+    cameraControls camera://serial=7FA2D1D5 --reset
+
+Not yet: AVFoundation (macOS) and DirectShow (Windows) controls, and RealSense sensor options through
+librealsense (`RealSenseCamera` has only `colorAutoExposurePriority`).
 
 ## What you get
 

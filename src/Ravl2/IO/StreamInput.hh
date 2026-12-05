@@ -15,6 +15,8 @@
 
 namespace Ravl2
 {
+  class Attributes;
+
   //! @brief Abstract container that represents a file, that could have one or more objects.
   //! @details This class is used to represent a file that could have one or more objects.
 
@@ -61,6 +63,21 @@ namespace Ravl2
     {
       return mStart == mEnd;
     }
+
+    //! @brief The stream's attributes (a camera's controls, a file's metadata, ...), or null if it has none.
+    //! See Attributes.hh. The handle is thread-safe, and can be used while the stream is being read.
+    [[nodiscard]] virtual std::shared_ptr<Attributes> attributes() const
+    {
+      return mAttributes;
+    }
+
+    //! Give the stream its attributes: for a format building the stream, or a wrapper passing on those of the
+    //! stream it wraps. Call before the stream is shared.
+    void setAttributes(std::shared_ptr<Attributes> attributes)
+    {
+      mAttributes = std::move(attributes);
+    }
+
   protected:
     //! Set the position of the start of stream
     void setStartOffset(std::streampos start)
@@ -72,6 +89,7 @@ namespace Ravl2
   private:
     std::streampos mStart = 0;
     std::streampos mEnd = streamPosEnd();
+    std::shared_ptr<Attributes> mAttributes;
   };
 
   //! Plan for getting the output

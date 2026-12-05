@@ -23,6 +23,8 @@
 #include "Ravl2/Video/CaptureDevice.hh"
 #include "Ravl2/Video/LatestFrameReader.hh"
 #include "Ravl2/Video/TimedImage.hh"
+#include "Ravl2/IO/Attributes.hh"
+#include "Ravl2/Video/V4L2Controls.hh"
 #include "Ravl2/Video/V4L2RawCapture.hh"
 #include <fmt/format.h>
 #endif
@@ -425,6 +427,41 @@ namespace Ravl2::Video
             throw std::invalid_argument(*refusal);
         }
 
+        // Device controls (V4L2, on Linux): set those the URL gives before streaming starts, and keep them on
+        // the stream, where stream.attributes() reaches them.
+        std::shared_ptr<Attributes> controls;
+        try {
+          controls = openV4L2Attributes(params.devicePath);
+        } catch (const std::exception &e) {
+          if (!request.settings.empty())
+            throw std::invalid_argument(fmt::format("Capture device '{}': can't set '{}': {}", params.devicePath, request.settings.front().first, e.what()));
+          if (ctx.mVerbose)
+            SPDLOG_INFO("FFmpeg: no controls for '{}': {}", params.devicePath, e.what());
+        }
+        if (!request.settings.empty())
+        {
+          if (!controls)
+            throw std::invalid_argument(fmt::format("Unknown capture URL option '{}' (expected size, fps, format, latest or timeout; "
+                                                    "device controls are only available on Linux)", request.settings.front().first));
+          try {
+            applyAttributeText(*controls, request.settings);
+          } catch (const AttributeError &e) {
+            if (e.reason() != AttributeError::Reason::Unknown)
+              throw;
+            throw std::invalid_argument(fmt::format("Unknown capture URL option '{}': not size, fps, format, latest or timeout, nor a control of '{}'. "
+                                                    "It has:\n{}", e.name(), params.devicePath, describeAttributes(*controls)));
+          }
+        }
+        // The capture mode, read-only, alongside the controls.
+        auto withMode = [&controls](int width, int height, float frameRate, const std::string &format) {
+          auto mode = std::make_shared<AttributeSet>();
+          mode->add("width", {{"type", "integer"}, {"readOnly", true}, {"default", width}});
+          mode->add("height", {{"type", "integer"}, {"readOnly", true}, {"default", height}});
+          mode->add("frame_rate", {{"type", "number"}, {"readOnly", true}, {"default", frameRate}, {"x-unit", "Hz"}});
+          mode->add("pixel_format", {{"type", "string"}, {"readOnly", true}, {"default", format}});
+          return chainAttributes(mode, controls);
+        };
+
         // Raw formats FFmpeg doesn't decode (RealSense Z16 depth, Y8I infrared): read the device directly.
         if (isRawCaptureFormat(params.pixelFormat))
         {
@@ -443,6 +480,7 @@ namespace Ravl2::Video
           if (!plan)
             throw std::invalid_argument(fmt::format("Capture format {} gives {}, which doesn't convert to {}", params.pixelFormat,
                                                     typeName(raw->dataType()), typeName(ctx.mTargetType)));
+          plan->mStream->setAttributes(withMode(raw->width(), raw->height(), params.frameRate, params.pixelFormat));
           return plan;
         }
 
@@ -495,6 +533,11 @@ namespace Ravl2::Video
           }
           return std::nullopt;
         }
+        if (auto props = container->videoProperties(vIndex); props.isSuccess())
+          plan->mStream->setAttributes(withMode(props.value().width, props.value().height, props.value().frameRate,
+                                                props.value().pixelFormat));
+        else
+          plan->mStream->setAttributes(controls);
         if (ctx.mVerbose)
           SPDLOG_INFO("FFmpeg: plan ready for '{}'", ctx.mFilename);
         return plan;

@@ -26,6 +26,9 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- A `camera://` query key that isn't a capture option is now a device control to set, not an immediate error.
+  A misspelt option is still refused, when the device opens, with a list of its controls;
+  `CaptureRequest::settings` holds them.
 - `RealSense::Camera::next()` skips sets with no new frame (librealsense re-sends sets when one stream lags).
 - 16-bit (and 9-15 bit) grey video is delivered as `Array<uint16_t, 2>`; it was reduced to 8-bit `Array<PixelI8, 2>`.
 - RavlIO video streams follow stream positions (frame indices): reading a stream again from `begin()` starts at the
@@ -362,6 +365,14 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- **Attributes** (`IO/Attributes.hh`), the Ravl2 counterpart of RAVL's `AttributeCtrl`: named, live settings and
+  metadata of a stream or device, as json values described by JSON Schema. `StreamInputBase`/`StreamOutputBase`
+  and their proxies have `attributes()` (null when there are none); `AttributeSet` builds them or holds settings
+  on its own. See "Attributes" in `src/Ravl2/IO/ReadMe.md`.
+- **Camera controls** on Linux: a V4L2 camera's controls (focus, exposure, gain, white balance, ...) under their
+  v4l2-ctl names, settable in the `camera://` URL or on the open stream, with identity and capture mode
+  (`Video/V4L2Controls.hh`; "Device controls" in `CaptureDevices.md`). `examples/cameraControls` lists and sets
+  them without streaming.
 - The video writer stores metadata: file tags (`metadata`), stream tags (`videoMetadata`, `audioMetadata`),
   Matroska attachments (`attachments`, e.g. a recording's sidecar JSON) and muxer options (`muxerOptions`); MP4 gets
   `movflags=use_metadata_tags` so custom tags survive. `FfmpegMediaContainer::attachments()` reads attachments back,

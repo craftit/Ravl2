@@ -31,6 +31,10 @@ if(TARGET Ravl2Display)
     target_link_libraries(exWebcamCapture PRIVATE Ravl2Video Ravl2Display CLI11::CLI11 )
 endif()
 
+# List and set a camera's controls (V4L2) without streaming from it
+add_executable(cameraControls cameraControls.cc)
+target_link_libraries(cameraControls PRIVATE Ravl2Video CLI11::CLI11)
+
 # Create the exGoProMetadata example (conditional on GPMF support)
 if(WITH_GPMF AND HAVE_GPMF)
     add_executable(exGoProMetadata exGoProMetadata.cc)

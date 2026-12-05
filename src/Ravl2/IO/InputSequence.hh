@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "Ravl2/IO/Attributes.hh"
 #include "Ravl2/IO/Load.hh"
 
 namespace Ravl2
@@ -152,6 +153,12 @@ namespace Ravl2
       return mStream != nullptr;
     }
 
+    //! The attributes of the stream (a camera's controls, a file's metadata, ...), or null if it has none.
+    [[nodiscard]] std::shared_ptr<Attributes> attributes() const
+    {
+      return mStream ? mStream->attributes() : nullptr;
+    }
+
   private:
     std::shared_ptr<StreamInput<ObjectT>> mStream;
   };
@@ -180,6 +187,8 @@ namespace Ravl2
         return std::any_cast<ObjectT>(std::move(converted));
       },
                                                                 inStreamPlan->mStream->beginOffset(), inStreamPlan->mStream->endOffset());
+      // Requests to the converting wrapper reach the stream it reads.
+      strmPtr->setAttributes(inStreamPlan->mStream->attributes());
 
       return StreamInputProxy<ObjectT>(std::dynamic_pointer_cast<StreamInput<ObjectT>>(strmPtr));
     }

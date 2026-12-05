@@ -115,6 +115,119 @@ For input formats, implement `InputFormat::probe()` similarly and return a
 `std::optional<T>`; return `std::nullopt` at end of input. Keep probing cheap,
 and capture state needed during reading or writing in the returned stream.
 
+## Attributes
+
+`Attributes.hh` is how a stream, device or component offers named settings
+and metadata at run time: a camera's focus and exposure, a file's title and
+frame rate, an encoder's options, an algorithm's live parameters. It is the
+Ravl2 counterpart of RAVL's `AttributeCtrlC`. V4L2 cameras have them now (see
+"Implementations" below for what's done and what's planned).
+
+```cpp
+auto camera = Ravl2::openInputStream<Ravl2::Array<Ravl2::PixelRGB8, 2>>(
+  "camera://serial=7FA2D1D5?size=1280x720&focus_automatic_continuous=0&focus_absolute=38");
+auto attrs = camera.attributes();
+attrs->set("exposure_time_absolute", 300);       // returns the value in effect
+nlohmann::json record = attrs->values();          // everything, for a sidecar
+nlohmann::json repeat = attrs->settings();        // what apply() can set again
+fmt::print("{}", Ravl2::describeAttributes(*attrs));
+```
+
+### Shape
+
+- **A handle, not a base class.** Whatever has attributes returns a
+  `std::shared_ptr<Attributes>` from an `attributes()` method, or null if it
+  has none: `StreamInputBase`, `StreamOutputBase` and the
+  `StreamInputProxy` / `StreamOutputProxy` a caller holds; planned for
+  `MediaContainer` and `RealSenseCamera`. A format gives its stream attributes
+  with `setAttributes()`.
+- **json values, JSON Schema descriptions.** Values are `nlohmann::json`;
+  `schema()` (and `schemaOf(name)`) describes every attribute with a JSON
+  Schema fragment (type, range, enum or labelled `oneOf`, default,
+  `readOnly`) plus four RAVL2 keywords: `x-unit`, `x-step` (counted from the
+  minimum, as V4L2 does; values between steps are rounded, not refused),
+  `x-order` (the order `apply()` sets things in, so an auto mode is turned off
+  before the value it was overriding is set) and `x-volatile` (changes by
+  itself, e.g. gain under auto gain). `values()` records everything;
+  `settings()` is the writable, active part, which `apply()` restores.
+  `reset()` returns to the defaults, values before the modes that override
+  them.
+- **Components** are dotted names, "color.exposure", appearing as nested
+  objects in the schema and values; RAVL's `GetComponent()`.
+- **Live.** `get()`/`set()` are thread-safe and may be used while the stream
+  is being read. `set()` returns the value in effect after the driver adjusted
+  it. `state()` reports dynamic conditions ("active": false while an auto mode
+  overrides a value). `onChange()` registers a callback (RAVL's
+  `RegisterChangedSignal`).
+- **Loud failures.** An unknown name, a read-only attribute, a value outside
+  the schema, an inactive control or a device refusal throws `AttributeError`
+  naming the attribute and what would be accepted. Rounding to a step isn't an
+  error; it shows in the returned value.
+
+### Forwarding through wrappers
+
+A conversion plan, `LatestFrameReader` or proxy wraps the stream the format
+returned. Its `attributes()` is `chainAttributes(own, parent)`: its own (often
+none) first, then the wrapped stream's, so asking the stream you opened
+reaches the camera or file underneath, as RAVL's `ParentCtrl` did.
+
+### URLs
+
+A URL query key that the format doesn't consume itself is set as an attribute
+before streaming starts, converted by `parseAttributeValue()` from the
+attribute's schema (booleans as 0/1/on/off, menus by value, label or the
+unique start of a label, so `auto_exposure=manual`). `camera://` does this
+now; other formats will as they gain attributes:
+
+    camera://serial=7FA2D1D5?size=1280x720&fps=30&focus_automatic_continuous=0&focus_absolute=38
+
+An unknown key is still an error, now listing the attributes available.
+
+### Implementations
+
+Done:
+
+1. Core: `AttributeSet` (also a standalone set of settings), `chainAttributes`,
+   validation, text parsing, `describeAttributes`; the `attributes()` hooks
+   on streams and proxies. Tests: `test/test_attributes.cc`.
+2. V4L2 capture (`Video/V4L2Controls.hh`): every driver control under its
+   v4l2-ctl name, plus read-only identity (`driver`, `card`, `serial`,
+   `usb_id`, `usb_port`, ...) and the capture mode (`width`, `height`,
+   `frame_rate`, `pixel_format`). See "Device controls" in
+   `Video/CaptureDevices.md`, and the `cameraControls` example.
+
+Planned, in order:
+
+3. RealSense: sensor options per sensor as components ("color.", "depth.").
+4. FFmpeg input: container and stream metadata, frame rate, duration, all
+   read-only. `MediaContainer::metadata()` stays as a shortcut.
+5. FFmpeg output: metadata and codec options, settable before the first
+   frame.
+6. Display: a panel that builds controls from any `schema()`.
+7. Later: helpers such as locking a camera's exposure and white balance after
+   its auto modes settle, and a focus sweep scored by image sharpness (a
+   StreamCam doesn't report its focus position while autofocus runs).
+
+### Attributes and Configuration
+
+They overlap (named, described, constrained values stored as json, and
+`Configuration` already has update callbacks for live changes) but stay
+separate mechanisms:
+
+- `Configuration` is defined by the code reading it: an object declares what
+  it needs at construction, the json supplies it, and the factory builds
+  objects from `_type`.
+- Attributes are discovered from what was opened: their set and ranges come
+  from the device or file, they change by themselves, and some are read-only
+  measurements.
+
+What they share is the description: JSON Schema. Planned:
+`Configuration` producing the JSON Schema of what an object reads (to check
+config files, document parameters, and drive tools), and an adapter presenting
+a `Configuration` subtree's update callbacks as `Attributes`, so the same
+Display panel or external integration edits live algorithm parameters and
+camera controls alike.
+
 ## Thread safety and hints
 
 The global input and output registries protect their maps while adding and

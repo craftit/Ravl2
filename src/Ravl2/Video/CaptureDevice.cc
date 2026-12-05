@@ -119,7 +119,11 @@ namespace Ravl2::Video
         if(request.device.readTimeout < 0)
           throw std::invalid_argument(fmt::format("Capture URL option 'timeout': '{}' must be 0 (wait forever) or more", value));
       } else {
-        throw std::invalid_argument(fmt::format("Unknown capture URL option '{}' (expected size, fps, format, latest or timeout)", key));
+        // Anything else is a device attribute (a control such as focus_absolute), set when the device opens;
+        // an unknown name is refused then, listing what the device has.
+        if(key.empty() || eqAt == std::string_view::npos)
+          throw std::invalid_argument(fmt::format("Capture URL option '{}' needs a value (key=value)", item));
+        request.settings.emplace_back(std::string(item.substr(0, eqAt)), std::string(value));
       }
     }
     return request;

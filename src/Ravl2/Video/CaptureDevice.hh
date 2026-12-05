@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "Ravl2/Video/VideoTypes.hh"
@@ -179,13 +180,18 @@ namespace Ravl2::Video
     CaptureSelector selector;
     //! Deliver only the newest frame, dropping any the reader was too slow to take ('latest=1').
     bool latestOnly = false;
+    //! The other query items, in order: device attributes to set when the device is opened, e.g.
+    //! ("focus_automatic_continuous", "0"), ("focus_absolute", "38"). See Attributes.hh and V4L2Controls.hh.
+    std::vector<std::pair<std::string, std::string>> settings;
   };
 
   //! Parse what follows "camera://": "<device>[?key=value&...]". <device> is a path, an index, or a selector
   //! (anything containing '=', see CaptureSelector).
   //! Keys: size=WxH, fps=N, format=NAME (FFmpeg/V4L2 name, e.g. mjpeg, yuyv422, nv12, h264), latest=0|1,
-  //! timeout=SECONDS (how long a read waits for a frame before failing; default 5, 0 waits forever).
-  //! @throws std::invalid_argument for an unknown key or a malformed value, naming it.
+  //! timeout=SECONDS (how long a read waits for a frame before failing; default 5, 0 waits forever). Any other
+  //! key=value goes in 'settings', to be set as a device attribute when the device opens (a V4L2 control by its
+  //! v4l2-ctl name, e.g. focus_absolute=38).
+  //! @throws std::invalid_argument for a malformed value, naming it.
   [[nodiscard]] CaptureRequest parseCaptureUrl(std::string_view url);
 
   //! One capture mode a device offers: a format at a frame size, with the frame rates it supports there.

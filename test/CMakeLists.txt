@@ -95,6 +95,7 @@ add_executable(tests
         test_gps.cc
         test_instantiation.cc
         test_capture.cc
+        test_attributes.cc
         test_vectordocument.cc
 )
 target_compile_definitions(tests PRIVATE -DRAVL_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
