@@ -208,6 +208,8 @@ GL notes: GL-1/GL-2 were checked by build and reading only (no display here).
 
 - [ ] **IMP-15** Experimental ER-style region selection: `SegmentExtremaER` adds per-level Euler/hole measurements and permits filtering MSER thresholds or replacing the margin search with a rule. The bundled MP4 is a throughput and candidate-count workload, not a repeatability benchmark: ER-MSER preserved Matas's callback checksum and selected the same 259,243 levels, while the initial stable rule (`delta=5`, max variation `0.25`) selected 343,084 levels. Euler tracking added about 16 ms/frame on that clip. Before judging stability or choosing defaults, build a dataset with known regions and repeated captures/controlled intensity noise and transformations, then measure repeatability, localization/overlap, false positives and runtime; retain the MP4 only for throughput and hole-count profiling.
 
+  *(2026-12-05: the Euler update now reads a 1-bit "labelled" bitmap (about 260 KB at 1080p) with a 512-entry delta table instead of extra label-image reads; ER callback `Regions` fell from 59.1 to 51.6–52.4 ms/frame with the MSER checksum unchanged. Not yet tried in the Matas pass, where it could only skip unlabelled up/down neighbour reads; the expected gain is within noise, so it is deferred.)*
+
 ## Pending checks and follow-ups (2026-11-30)
 
 Work that can't be finished or verified on the development machine, dragon (no camera; it has an X display, `:0`,
