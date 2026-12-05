@@ -1,0 +1,123 @@
+# SegmentExtrema: state of the work (2026-12-05)
+
+Status notes for the MSER / extremal-region extractors, so the optimisation work can be picked up again later.
+Open items are tracked as IMP-13, IMP-14 and IMP-15 in `ReviewFindings.md`; this file summarises where things stand.
+
+## Classes
+
+| Class | Files | What it is |
+|---|---|---|
+| `SegmentExtremaCore` | `SegmentExtrema.hh/.cc` | Non-template shared state: parameters, region records (`ExtremaRegion`, hot `RegionCounts`), per-level area/perimeter histograms and their pool, `thresholds()` (margin search), border rejection, contour tracer and mask output. |
+| `SegmentExtremaBase` / `SegmentExtrema<PixelT>` | `SegmentExtrema.hh/.cc` | Matas-style pass: counting sort by level, then union-find over a padded 32-bit label image. **Fastest; the default choice.** Supports `IndexRangeSet` ROIs. |
+| `SegmentExtremaLinear<PixelT>` | `SegmentExtremaLinear.hh/.cc` | Nistér–Stewénius flood with a component stack (no sort, no union-find). `uint8_t`/`uint16_t` only, no ROI. Results close to, not identical with, the Matas class (about 1.6% more thresholds; merge ties and flat-minimum seeds differ). |
+| `SegmentExtremaER<PixelT>` | `SegmentExtremaER.hh/.cc` | Experimental. Matas pass instantiated with `ExtremaEulerStats`, which adds per-level Euler number (holes = 1 − E). Can filter MSER thresholds (`setLevelFilter`) or replace the margin search (`setRegionSelector`, stock `selectStableLevels`). With MSER selection its output is identical to `SegmentExtrema`. |
+
+All three share the same IO: `apply(img)` → `std::vector<Boundary>`, `apply(img, callback)`, `applyMask(img)`.
+The client code that uses them is outside this repository; matching IO is sufficient for switching.
+
+## Pipeline (Matas class)
+
+1. **Sort** (`sortPixels`): counting sort of 32-bit pixel offsets by level, reverse scan order within a level;
+   clears labels; collects image-edge pixels separately (no per-pixel edge tests).
+2. **Regions** (`GenerateRegions`): adds pixels level by level; `connectedLabels`/`findLabel` (path compression,
+   no write when unchanged), `addRegion`/`addPixel`/`mergeRegions` (larger `mTotal` survives). Tracks area,
+   crack-edge perimeter (`4 − 2k` per pixel) and `mTouchLevel` (first level touching the image/ROI edge).
+3. **Thresholds** (`thresholds()`): margin search using `area + 2.1·sqrt(area)`, 1.15 duplicate check, min/max
+   size; with border rejection on, stops at `mTouchLevel`.
+4. **Grow**: boundaries by contour tracing on the image (`pix <= t`) with hole search, stopping when the traced
+   edge count reaches the tracked perimeter. Regions not touching the border use an unchecked, pointer-based
+   tracer (range asserts in debug). Masks use the scanline flood fill.
+
+ROIs must be non-overlapping (`std::invalid_argument` otherwise); ROI-edge contact counts as border contact, and
+outputs are confined to the ROI (fenced copy when border rejection is off).
+
+## Benchmark
+
+`examples/benchmarkExtrema.cc` (target `benchmarkExtrema`, built when `Ravl2Video` is available). It preloads the
+luma plane of `data/sample-5s.mp4` (171 frames, 1920×1080), so decode time is excluded, and times each phase.
+
+```
+cmake --build cmake-build-release --target benchmarkExtrema -j 8
+cmake-build-release/examples/benchmarkExtrema --algorithm matas|linear|er --mode callback|boundary|mask [--reject-border]
+    [--er-select mser|stable] [--max-holes N] [--frames N] [--repeat R] [--inv]
+```
+
+(The Release tree was configured with `RAVL2_ENABLE_DISPLAY_STACK=OFF`.) The MP4 is a throughput and
+candidate-count workload only; it does not measure region repeatability.
+
+### Reference checksums (current code)
+
+Any change intended to be output-preserving must reproduce these.
+
+| Algorithm / mode | Rejection off | Rejection on |
+|---|---|---|
+| Matas callback | `6277540767703492383` | `8432561831500291725` |
+| Matas boundary | `11162639860117908659` | `10815101456019115060` |
+| Linear callback | `8401939234831636663` | — |
+| Linear boundary | `4154206081264738590` | `11414942050924515550` |
+| ER (MSER) | same as Matas | same as Matas |
+| ER stable callback | `9173906401237470793` | — |
+| ER stable boundary | — | `17814903078825658107` |
+
+Notes: the rejection-on values changed intentionally in `78b3358` (border cutoff in `thresholds()`). The older
+linear rejection-on value `5227713891345708311` predates that fix.
+
+### Performance (2026-12-05, Release, one run each, ±2–5% noise)
+
+Frames/s on the 1080p clip (Mpixel/s in brackets):
+
+| Algorithm | Callback | Boundary | Boundary, rejection on |
+|---|---|---|---|
+| Matas | 20.34 (42.2) | 17.11 (35.5) | 19.45 (40.3) |
+| Linear | 19.76 (41.0) | 16.80 (34.8) | 19.18 (39.8) |
+| ER, MSER | 17.70 (36.7) | 15.19 (31.5) | 17.38 (36.0) |
+| ER, stable | 17.70 (36.7) | not run (~0.8) | 14.71 (30.5) |
+
+Matas, boundary with rejection, per frame: sort 7.0 ms, regions 41.3 ms, thresholds 2.0 ms, grow 1.2 ms.
+The region pass is about 80% of the time. Linear's region pass is about 49 ms; ER's about 47.5 ms.
+
+Session progress (Matas, boundary, rejection off): 11.69 → 17.11 frames/s (about +46%); region pass about
+60 → 40 ms/frame.
+
+## Done (commits on `devel`)
+
+| Commit | Change |
+|---|---|
+| `dce9725` | Bug fixes (limit pixels, sizes, dedup `lastInd`, empty range), cheap wins, MP4 benchmark. |
+| `297d9ea` | Counting sort, border-touch level and rejection option, perimeter tracking, contour tracer with hole search. |
+| `951e3da` | Unchecked pointer tracer for interior regions, perimeter-bounded walks, region-sized crossing lists. |
+| `6419abe` | 32-bit labels and compact union-find parent array (region pass about −12%). |
+| `e252674`, `f44a27c` | `SegmentExtremaCore` split, `SegmentExtremaLinear` and its tuning. |
+| `92d9096` | IMP-14 items 1–2: no redundant label writes, distinct raw labels resolved once. |
+| `50502ef` | IMP-14 item 3: hot/cold region split. |
+| `78b3358` | IMP-14 item 7: threshold search stops at the touch level (small correctness fix with rejection on). |
+| `e4d8608`, `515e723` | ROI outputs confined to the ROI, ROI-edge rejection, non-overlap check, no full label clear per ROI call. |
+| `b49211a`, `7cff7a0` | `SegmentExtremaER`: Euler tracking via a 1-bit labelled bitmap and 512-entry table; written-range history clears. |
+
+## Tried and not adopted
+
+| Idea | Result |
+|---|---|
+| Level checkpoints instead of per-level histograms, Matas (IMP-13) | Output identical, regions unchanged, thresholds about 50% slower. Retry for 16-bit/HDR with contiguous per-region runs. |
+| Label prefetching (IMP-14 item 4) | No gain at distances 8 and 16. |
+| Clearing labels during the sort (item 5) | Within noise. |
+| Deferred per-pixel Euler history writes (ER) | Slightly slower. |
+| 16-bit Euler histories | Deferred: 0–1 ms/frame expected on 8-bit; needs wrap-around arithmetic with a `P(t) < 131,072` exactness check. |
+| Same-level run handling | Mean run length 1.24 on the clip; expected 0–4%. Revisit only for flat/generated images. |
+| Flood fill vs tracer | Tracer kept; with rejection on, boundaries cost about 1.2 ms/frame either way. |
+
+## Open items
+
+- **IMP-14 (6):** compiler output, `__restrict`, native tuning, LTO. Profile-guided optimisation is left to the
+  application build.
+- **IMP-14 (8):** stop histogram updates after the last useful level (risk of changing margins; histogram traffic
+  measured as cheap).
+- **IMP-14 (9, 10):** checkpoints and perimeter-check merge in the linear class; low value unless that class is kept.
+- **Tracer follow-ups:** replace hole-search hash sets, avoid rereading corner pixels (about 2% of time with rejection).
+- **1-bit labelled bitmap in the Matas pass:** deferred, expected gain within noise.
+- **ER selection rules (IMP-15):** need a repeatability dataset (repeated captures, controlled intensity noise and
+  transforms) to judge stability; the stable rule keeps much larger regions, so use it with rejection or a lower
+  maximum size.
+- **HDR benchmark load:** needed before retrying IMP-13 / 16-bit histories.
+- **Build:** the full `tests` target needs the OpenCV module's header problem fixed; segmentation tests run via
+  the Debug `tests` target filter `SegmentExtrema*`.
