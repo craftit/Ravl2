@@ -203,7 +203,7 @@ namespace Ravl2
       int clearSize = std::max(ret.max + 1, 3) - level;
       histStack.pop_back();
       if(clearSize > 0)
-        memset(rret.get() + level, 0, sizeof(LevelStats) * size_t(clearSize));
+        std::fill_n(rret.get() + level, clearSize, LevelStats {});
       return rret;
     }
 

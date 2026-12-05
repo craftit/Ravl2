@@ -1043,7 +1043,7 @@ namespace Ravl2::Video
       while ((tag = av_dict_get(stream->metadata, "", tag, AV_DICT_IGNORE_SUFFIX)))
       {
         // Prefix stream metadata with stream index to avoid collisions
-        std::string key = "stream_" + std::to_string(i) + "_" + tag->key;
+        std::string key = fmt::format("stream_{}_{}", i, tag->key);
         m_metadata[key] = tag->value;
       }
     }

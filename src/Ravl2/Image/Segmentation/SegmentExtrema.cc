@@ -65,7 +65,7 @@ namespace Ravl2
   {
     if(mLabelAlloc >= mRegionMap.size())
       throw std::logic_error("SegmentExtrema: more regions than the region map allows");
-    const uint32_t label = static_cast<uint32_t>(mLabelAlloc + 1);
+    const uint32_t label = mLabelAlloc + 1;
     ExtremaRegion &newRegion = mRegionMap[mLabelAlloc++];
     RegionCounts &newCounts = counts(label);
     newCounts.mTotal = 1;
@@ -77,7 +77,7 @@ namespace Ravl2
     } else {
       const int clearSize = (newRegion.mMaxValue + 1) - firstUnusedLevel;
       if(clearSize > 0)
-        memset(&newRegion.hist()[firstUnusedLevel], 0, size_t(clearSize) * sizeof(LevelStats));
+        std::fill_n(&newRegion.hist()[firstUnusedLevel], clearSize, LevelStats {});
     }
 #ifndef NDEBUG
     for(int i = firstUnusedLevel; i <= mValueRange.max(); ++i) {
