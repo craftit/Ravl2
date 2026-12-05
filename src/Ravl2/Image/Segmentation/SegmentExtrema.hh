@@ -102,11 +102,12 @@ namespace Ravl2
     class ExtremaThreshold
     {
     public:
-      int mThresh;   //!< Threshold value.
-      int mPos;      //!< Start of margin.  (mThresh = pos + margin/2)
-      int mMargin;   //!< Measure of stability.
-      uint32_t mArea;//!< Expected area of region.
+      int mThresh;           //!< Threshold value.
+      int mPos;              //!< Start of margin.  (mThresh = pos + margin/2)
+      int mMargin;           //!< Measure of stability.
+      uint32_t mArea;        //!< Expected area of region.
       int32_t mPerimeter = 0;//!< Expected crack-edge count, including holes.
+      int32_t mEuler = 0;    //!< Euler number at the selected threshold.
     };
 
     //! Per-level changes to region area and perimeter.
@@ -291,6 +292,10 @@ namespace Ravl2
     //! Generate regions using the sorted-pixel traversal.
     void GenerateRegions();
 
+    //! Generate regions while optionally collecting additional per-level statistics.
+    template <class StatsT>
+    void generateRegions(StatsT &stats);
+
     //! Get number of levels being considered.
     [[nodiscard]] unsigned levels() const
     {
@@ -300,9 +305,9 @@ namespace Ravl2
   protected:
     //! Find the labels around the pixel 'pix'.
     int connectedLabels(uint32_t *pix, uint32_t *labelArray, int &labelledNeighbours);
-    void addRegion(uint32_t *pix, int level, int perimeterDelta);
+    uint32_t addRegion(uint32_t *pix, int level, int perimeterDelta);
     void addPixel(uint32_t *pix, int level, uint32_t reg, int perimeterDelta);
-    void mergeRegions(uint32_t *pix, int level, uint32_t *labels, int n, int perimeterDelta);
+    uint32_t mergeRegions(uint32_t *pix, int level, uint32_t *labels, int n, int perimeterDelta);
     uint32_t findLabel(uint32_t *lab);
     void preparePixelOrder();
     void prepareEdgePixels();

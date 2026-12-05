@@ -6,12 +6,15 @@
 #include <random>
 #include <unordered_set>
 #include <algorithm>
+#include <deque>
+#include <limits>
 #include <tuple>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <spdlog/spdlog.h>
 #include "Ravl2/Image/Segmentation/FloodRegion.hh"
 #include "Ravl2/Image/Segmentation/SegmentExtrema.hh"
+#include "Ravl2/Image/Segmentation/SegmentExtremaER.hh"
 #include "Ravl2/Image/Segmentation/SegmentExtremaLinear.hh"
 #include "Ravl2/Image/Segmentation/ConnectedComponents.hh"
 #include "Ravl2/Image/Segmentation/Segmentation.hh"
@@ -48,15 +51,131 @@ namespace Ravl2
     return {boundary.edges().begin(), boundary.edges().end()};
   }
 
+  struct BruteRegionStats {
+    uint32_t area = 0;
+    int32_t perimeter = 0;
+    int32_t euler = 0;
+  };
+
+  template <class PixelT>
+  BruteRegionStats bruteRegionStats(const Array<PixelT, 2> &img, const Index<2> &seed, int threshold)
+  {
+    const int rowMin = img.range().min(0);
+    const int colMin = img.range().min(1);
+    const int rows = img.range().range(0).size();
+    const int cols = img.range().range(1).size();
+    const auto offset = [=](int row, int col) { return size_t(row - rowMin) * size_t(cols) + size_t(col - colMin); };
+    std::vector<uint8_t> region(size_t(rows) * size_t(cols), 0);
+    std::deque<Index<2>> pending;
+    if(img[seed] <= threshold) {
+      pending.push_back(seed);
+      region[offset(seed[0], seed[1])] = 1;
+    }
+    constexpr int dr[4] = {-1, 1, 0, 0};
+    constexpr int dc[4] = {0, 0, -1, 1};
+    while(!pending.empty()) {
+      const auto at = pending.front();
+      pending.pop_front();
+      for(int i = 0; i < 4; ++i) {
+        const int row = at[0] + dr[i];
+        const int col = at[1] + dc[i];
+        if(row < rowMin || row >= rowMin + rows || col < colMin || col >= colMin + cols)
+          continue;
+        const size_t index = offset(row, col);
+        if(region[index] == 0 && img[toIndex(row, col)] <= threshold) {
+          region[index] = 1;
+          pending.push_back(toIndex(row, col));
+        }
+      }
+    }
+
+    BruteRegionStats result;
+    for(int row = rowMin; row < rowMin + rows; ++row) {
+      for(int col = colMin; col < colMin + cols; ++col) {
+        if(region[offset(row, col)] == 0)
+          continue;
+        ++result.area;
+        for(int i = 0; i < 4; ++i) {
+          const int nr = row + dr[i];
+          const int nc = col + dc[i];
+          if(nr < rowMin || nr >= rowMin + rows || nc < colMin || nc >= colMin + cols
+             || region[offset(nr, nc)] == 0)
+            ++result.perimeter;
+        }
+      }
+    }
+
+    const int paddedRows = rows + 2;
+    const int paddedCols = cols + 2;
+    const auto paddedOffset = [=](int row, int col) { return size_t(row) * size_t(paddedCols) + size_t(col); };
+    std::vector<uint8_t> exterior(size_t(paddedRows) * size_t(paddedCols), 0);
+    std::deque<Index<2>> background;
+    background.push_back(toIndex(0, 0));
+    exterior[paddedOffset(0, 0)] = 1;
+    while(!background.empty()) {
+      const auto at = background.front();
+      background.pop_front();
+      for(int rowDelta = -1; rowDelta <= 1; ++rowDelta) {
+        for(int colDelta = -1; colDelta <= 1; ++colDelta) {
+          if(rowDelta == 0 && colDelta == 0)
+            continue;
+          const int row = at[0] + rowDelta;
+          const int col = at[1] + colDelta;
+          if(row < 0 || row >= paddedRows || col < 0 || col >= paddedCols)
+            continue;
+          const size_t index = paddedOffset(row, col);
+          const bool isRegion = row > 0 && row <= rows && col > 0 && col <= cols
+            && region[offset(rowMin + row - 1, colMin + col - 1)] != 0;
+          if(exterior[index] == 0 && !isRegion) {
+            exterior[index] = 1;
+            background.push_back(toIndex(row, col));
+          }
+        }
+      }
+    }
+    int holes = 0;
+    for(int row = 1; row <= rows; ++row) {
+      for(int col = 1; col <= cols; ++col) {
+        const size_t index = paddedOffset(row, col);
+        if(exterior[index] != 0 || region[offset(rowMin + row - 1, colMin + col - 1)] != 0)
+          continue;
+        ++holes;
+        background.push_back(toIndex(row, col));
+        exterior[index] = 1;
+        while(!background.empty()) {
+          const auto at = background.front();
+          background.pop_front();
+          for(int rowDelta = -1; rowDelta <= 1; ++rowDelta) {
+            for(int colDelta = -1; colDelta <= 1; ++colDelta) {
+              if(rowDelta == 0 && colDelta == 0)
+                continue;
+              const int nr = at[0] + rowDelta;
+              const int nc = at[1] + colDelta;
+              if(nr < 1 || nr > rows || nc < 1 || nc > cols)
+                continue;
+              const size_t next = paddedOffset(nr, nc);
+              if(exterior[next] == 0 && region[offset(rowMin + nr - 1, colMin + nc - 1)] == 0) {
+                exterior[next] = 1;
+                background.push_back(toIndex(nr, nc));
+              }
+            }
+          }
+        }
+      }
+    }
+    result.euler = 1 - holes;
+    return result;
+  }
+
   TEST_CASE("FloodRegion")
   {
     using PixelT = int;
-    Array<PixelT,2> img({10,10}, 99);
-    Index<2> at = toIndex(5,5);
+    Array<PixelT, 2> img({10, 10}, 99);
+    Index<2> at = toIndex(5, 5);
 
     // Setup a square in the middle of the image.
     auto rng = img.range().shrink(2);
-    fill(clip(img,rng),10);
+    fill(clip(img, rng), 10);
     //SPDLOG_INFO("Image: {}", img);
 
     SECTION("Test boundary creation")
@@ -81,12 +200,12 @@ namespace Ravl2
     {
       FloodRegionC<PixelT> flood(img);
 
-      Array<unsigned,2> mask;
+      Array<unsigned, 2> mask;
       size_t area = flood.GrowRegion(at, FloodRegionLessThanThresholdC(15), mask);
       CHECK(area == size_t(rng.area()));
       int count = 0;
       //SPDLOG_INFO("Mask: {}", mask);
-      for(auto it = zip(mask,clip(img,mask.range())); it.valid(); ++it) {
+      for(auto it = zip(mask, clip(img, mask.range())); it.valid(); ++it) {
         if(it.template data<0>() == 1) {
           CHECK(it.template data<1>() == 10);
           count++;
@@ -97,9 +216,7 @@ namespace Ravl2
       CHECK(count == rng.area());
       // SPDLOG_INFO("Mask: {}", mask);
     }
-
   }
-
 
   TEST_CASE("SegmentExtrema on images with many minima")
   {
@@ -742,5 +859,148 @@ namespace Ravl2
     CHECK(local[2] == 4);
     CHECK(local[1] == 4);
   }
-}
 
+  TEST_CASE("SegmentExtremaER per-level statistics match flood-filled regions")
+  {
+    const auto validate = [](const Array<uint8_t, 2> &img, int limit) {
+      SegmentExtremaER<uint8_t> extractor(1, 0, limit);
+      extractor.setRegionSelector([](const ExtremaRegionView &region, std::vector<int> &selected) {
+        for(const auto &level : region.levels())
+          selected.push_back(level.level);
+      });
+      size_t checked = 0;
+      extractor.apply(img, [&](const Index<2> &seed, const ExtremaLevelInfo &info) {
+        const auto expected = bruteRegionStats(img, seed, info.level);
+        CHECK(info.area == expected.area);
+        CHECK(info.perimeter == expected.perimeter);
+        CHECK(info.euler == expected.euler);
+        CHECK(info.holes() == 1 - expected.euler);
+        ++checked;
+      });
+      CHECK(checked > 0);
+    };
+
+    Array<uint8_t, 2> ring({19, 19}, 250);
+    for(int row = 5; row <= 13; ++row) {
+      for(int col = 5; col <= 13; ++col) {
+        if(row == 5 || row == 13 || col == 5 || col == 13)
+          ring[row][col] = 40;
+      }
+    }
+    fill(clip(ring, IndexRange<2>({{8, 10}, {8, 10}})), uint8_t(80));
+    ring[9][9] = 20;
+    validate(ring, 100);
+
+    std::mt19937 random(91);
+    std::uniform_int_distribution<int> value(0, 5);
+    Array<uint8_t, 2> noise({11, 13});
+    for(auto &pixel : noise)
+      pixel = static_cast<uint8_t>(value(random));
+    validate(noise, 5);
+
+    Array<uint16_t, 2> highBitDepth({15, 17}, 1000);
+    for(int row = 3; row <= 11; ++row) {
+      for(int col = 4; col <= 12; ++col) {
+        if(row == 3 || row == 11 || col == 4 || col == 12)
+          highBitDepth[row][col] = 300;
+      }
+    }
+    fill(clip(highBitDepth, IndexRange<2>({{6, 8}, {7, 9}})), uint16_t(600));
+    highBitDepth[7][8] = 100;
+    SegmentExtremaER<uint16_t> highBitDepthExtractor(1, 0, 800);
+    highBitDepthExtractor.setRegionSelector([](const ExtremaRegionView &region, std::vector<int> &selected) {
+      for(const auto &level : region.levels())
+        selected.push_back(level.level);
+    });
+    size_t highBitDepthChecked = 0;
+    highBitDepthExtractor.apply(highBitDepth, [&](const Index<2> &seed, const ExtremaLevelInfo &info) {
+      const auto expected = bruteRegionStats(highBitDepth, seed, info.level);
+      CHECK(info.area == expected.area);
+      CHECK(info.perimeter == expected.perimeter);
+      CHECK(info.euler == expected.euler);
+      ++highBitDepthChecked;
+    });
+    CHECK(highBitDepthChecked > 0);
+  }
+
+  TEST_CASE("SegmentExtremaER filters by holes and preserves the MSER output")
+  {
+    Array<uint8_t, 2> img({25, 25}, 240);
+    for(int row = 4; row <= 20; ++row) {
+      for(int col = 4; col <= 20; ++col) {
+        if(row == 4 || row == 20 || col == 4 || col == 20)
+          img[row][col] = 50;
+      }
+    }
+    fill(clip(img, IndexRange<2>({{10, 14}, {10, 14}})), uint8_t(100));
+    img[12][12] = 25;
+    fill(clip(img, IndexRange<2>({{1, 3}, {1, 3}})), uint8_t(30));
+
+    SegmentExtrema<uint8_t> standard(1, 0, 120);
+    SegmentExtremaER<uint8_t> er(1, 0, 120);
+    const auto standardBoundaries = standard.apply(img);
+    const auto erBoundaries = er.apply(img);
+    REQUIRE(standardBoundaries.size() == erBoundaries.size());
+    for(size_t i = 0; i < standardBoundaries.size(); ++i) {
+      CHECK(standardBoundaries[i].area() == erBoundaries[i].area());
+      CHECK(edgeSet(standardBoundaries[i]) == edgeSet(erBoundaries[i]));
+    }
+
+    SegmentExtrema<uint8_t> standardMaskExtractor(1, 0, 120);
+    SegmentExtremaER<uint8_t> erMaskExtractor(1, 0, 120);
+    const auto standardMasks = standardMaskExtractor.applyMask(img);
+    const auto erMasks = erMaskExtractor.applyMask(img);
+    REQUIRE(standardMasks.size() == erMasks.size());
+    for(size_t i = 0; i < standardMasks.size(); ++i) {
+      REQUIRE(standardMasks[i].range() == erMasks[i].range());
+      auto standardPixel = standardMasks[i].begin();
+      auto erPixel = erMasks[i].begin();
+      for(; standardPixel.valid(); ++standardPixel, ++erPixel)
+        CHECK(*standardPixel == *erPixel);
+    }
+
+    const auto allLevels = [](const ExtremaRegionView &region, std::vector<int> &selected) {
+      for(const auto &level : region.levels())
+        selected.push_back(level.level);
+    };
+    SegmentExtremaER<uint8_t> unfiltered(1, 0, 120);
+    unfiltered.setRegionSelector(allLevels);
+    size_t allCount = 0;
+    size_t withHoles = 0;
+    unfiltered.apply(img, [&](const Index<2> &, const ExtremaLevelInfo &info) {
+      ++allCount;
+      withHoles += info.holes() > 0;
+    });
+    CHECK(allCount > 0);
+    CHECK(withHoles > 0);
+
+    SegmentExtremaER<uint8_t> holeFiltered(1, 0, 120);
+    holeFiltered.setRegionSelector(allLevels);
+    holeFiltered.setLevelFilter([](const ExtremaLevelInfo &info) { return info.holes() == 0; });
+    size_t holeFreeCount = 0;
+    holeFiltered.apply(img, [&](const Index<2> &, const ExtremaLevelInfo &info) {
+      CHECK(info.holes() == 0);
+      ++holeFreeCount;
+    });
+    CHECK(holeFreeCount > 0);
+    CHECK(holeFreeCount < allCount);
+
+    SegmentExtremaER<uint8_t> borderFiltered(1, 0, 120);
+    borderFiltered.setRejectBorderRegions(true);
+    borderFiltered.setRegionSelector(allLevels);
+    size_t borderCount = 0;
+    borderFiltered.apply(img, [&](const Index<2> &, const ExtremaLevelInfo &info) {
+      CHECK_FALSE(info.touchesBorder);
+      ++borderCount;
+    });
+    CHECK(borderCount > 0);
+  }
+
+  TEST_CASE("SegmentExtremaER stable selector validates parameters")
+  {
+    SegmentExtremaER<uint8_t> extractor;
+    CHECK_THROWS_AS(extractor.selectStableLevels(0, 0.2), std::invalid_argument);
+    CHECK_THROWS_AS(extractor.selectStableLevels(2, -0.1), std::invalid_argument);
+    CHECK_THROWS_AS(extractor.selectStableLevels(2, std::numeric_limits<double>::infinity()), std::invalid_argument);
+  }
+}// namespace Ravl2

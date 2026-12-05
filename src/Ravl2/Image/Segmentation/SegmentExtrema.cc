@@ -10,6 +10,7 @@
 #include <limits>
 #include <algorithm>
 #include "Ravl2/Image/Segmentation/SegmentExtrema.hh"
+#include "Ravl2/Image/Segmentation/SegmentExtremaER.hh"
 #include "Ravl2/ArrayIterZip.hh"
 
 #define DODEBUG 0
@@ -215,7 +216,7 @@ namespace Ravl2
     return n;
   }
 
-  inline void SegmentExtremaBase::addRegion(uint32_t *pix, int level, int perimeterDelta)
+  inline uint32_t SegmentExtremaBase::addRegion(uint32_t *pix, int level, int perimeterDelta)
   {
     auto offset = pix - mOrigin;
     const Index<2> seed = toIndex((offset / mStride) + 1, (offset % mStride) + 1) + mPixs.range().min();
@@ -224,6 +225,7 @@ namespace Ravl2
     mParent[label] = 0;
     ONDEBUG(SPDLOG_INFO("Region mMinat={} level={} Pix={} Offset={} Stride={} origin={}", region(label).mMinat, level, static_cast<void *>(pix), offset, mStride, static_cast<void *>(mOrigin)));
     RavlAssert(&mPixs[region(label).mMinat] == pix);
+    return label;
   }
 
   //: Add pixel to region.
@@ -240,7 +242,7 @@ namespace Ravl2
 
   //: Add pixel to region.
 
-  inline void SegmentExtremaBase::mergeRegions(uint32_t *pix, int level, uint32_t *labels, int n, int perimeterDelta)
+  inline uint32_t SegmentExtremaBase::mergeRegions(uint32_t *pix, int level, uint32_t *labels, int n, int perimeterDelta)
   {
     ONDEBUG(SPDLOG_INFO("mergeRegions() Pix={} Level={} N={}", static_cast<void *>(pix), level, n));
     auto maxValue = counts(labels[0]).mTotal;
@@ -264,6 +266,7 @@ namespace Ravl2
       closeRegion(labels[i], maxLabel, level);
     }
     addPixel(pix, level, maxLabel, perimeterDelta);
+    return maxLabel;
   }
 
   //: Generate regions.
@@ -281,11 +284,7 @@ namespace Ravl2
       const uint32_t levelEnd = mLevelStart[size_t(clevel + 1)];
       for(uint32_t pixel = levelStart; pixel < levelEnd; ++pixel) {
         uint32_t *at = mOrigin + mSortedPixels[pixel];
-        // Got a standard pixel.
-        // ONDEBUG(SPDLOG_INFO("Pixel={} Region={}", static_cast<void *>(at), static_cast<void *>(at->region)));
 
-        // Look at the region membership of the pixels surrounding the new
-        // one.  n is the number of different regions found.
         int labelledNeighbours = 0;
         int n = connectedLabels(at, labels, labelledNeighbours);
         const int perimeterDelta = 4 - 2 * labelledNeighbours;
@@ -314,6 +313,73 @@ namespace Ravl2
     }
     ONDEBUG(SPDLOG_INFO("Regions labeled={}", mLabelAlloc));
   }
+
+  template <class StatsT>
+  void SegmentExtremaBase::generateRegions(StatsT &stats)
+  {
+    if(mValueRange.empty())
+      return;// Every pixel is above the value limit.
+    if constexpr(StatsT::kEnabled)
+      stats.beginFrame(mRegionMap.size(), mLimitMaxValue, mStride, static_cast<size_t>(mPixs.range().area()));
+    int clevel = mValueRange.min();
+    uint32_t labels[6];
+
+    // For each grey level value in image.
+    for(; clevel <= mValueRange.max(); clevel++) {
+      const uint32_t levelStart = mLevelStart[size_t(clevel)];
+      const uint32_t levelEnd = mLevelStart[size_t(clevel + 1)];
+      for(uint32_t pixel = levelStart; pixel < levelEnd; ++pixel) {
+        uint32_t *at = mOrigin + mSortedPixels[pixel];
+        // Got a standard pixel.
+        // ONDEBUG(SPDLOG_INFO("Pixel={} Region={}", static_cast<void *>(at), static_cast<void *>(at->region)));
+
+        // Look at the region membership of the pixels surrounding the new
+        // one.  n is the number of different regions found.
+        int labelledNeighbours = 0;
+        int n = connectedLabels(at, labels, labelledNeighbours);
+        const int perimeterDelta = 4 - 2 * labelledNeighbours;
+
+        switch(n) {
+          case 0:// Add a new region ?
+          {
+            const uint32_t label = addRegion(at, clevel, perimeterDelta);
+            if constexpr(StatsT::kEnabled)
+              stats.beginRegion(label, clevel, at - mOrigin);
+            break;
+          }
+
+          case 1:// 1 adjacent region to this pixel.
+            if constexpr(StatsT::kEnabled)
+              stats.addPixel(labels[0], clevel, at - mOrigin);
+            addPixel(at, clevel, labels[0], perimeterDelta);
+            break;
+
+          default:// 2 or more adjacent regions to merge.
+          {
+            const uint32_t maxLabel = mergeRegions(at, clevel, labels, n, perimeterDelta);
+            if constexpr(StatsT::kEnabled) {
+              for(int i = 0; i < n; ++i) {
+                if(labels[i] != maxLabel)
+                  stats.mergeInto(labels[i], maxLabel, clevel, region(labels[i]).mHist == nullptr);
+              }
+              stats.addPixel(maxLabel, clevel, at - mOrigin);
+            }
+            break;
+          }
+        }
+      }
+      const uint32_t edgeStart = mEdgeLevelStart[size_t(clevel)];
+      const uint32_t edgeEnd = mEdgeLevelStart[size_t(clevel + 1)];
+      for(uint32_t edge = edgeStart; edge < edgeEnd; ++edge) {
+        uint32_t label = findLabel(mOrigin + mEdgePixels[edge]);
+        if(label != 0)
+          counts(label).mTouchLevel = std::min(counts(label).mTouchLevel, clevel);
+      }
+    }
+    ONDEBUG(SPDLOG_INFO("Regions labeled={}", mLabelAlloc));
+  }
+
+  template void SegmentExtremaBase::generateRegions<ExtremaEulerStats>(ExtremaEulerStats &stats);
 
   //: Generate thresholds
 

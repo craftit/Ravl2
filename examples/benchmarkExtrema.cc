@@ -1,4 +1,7 @@
 #include <chrono>
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdlib>
 #include <cstdint>
 #include <filesystem>
@@ -16,6 +19,7 @@
 #include "Ravl2/Pixel/PixelPlane.hh"
 #include "Ravl2/Resource.hh"
 #include "Ravl2/Image/Segmentation/SegmentExtrema.hh"
+#include "Ravl2/Image/Segmentation/SegmentExtremaER.hh"
 #include "Ravl2/Image/Segmentation/SegmentExtremaLinear.hh"
 #include "Ravl2/Video/VideoIO.hh"
 
@@ -57,6 +61,8 @@ namespace
     uint64_t candidateArea = 0;
     uint64_t outputCount = 0;
     uint64_t outputArea = 0;
+    uint64_t outputWithHoles = 0;
+    std::array<std::array<uint64_t, 3>, 4> sizeHoleHistogram {};
     uint64_t checksum = 14695981039346656037ULL;
   };
 
@@ -213,6 +219,89 @@ namespace
     }
   };
 
+  class TimedSegmentExtremaER : public Ravl2::SegmentExtremaER<uint8_t>
+  {
+  public:
+    using SegmentExtremaER::SegmentExtremaER;
+
+    FrameResult process(const ImageT &image, Mode mode)
+    {
+      FrameResult result;
+      const auto callback = [](const Ravl2::Index<2> &, int, uint32_t) {};
+
+      auto start = Clock::now();
+      if(!sortPixels(image))
+        throw std::runtime_error("Failed to sort image pixels");
+      result.times.sorting = Clock::now() - start;
+
+      start = Clock::now();
+      generateRegions(mEulerStats);
+      result.times.regions = Clock::now() - start;
+
+      start = Clock::now();
+      selectRegions();
+      result.times.thresholds = Clock::now() - start;
+
+      auto end = mRegionMap.begin() + mLabelAlloc;
+      for(auto region = mRegionMap.begin(); region != end; ++region) {
+        if(region->mThresh.empty())
+          continue;
+        ++result.regionCount;
+        for(const auto &threshold : region->mThresh) {
+          ++result.thresholdCount;
+          result.candidateArea += threshold.mArea;
+          const uint32_t holes = static_cast<uint32_t>(std::max(0, 1 - threshold.mEuler));
+          result.outputWithHoles += holes > 0;
+          const size_t sizeBin = threshold.mArea <= 64 ? 0 : threshold.mArea <= 256 ? 1
+            : threshold.mArea <= 1024                                               ? 2
+                                                                                    : 3;
+          const size_t holeBin = holes == 0 ? 0 : holes == 1 ? 1
+                                                             : 2;
+          ++result.sizeHoleHistogram[sizeBin][holeBin];
+          updateChecksum(result.checksum, static_cast<uint32_t>(region->mMinat[0]));
+          updateChecksum(result.checksum, static_cast<uint32_t>(region->mMinat[1]));
+          updateChecksum(result.checksum, static_cast<uint32_t>(threshold.mThresh));
+          updateChecksum(result.checksum, threshold.mArea);
+          if(mode == Mode::Callback)
+            callback(region->mMinat, threshold.mThresh, threshold.mArea);
+        }
+      }
+
+      if(mode == Mode::Boundary) {
+        start = Clock::now();
+        auto boundaries = growRegionBoundary(image);
+        result.times.growing = Clock::now() - start;
+        result.outputCount = boundaries.size();
+        for(const auto &boundary : boundaries) {
+          const uint64_t area = static_cast<uint64_t>(boundary.area());
+          result.outputArea += area;
+          updateChecksum(result.checksum, area);
+          updateChecksum(result.checksum, boundary.size());
+        }
+      } else if(mode == Mode::Mask) {
+        start = Clock::now();
+        auto masks = growRegionMask(image);
+        result.times.growing = Clock::now() - start;
+        result.outputCount = masks.size();
+        for(const auto &mask : masks) {
+          uint64_t area = 0;
+          for(auto pixel = mask.begin(); pixel.valid(); ++pixel) {
+            if(*pixel == 1)
+              ++area;
+          }
+          result.outputArea += area;
+          updateChecksum(result.checksum, area);
+        }
+      } else {
+        result.outputCount = result.thresholdCount;
+        result.outputArea = result.candidateArea;
+        for(auto region = mRegionMap.begin(); region != end; ++region)
+          region->mThresh.clear();
+      }
+      return result;
+    }
+  };
+
   double milliseconds(Duration duration)
   {
     return std::chrono::duration<double, std::milli>(duration).count();
@@ -224,6 +313,7 @@ int main(int argc, char **argv)
   CLI::App app{"SegmentExtrema video benchmark (decode is excluded from segmentation timings)"};
   std::string filePath = "sample-5s.mp4";
   std::string algorithmName = "matas";
+  std::string erSelect = "mser";
   std::string modeName = "boundary";
   int minSize = 12;
   int minMargin = 10;
@@ -232,9 +322,16 @@ int main(int argc, char **argv)
   size_t repeat = 1;
   bool invert = false;
   bool rejectBorder = false;
+  int maxHoles = -1;
+  int stableDelta = 5;
+  double maxVariation = 0.25;
 
   app.add_option("-i,--input", filePath, "Input video file");
-  app.add_option("--algorithm", algorithmName, "Extractor: matas or linear");
+  app.add_option("--algorithm", algorithmName, "Extractor: matas, linear, or er");
+  app.add_option("--er-select", erSelect, "ER selection: mser or stable");
+  app.add_option("--max-holes", maxHoles, "ER filter maximum holes (-1 disables the filter)");
+  app.add_option("--stable-delta", stableDelta, "ER stable-level radius in intensity levels");
+  app.add_option("--max-variation", maxVariation, "ER stable-level maximum area variation");
   app.add_option("--ms", minSize, "Minimum region size");
   app.add_option("--mm", minMargin, "Minimum stability margin");
   app.add_option("-l,--limit", limit, "Maximum pixel value considered");
@@ -250,8 +347,16 @@ int main(int argc, char **argv)
     return EXIT_FAILURE;
   }
 
-  if(algorithmName != "matas" && algorithmName != "linear") {
-    std::cerr << "Invalid --algorithm: expected matas or linear\n";
+  if(algorithmName != "matas" && algorithmName != "linear" && algorithmName != "er") {
+    std::cerr << "Invalid --algorithm: expected matas, linear, or er\n";
+    return EXIT_FAILURE;
+  }
+  if(erSelect != "mser" && erSelect != "stable") {
+    std::cerr << "Invalid --er-select: expected mser or stable\n";
+    return EXIT_FAILURE;
+  }
+  if(maxHoles < -1 || stableDelta <= 0 || !std::isfinite(maxVariation) || maxVariation < 0.0) {
+    std::cerr << "Invalid ER selector or hole-filter parameter\n";
     return EXIT_FAILURE;
   }
 
@@ -310,6 +415,8 @@ int main(int argc, char **argv)
     uint64_t totalCandidateArea = 0;
     uint64_t totalOutputCount = 0;
     uint64_t totalOutputArea = 0;
+    uint64_t totalOutputWithHoles = 0;
+    std::array<std::array<uint64_t, 3>, 4> sizeHoleHistogram {};
     uint64_t checksum = 14695981039346656037ULL;
     const size_t frameCount = frames.size() * repeat;
     uint64_t pixelCount = 0;
@@ -326,6 +433,11 @@ int main(int argc, char **argv)
           totalCandidateArea += result.candidateArea;
           totalOutputCount += result.outputCount;
           totalOutputArea += result.outputArea;
+          totalOutputWithHoles += result.outputWithHoles;
+          for(size_t sizeBin = 0; sizeBin < sizeHoleHistogram.size(); ++sizeBin) {
+            for(size_t holeBin = 0; holeBin < sizeHoleHistogram[sizeBin].size(); ++holeBin)
+              sizeHoleHistogram[sizeBin][holeBin] += result.sizeHoleHistogram[sizeBin][holeBin];
+          }
           pixelCount += static_cast<uint64_t>(frame.range().area());
           updateChecksum(checksum, result.checksum);
         }
@@ -333,6 +445,16 @@ int main(int argc, char **argv)
     };
     if(algorithmName == "linear") {
       TimedSegmentExtremaLinear segment(minSize, minMargin, limit);
+      run(segment);
+    } else if(algorithmName == "er") {
+      TimedSegmentExtremaER segment(minSize, minMargin, limit);
+      if(erSelect == "stable")
+        segment.selectStableLevels(stableDelta, maxVariation);
+      if(maxHoles >= 0) {
+        segment.setLevelFilter([maxHoles](const Ravl2::ExtremaLevelInfo &info) {
+          return info.holes() <= maxHoles;
+        });
+      }
       run(segment);
     } else {
       TimedSegmentExtrema segment(minSize, minMargin, limit);
@@ -365,6 +487,18 @@ int main(int argc, char **argv)
               << "Output regions: " << totalOutputCount << ", output area: " << totalOutputArea
               << ", candidate area: " << totalCandidateArea << '\n'
               << "Checksum: " << checksum << '\n';
+    if(algorithmName == "er") {
+      std::cout << "Regions with holes: " << totalOutputWithHoles << "\n"
+                << "Size-vs-holes histogram (area bins <=64, <=256, <=1024, >1024; hole bins 0, 1, 2+):\n";
+      for(size_t sizeBin = 0; sizeBin < sizeHoleHistogram.size(); ++sizeBin) {
+        for(size_t holeBin = 0; holeBin < sizeHoleHistogram[sizeBin].size(); ++holeBin) {
+          if(holeBin != 0)
+            std::cout << ' ';
+          std::cout << sizeHoleHistogram[sizeBin][holeBin];
+        }
+        std::cout << '\n';
+      }
+    }
   } catch(const std::exception &error) {
     std::cerr << "Benchmark failed: " << error.what() << '\n';
     return EXIT_FAILURE;
