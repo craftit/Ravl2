@@ -42,14 +42,16 @@ namespace Ravl2
     {}
 
     //! Transform mapping original (full-resolution) image coords → this pyramid level's coords.
-    //! E.g. for a 2× downsampled level, this approximately halves the coordinates.
+    //! Pixel centres are at integer coordinates in both, so for a level built at scale s (image pixels per level
+    //! pixel) by buildImagePyramid(), level = image / s + 0.5 (1/s - 1): image (i + 0.5) s - 0.5, the centre of
+    //! the cells level pixel i averages, maps to i. E.g. at 2×, image 0.5 maps to level 0.
     [[nodiscard]] const auto &transformTo() const
     {
       return mTransformTo;
     }
 
     //! Transform mapping this pyramid level's coords → original (full-resolution) image coords.
-    //! Inverse of transformTo(). E.g. for a 2× downsampled level, this approximately doubles the coordinates.
+    //! Inverse of transformTo(): image = s level + 0.5 (s - 1). E.g. at 2×, level 0 maps to image 0.5.
     [[nodiscard]] const auto &transformFrom() const
     {
       return mTransformFrom;
@@ -243,7 +245,12 @@ namespace Ravl2
         // If we've padded the image then we need to set the padding to zero.
         mirrorEdges(newImage, pad);
       }
-      pyramid.addLevel(PyramidLevel(newImage, levelScale));
+      // Level pixel i is the mean of image cells [i s, (i+1) s), centred at image (i + 0.5) s - 0.5, so the
+      // level transform is image -> level: x / s + 0.5 (1/s - 1), not a pure scale.
+      TransformT org2level;
+      org2level.scale(levelScale.scaleVector());
+      org2level.translate(0.5f * (levelScale.scaleVector() - Vector<float, 2>::Ones()));
+      pyramid.addLevel(PyramidLevel(newImage, org2level));
     }
     return pyramid;
   }

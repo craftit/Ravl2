@@ -26,6 +26,11 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- **`buildImagePyramid` level transforms include the half-pixel term.** A level pixel averages image cells
+  [i s, (i+1) s), centred at image (i + 0.5) s − 0.5, so `transformFrom()` is now image = s·level + 0.5 (s − 1)
+  (and `transformTo()` its inverse); it was a pure scale, which put level points 0.5 (s − 1) image pixels up and
+  left (0.5 px at 2×, 1.5 at 4×, 7.5 at 16×). Level images and `scaleVector()` are unchanged. Code that mapped
+  through the level transforms and compensated for the offset should drop the compensation.
 - A `camera://` query key that isn't a capture option is now a device control to set, not an immediate error.
   A misspelt option is still refused, when the device opens, with a list of its controls;
   `CaptureRequest::settings` holds them.

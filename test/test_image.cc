@@ -798,6 +798,38 @@ namespace Ravl2
 
     }
 
+    SECTION("Level transforms put level pixels where they are on the image")
+    {
+      // A box average keeps a square's centroid, so the centroid measured on each level shows where the level
+      // sits; transformFrom() must map it back to the square's centroid on the image (and transformTo() the other
+      // way). With a pure scale, a level point came out 0.5 (s - 1) image pixels up and left (1.5 px at 4x).
+      for(const Index<2> origin : {toIndex(0, 0), toIndex(-37, 21)}) {
+        Array<uint8_t, 2> img(IndexRange<2>({{origin[0], origin[0] + 479}, {origin[1], origin[1] + 639}}), 0);
+        const IndexRange<2> square({{origin[0] + 200, origin[0] + 263}, {origin[1] + 300, origin[1] + 363}});
+        fill(clip(img, square), uint8_t(200));
+        const Point<float, 2> truth = toPoint<float>(float(origin[0]) + 231.5f, float(origin[1]) + 331.5f);
+
+        auto pyramid = buildImagePyramid(img, 5, toVector<float>(2, 2));
+        REQUIRE(pyramid.numLevels() == 5u);
+        for(size_t i = 0; i < pyramid.numLevels(); ++i) {
+          const auto &level = pyramid.level(i);
+          double sum = 0;
+          Vector<double, 2> moment = Vector<double, 2>::Zero();
+          for(auto it = level.image().begin(); it.valid(); ++it) {
+            sum += double(*it);
+            moment += double(*it) * toVector<double>(it.index()[0], it.index()[1]);
+          }
+          REQUIRE(sum > 0);
+          const Point<float, 2> centroid = (moment / sum).cast<float>();
+          const float s = 1.0f / level.transformTo().scaleVector()[0];
+          const float tolerance = std::max(0.25f, 0.03f * s);
+          const Point<float, 2> onImage = level.transformFrom()(centroid);
+          CHECK((onImage - truth).norm() < tolerance);
+          CHECK((level.transformTo()(truth) - centroid).norm() < tolerance / s);
+        }
+      }
+    }
+
     SECTION("Construct Negative Origin")
     {
       using PixelT = float;
