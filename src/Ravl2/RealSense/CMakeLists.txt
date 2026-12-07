@@ -4,6 +4,7 @@ message(STATUS "Building Ravl2RealSense")
 
 add_library(Ravl2RealSense
         RealSenseCamera.hh RealSenseCamera.cc
+        SensorAttributes.hh SensorAttributes.cc
 )
 
 add_library(ravl2::Ravl2RealSense ALIAS Ravl2RealSense)

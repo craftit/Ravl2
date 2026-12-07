@@ -16,6 +16,7 @@
 #include <librealsense2/rsutil.h>
 
 #include "Ravl2/RealSense/RealSenseCamera.hh"
+#include "Ravl2/RealSense/SensorAttributes.hh"
 
 namespace Ravl2::RealSense
 {
@@ -269,5 +270,100 @@ namespace Ravl2::RealSense
     CHECK(librealsenseSerial("222", devices) == "111");
     CHECK(librealsenseSerial("999", devices) == "999");
     CHECK(librealsenseSerial("", devices).empty());
+  }
+
+  TEST_CASE("RealSense sensor options are attributes", "[RealSense]")
+  {
+    rs2::software_device device;
+    device.register_info(RS2_CAMERA_INFO_NAME, "Software D455");
+    device.register_info(RS2_CAMERA_INFO_SERIAL_NUMBER, "000111222333");
+    auto depth = device.add_sensor("Stereo Module");
+    depth.add_option(RS2_OPTION_EXPOSURE, {1, 165000, 8500, 1});
+    depth.add_option(RS2_OPTION_GAIN, {16, 248, 16, 1});
+    depth.add_option(RS2_OPTION_ENABLE_AUTO_EXPOSURE, {0, 1, 1, 1});
+    depth.add_option(RS2_OPTION_LASER_POWER, {0, 360, 150, 30});
+    depth.add_option(RS2_OPTION_DEPTH_UNITS, {0.0001f, 0.01f, 0.001f, 0.000001f});
+    depth.add_read_only_option(RS2_OPTION_ASIC_TEMPERATURE, 41.5f);
+    auto color = device.add_sensor("RGB Camera");
+    color.add_option(RS2_OPTION_EXPOSURE, {1, 10000, 156, 1});
+
+    auto attrs = makeDeviceAttributes(device);
+    CHECK(attrs->get("serial") == "000111222333");
+    CHECK(attrs->schemaOf("serial")["readOnly"] == true);
+    CHECK(attrs->get("depth.laser_power") == 150);
+    CHECK(attrs->get("depth.enable_auto_exposure") == true);
+    CHECK(attrs->get("depth.depth_units") == 0.001);// not 0.0010000000474974513
+    CHECK(attrs->get("depth.asic_temperature") == 41.5);
+    CHECK(attrs->schemaOf("depth.exposure")["x-unit"] == "us");
+    CHECK(attrs->schemaOf("color.exposure")["x-unit"] == "100us");
+    CHECK(attrs->schemaOf("depth.laser_power")["maximum"] == 360);
+    CHECK(attrs->schemaOf("depth.enable_auto_exposure")["type"] == "boolean");
+
+    auto reasonOf = [&attrs](const std::string &name, const nlohmann::json &value) -> std::optional<AttributeError::Reason> {
+      try {
+        attrs->set(name, value);
+      } catch(const AttributeError &e) {
+        return e.reason();
+      }
+      return std::nullopt;
+    };
+    CHECK(reasonOf("depth.asic_temperature", 20) == AttributeError::Reason::ReadOnly);
+    CHECK(reasonOf("depth.laser_power", 1000) == AttributeError::Reason::Invalid);
+    CHECK(reasonOf("depth.no_such_option", 1) == AttributeError::Reason::Unknown);
+    // Auto exposure is on: exposure can't be set by itself, and isn't among the settings to restore.
+    CHECK(reasonOf("depth.exposure", 5000) == AttributeError::Reason::Inactive);
+    CHECK(attrs->state("depth.exposure")["active"] == false);
+    CHECK_FALSE(attrs->settings()["depth"].contains("exposure"));
+    CHECK(attrs->state("color.exposure")["active"] == true);// no automatic mode on this one
+
+    // Together, whatever the order they're given in. The sensor itself is changed.
+    attrs->apply({{"depth", {{"exposure", 5000}, {"enable_auto_exposure", false}, {"laser_power", 90}}}});
+    CHECK(depth.get_option(RS2_OPTION_EXPOSURE) == 5000.0f);
+    CHECK(depth.get_option(RS2_OPTION_ENABLE_AUTO_EXPOSURE) == 0.0f);
+    CHECK(depth.get_option(RS2_OPTION_LASER_POWER) == 90.0f);
+    CHECK(attrs->set("depth.laser_power", 100) == 90);// rounded to the step of 30, not refused
+    const nlohmann::json stored = attrs->settings();
+    CHECK(stored["depth"]["exposure"] == 5000);
+
+    attrs->reset();
+    CHECK(depth.get_option(RS2_OPTION_EXPOSURE) == 8500.0f);
+    CHECK(depth.get_option(RS2_OPTION_ENABLE_AUTO_EXPOSURE) == 1.0f);
+    attrs->apply(stored);
+    CHECK(depth.get_option(RS2_OPTION_EXPOSURE) == 5000.0f);
+  }
+
+  TEST_CASE("RealSense option schemas", "[RealSense]")
+  {
+    // Labelled values make a menu (as a D455's presets and emitter; software devices can't have labels).
+    OptionInfo emitter;
+    emitter.id = RS2_OPTION_EMITTER_ENABLED;
+    emitter.name = "Emitter Enabled";
+    emitter.range = {0, 2, 1, 1};
+    emitter.labels = {{0.0f, "Off"}, {1.0f, "Laser"}, {2.0f, "Laser Auto"}};
+    const auto schema = optionSchema(emitter);
+    CHECK(schema["type"] == "integer");
+    REQUIRE(schema["oneOf"].size() == 3);
+    CHECK(schema["oneOf"][2]["title"] == "Laser Auto");
+    CHECK(schema["default"] == 1);
+    CHECK(parseAttributeValue("emitter_enabled", schema, "off") == 0);
+    // Labels for only some values leave a range.
+    emitter.labels.pop_back();
+    CHECK(optionSchema(emitter)["maximum"] == 2);
+    CHECK_FALSE(optionSchema(emitter).contains("oneOf"));
+  }
+
+  TEST_CASE("A RealSense recording's options can be read", "[RealSense]")
+  {
+    const std::string bag = recordSoftwareCamera(3);
+    {
+      Options options = playbackOptions(bag);
+      options.settings = {{"depth", {{"laser_power", 90}}}};// For a device: not applied to a recording
+      Camera camera = Camera::open(options);
+      REQUIRE(camera.attributes());
+      CHECK(camera.attributes()->get("serial") == "000111222333");
+      CHECK(camera.attributes()->get("depth.depth_units") == 0.001);
+      CHECK_THROWS_AS(camera.attributes()->set("depth.depth_units", 0.002), AttributeError);
+    }
+    std::filesystem::remove(bag);
   }
 }// namespace Ravl2::RealSense

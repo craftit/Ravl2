@@ -405,6 +405,9 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- RealSense sensor options (exposure, gain, laser power, presets, temperatures, ...) and identity as attributes:
+  `RealSense::Camera::attributes()`, `Options::settings`, and `openDeviceAttributes()` without streaming
+  (`Ravl2/RealSense/SensorAttributes.hh`). `cameraControls --realsense` lists and sets them.
 - **Attributes** (`IO/Attributes.hh`), the Ravl2 counterpart of RAVL's `AttributeCtrl`: named, live settings and
   metadata of a stream or device, as json values described by JSON Schema. `StreamInputBase`/`StreamOutputBase`
   and their proxies have `attributes()` (null when there are none); `AttributeSet` builds them or holds settings

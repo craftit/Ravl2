@@ -12,10 +12,12 @@
 #include <vector>
 
 #include <librealsense2/rs.hpp>
+#include <nlohmann/json.hpp>
 
 #include "Ravl2/Array.hh"
 #include "Ravl2/Pixel/Pixel.hh"
 #include "Ravl2/3D/PinholeCamera4.hh"
+#include "Ravl2/IO/Attributes.hh"
 #include "Ravl2/Video/VideoTypes.hh"
 
 namespace Ravl2::RealSense
@@ -55,6 +57,10 @@ namespace Ravl2::RealSense
     std::optional<bool> colorAutoExposurePriority;//!< Colour sensor's "auto exposure priority": when on (the
                                             //!< device default) it lowers the frame rate to expose longer in dim
                                             //!< light. Unset leaves the device's setting.
+    //! Sensor options to set once streaming has started, as Camera::attributes() names them, e.g.
+    //! {{"depth", {{"enable_auto_exposure", false}, {"exposure", 8500}, {"laser_power", 150}}}}. Not applied to a
+    //! recording.
+    nlohmann::json settings = nlohmann::json::object();
     std::string playbackFile;               //!< A recording to play instead of a device: .bag, or .db3 (rosbag2)
                                             //!< for librealsense built for ROS 2, such as ROS Jazzy's
     StreamRequest color {true, 1280, 720, 30};
@@ -145,7 +151,7 @@ namespace Ravl2::RealSense
   //! float z = frames.depth(row, col) * frames.depthScale;   // metres
   //! auto colourCamera = RealSense::toCamera(camera.colorIntrinsics());
   //! @endcode
-  //! Not thread-safe: use one Camera from one thread at a time.
+  //! Not thread-safe: use one Camera from one thread at a time. The attributes() handle is thread-safe.
   class Camera
   {
   public:
@@ -163,6 +169,16 @@ namespace Ravl2::RealSense
     //! The device (or recording's device) information.
     [[nodiscard]] const DeviceInfo &info() const { return mInfo; }
 
+    //! @brief The sensors' options (exposure, gain, laser power, presets, temperatures, ...) and the device's
+    //! identity: see SensorAttributes.hh. They can be read and set while streaming, from any thread.
+    //! @code
+    //! auto attrs = camera.attributes();
+    //! attrs->apply({{"depth", {{"enable_auto_exposure", false}, {"exposure", 8500}}}});
+    //! sidecar["camera"] = attrs->values();
+    //! @endcode
+    //! A recording has the options recorded with it, read-only.
+    [[nodiscard]] const std::shared_ptr<Attributes> &attributes() const { return mAttributes; }
+
     [[nodiscard]] std::optional<Intrinsics> colorIntrinsics() const;
     [[nodiscard]] std::optional<Intrinsics> depthIntrinsics() const;
     [[nodiscard]] std::optional<Intrinsics> infraredIntrinsics(int index = 1) const;
@@ -177,6 +193,7 @@ namespace Ravl2::RealSense
     std::shared_ptr<rs2::align> mAlign;
     Options mOptions;
     DeviceInfo mInfo;
+    std::shared_ptr<Attributes> mAttributes;
     std::optional<unsigned long long> mLastDepth, mLastColor, mLastInfrared;//!< Frame numbers of the last set
   };
 

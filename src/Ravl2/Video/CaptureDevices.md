@@ -227,8 +227,35 @@ sidecar["controls"] = attrs->values();     // what was in effect, with the camer
     cameraControls camera://serial=7FA2D1D5 --json
     cameraControls camera://serial=7FA2D1D5 --reset
 
-Not yet: AVFoundation (macOS) and DirectShow (Windows) controls, and RealSense sensor options through
-librealsense (`RealSenseCamera` has only `colorAutoExposurePriority`).
+Not yet: AVFoundation (macOS) and DirectShow (Windows) controls.
+
+### RealSense options
+
+The options of a RealSense's sensors, through librealsense, are attributes of the open `RealSense::Camera`
+(`Ravl2/RealSense/SensorAttributes.hh`). Each sensor is a component: `depth` (the stereo module, which also takes
+the infrared images), `color` and `motion`. Options have librealsense's names ("Enable Auto Exposure" is
+`enable_auto_exposure`), ranges, defaults and labels.
+
+```cpp
+RealSense::Options options;
+options.settings = {{"depth", {{"enable_auto_exposure", false}, {"exposure", 8500}, {"laser_power", 150}}}};
+auto camera = RealSense::Camera::open(options);       // settings are made once streaming has started
+auto attrs = camera.attributes();
+attrs->set("color.enable_auto_white_balance", false); // at any time, from any thread
+sidecar["camera"] = attrs->values();                  // with serials, firmware and temperatures
+```
+
+- **Automatic modes.** `exposure` and `gain` are inactive while `enable_auto_exposure` is on, and `white_balance`
+  while `enable_auto_white_balance` is, as with V4L2. librealsense would turn the automatic mode off when they're set;
+  here that has to be asked for, so restoring stored settings can't turn it off by accident.
+- **Presets.** Setting `depth.visual_preset` changes other options too. `apply()` sets it first; read the others
+  again afterwards, as `onChange()` reports only the preset.
+- **Units** are the device's: depth exposure is in µs, colour exposure in 100 µs.
+- **Recordings** have the options that were recorded, read-only. `Options::settings` isn't applied to them.
+- `openDeviceAttributes(serial)` gives the options without streaming, as does the example:
+
+      cameraControls --realsense 224223133394
+      cameraControls --realsense 224223133394 --set depth.enable_auto_exposure=off --set depth.exposure=8500
 
 ## What you get
 

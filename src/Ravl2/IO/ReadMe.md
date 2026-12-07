@@ -138,8 +138,8 @@ fmt::print("{}", Ravl2::describeAttributes(*attrs));
 - **A handle, not a base class.** Whatever has attributes returns a
   `std::shared_ptr<Attributes>` from an `attributes()` method, or null if it
   has none: `StreamInputBase`, `StreamOutputBase` and the
-  `StreamInputProxy` / `StreamOutputProxy` a caller holds; planned for
-  `MediaContainer` and `RealSenseCamera`. A format gives its stream attributes
+  `StreamInputProxy` / `StreamOutputProxy` a caller holds, and
+  `RealSense::Camera`; planned for `MediaContainer`. A format gives its stream attributes
   with `setAttributes()`.
 - **json values, JSON Schema descriptions.** Values are `nlohmann::json`;
   `schema()` (and `schemaOf(name)`) describes every attribute with a JSON
@@ -195,10 +195,12 @@ Done:
    `usb_id`, `usb_port`, ...) and the capture mode (`width`, `height`,
    `frame_rate`, `pixel_format`). See "Device controls" in
    `Video/CaptureDevices.md`, and the `cameraControls` example.
+3. RealSense (`RealSense/SensorAttributes.hh`): sensor options as components
+   ("color.", "depth.", "motion.") and the device's identity. See "RealSense
+   options" in `Video/CaptureDevices.md`.
 
 Planned, in order:
 
-3. RealSense: sensor options per sensor as components ("color.", "depth.").
 4. FFmpeg input: container and stream metadata, frame rate, duration, all
    read-only. `MediaContainer::metadata()` stays as a shortcut.
 5. FFmpeg output: metadata and codec options, settable before the first

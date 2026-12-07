@@ -12,6 +12,7 @@
 #include <fmt/format.h>
 
 #include "Ravl2/ArrayIterZip.hh"
+#include "Ravl2/RealSense/SensorAttributes.hh"
 
 namespace Ravl2::RealSense
 {
@@ -256,11 +257,14 @@ namespace Ravl2::RealSense
                                            e.what(), attached.empty() ? std::string(" none") : attached));
     }
     mInfo = describe(mProfile.get_device());
+    mAttributes = makeDeviceAttributes(mProfile.get_device());
     if(options.colorAutoExposurePriority && options.playbackFile.empty()) {
       for(auto &sensor : mProfile.get_device().query_sensors())
         if(sensor.is<rs2::color_sensor>() && sensor.supports(RS2_OPTION_AUTO_EXPOSURE_PRIORITY))
           sensor.set_option(RS2_OPTION_AUTO_EXPOSURE_PRIORITY, *options.colorAutoExposurePriority ? 1.0f : 0.0f);
     }
+    if(!options.settings.empty() && options.playbackFile.empty())
+      mAttributes->apply(options.settings);
     if(options.alignDepthToColor && options.color.enabled && options.depth.enabled)
       mAlign = std::make_shared<rs2::align>(RS2_STREAM_COLOR);
   }

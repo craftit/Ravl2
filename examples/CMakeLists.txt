@@ -34,6 +34,12 @@ endif()
 # List and set a camera's controls (V4L2) without streaming from it
 add_executable(cameraControls cameraControls.cc)
 target_link_libraries(cameraControls PRIVATE Ravl2Video CLI11::CLI11)
+if(TARGET Ravl2RealSense)
+    target_link_libraries(cameraControls PRIVATE Ravl2RealSense)
+    target_compile_definitions(cameraControls PRIVATE RAVL2_HAVE_REALSENSE=1)
+else()
+    target_compile_definitions(cameraControls PRIVATE RAVL2_HAVE_REALSENSE=0)
+endif()
 
 # Create the exGoProMetadata example (conditional on GPMF support)
 if(WITH_GPMF AND HAVE_GPMF)
