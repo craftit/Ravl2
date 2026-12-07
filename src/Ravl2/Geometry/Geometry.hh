@@ -283,7 +283,14 @@ namespace Ravl2
     return ret;
   }
 
-  //! Convert an index to a point
+  //! @brief Convert an index to a point.
+  //! @par Pixel coordinates
+  //! A pixel's position on its image is its index: whole numbers are pixel centres, pixel (i, j) covers
+  //! [i - 0.5, i + 0.5) x [j - 0.5, j + 0.5), and its corners are at half numbers. Interpolation, warps, drawing,
+  //! pyramid level transforms, boundary moments and polygons, and the range, polygon or quad of an IndexRange
+  //! (toRange() etc.) all use this. Only boundary vertices, which are indices of pixel corners, differ
+  //! (BoundaryVertex; toPolygon(const Boundary &) converts them). test/test_pixel_convention.cc checks these against each other; add
+  //! new ways of getting a position there.
   template <typename RealT, unsigned N>
     requires std::is_convertible<int, RealT>::value
   [[nodiscard]] constexpr Point<RealT, N> toPoint(const Index<N> &idx)

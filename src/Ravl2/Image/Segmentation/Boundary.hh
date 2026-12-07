@@ -211,7 +211,8 @@ namespace Ravl2
 
   //! @brief Convert a boundary to a polygon.
   //! This assumes 'bnd' is a single ordered boundary (See BoundryC::OrderEdges();).
-  //! Straight edges are compressed into a single segment.
+  //! Straight edges are compressed into a single segment. The points are the pixels' corners as image positions, i.e.
+  //! boundary vertices less half a pixel (see BoundaryVertex).
 
   template <typename RealT>
   Polygon<RealT> toPolygon(const Boundary &bnd)

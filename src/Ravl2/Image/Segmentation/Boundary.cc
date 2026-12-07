@@ -43,12 +43,12 @@ namespace Ravl2
       edge.moveRight();
     }
     edge.turnCClock();
-    for(int i = endP[1]; i >= origin[1]; i--) {
+    for(int i = endP[0]; i >= origin[0]; i--) {
       edges.push_back(edge);
       edge.moveUp();
     }
     edge.turnCClock();
-    for(int i = endP[0]; i >= origin[0]; i--) {
+    for(int i = endP[1]; i >= origin[1]; i--) {
       edges.push_back(edge);
       edge.moveLeft();
     }

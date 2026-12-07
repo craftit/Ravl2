@@ -25,7 +25,9 @@ namespace Ravl2
   void DrawLine(ArrayT Dat, const DataT &Value, const Line2PP<CoordTypeT> &aLine)
   {
     Line2PP<CoordTypeT> line = aLine;
-    if(!line.clipBy(toRange<CoordTypeT>(Dat.range().shrinkMax(1))))
+    // Clip to the pixel centres, so the ends are pixels of the image.
+    const IndexRange<2> frame = Dat.range();
+    if(frame.empty() || !line.clipBy(Range<CoordTypeT, 2>(toPoint<CoordTypeT>(frame.min()), toPoint<CoordTypeT>(frame.max()))))
       return;
 
     for(Line2IterC it(toIndex<2>(line.P1()), toIndex<2>(line.P2())); it; ++it)

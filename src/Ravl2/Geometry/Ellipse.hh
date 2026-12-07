@@ -239,6 +239,9 @@ namespace Ravl2
   //! docentry="Ravl.API.Math.Statistics;Ravl.API.Math.Geometry.2D"
   //! @brief Compute an ellipse from a 2d covariance matrix, mean, and standard deviation.
   //! The ellipse is the contour of a 2-D Gaussian random variable which lies "stdDev" standard deviations from the mean.
+  //! The axes' directions are eigenvectors, whose signs are arbitrary, so projection() can include a reflection
+  //! (negative determinant). That doesn't affect the ellipse as a shape; to use the projection as a coordinate frame
+  //! (e.g. to sample a patch), negate one column of its matrix if the determinant is negative.
   template <typename RealT>
   [[nodiscard]] constexpr Ellipse<RealT> ellipseMeanCovariance(const Matrix<RealT, 2, 2> &covar, const Point<RealT, 2> &mean, RealT stdDev = 1.0)
   {

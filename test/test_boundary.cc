@@ -6,6 +6,10 @@
 // file-header-ends-here
 //! author="Radek Marik and Charles Galambos"
 
+#include <cmath>
+#include <functional>
+#include <vector>
+
 #include "Ravl2/Catch2checks.hh"
 #include "Ravl2/Image/Segmentation/CrackCode.hh"
 #include "Ravl2/Image/Segmentation/Crack.hh"
@@ -259,6 +263,46 @@ namespace Ravl2
 
   }
 
+
+  TEST_CASE("Boundary mean and covariance are those of the region's pixels")
+  {
+    // A disc, an asymmetric region and one with a hole, at positive and negative coordinates.
+    const auto disc = [](int r, int c) { return r * r + c * c <= 64; };
+    const auto lShape = [](int r, int c) { return r >= -8 && r <= 9 && c >= -7 && (c <= -4 || (r >= 6 && c <= 10)); };
+    const auto holed = [](int r, int c) { return r >= -9 && r <= 8 && c >= -10 && c <= 9 && !(r >= -6 && r <= -2 && c >= 1 && c <= 7); };
+    const std::vector<std::function<bool(int, int)>> shapes {disc, lShape, holed};
+    for(const auto &at : {toIndex(64, 60), toIndex(-40, 25)}) {
+      for(std::size_t shape = 0; shape < shapes.size(); ++shape) {
+        CAPTURE(at[0], at[1], shape);
+        Array<int, 2> mask(IndexRange<2>({{at[0] - 15, at[0] + 15}, {at[1] - 15, at[1] + 15}}), 0);
+        double n = 0;
+        Vector<double, 2> sum = Vector<double, 2>::Zero();
+        Matrix<double, 2, 2> sum2 = Matrix<double, 2, 2>::Zero();
+        for(int r = -15; r <= 15; ++r)
+          for(int c = -15; c <= 15; ++c)
+            if(shapes[shape](r, c)) {
+              mask[at[0] + r][at[1] + c] = 1;
+              const Vector<double, 2> p = toVector<double>(at[0] + r, at[1] + c);
+              n += 1;
+              sum += p;
+              sum2 += p * p.transpose();
+            }
+        const Vector<double, 2> expectedMean = sum / n;
+        const Matrix<double, 2, 2> expectedCovariance = sum2 / n - expectedMean * expectedMean.transpose();
+
+        const Boundary boundary = Boundary::traceBoundary(mask, 1);
+        const auto [area, mean, covariance] = meanCovariance<double>(boundary);
+        CHECK(std::abs(area - n) < 1e-9);
+        CHECK((mean - expectedMean).norm() < 1e-9);
+        CHECK((covariance - expectedCovariance).norm() < 1e-6);
+        if(shape != 2) {// One outline: its polygon has the same centre
+          const auto outlines = boundary.orderEdges();// traceBoundary()'s edges are in raster order
+          REQUIRE(outlines.size() == 1);
+          CHECK((toPolygon<double>(outlines.front()).centroid() - mean).norm() < 1e-6);
+        }
+      }
+    }
+  }
 
   TEST_CASE("Boundary Moments")
   {

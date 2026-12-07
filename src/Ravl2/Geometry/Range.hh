@@ -30,12 +30,10 @@ namespace Ravl2
           mMax(size)
     {}
 
-    //! Create real range from an IndexRange.
-    // Note that the upper limit of the Range object is incremented by 1
-    // to make the range consistent.
+    //! Create real range from an IndexRange: the extent of its pixels, [min - 0.5, max + 0.5], as toRange() does.
     explicit inline constexpr Range(const IndexRange<1> &rng)
-        : mMin(RealT(rng.min())),
-          mMax(RealT(rng.max() + 1))
+        : mMin(RealT(rng.min()) - RealT(0.5)),
+          mMax(RealT(rng.max()) + RealT(0.5))
     {}
 
     //! Creates the range <minReal, maxReal>.
@@ -367,9 +365,7 @@ namespace Ravl2
     //: Default constructor.
     constexpr Range() = default;
 
-    //! @brief Construct from an IndexRange<N>.
-    //! Note that the upper limits of the Range object are incremented by 1
-    //! to make the range consistent.
+    //! @brief Construct from an IndexRange<N>: the extent of its pixels, [min - 0.5, max + 0.5], as toRange() does.
     explicit constexpr Range(const IndexRange<N> &rng)
     {
       for(unsigned i = 0; i < N; ++i) {
@@ -570,7 +566,7 @@ namespace Ravl2
     //! Shifts the rectangle to the new position.
     inline constexpr const Range &operator+=(const Vector<RealT, N> &offset);
 
-    //! Shifts the rectangle to the new position.
+    //! Shifts the rectangle by minus 'offset'.
     inline constexpr const Range &operator-=(const Vector<RealT, N> &offset);
 
     //! Shifts the rectangle to the new position.
@@ -777,7 +773,7 @@ namespace Ravl2
   inline constexpr const Range<RealT, N> &Range<RealT, N>::operator-=(const Vector<RealT, N> &offset)
   {
     for(unsigned i = 0; i < N; i++)
-      mRanges[i] += offset[i];
+      mRanges[i] -= offset[i];
     return *this;
   }
 
@@ -788,6 +784,10 @@ namespace Ravl2
       mRanges[i].involve(index[i]);
   }
 
+  //! @brief The area an index range's pixels cover: [min - 0.5, max + 0.5] in each dimension.
+  //! Pixel centres are at whole numbers (see "Pixel coordinates" at toPoint(const Index &)), so this has the range's
+  //! size and is centred on its pixels. toInnerIndexRange() converts it back. Note that not all of it can be
+  //! interpolated: that needs [min, max], see interpolationBounds().
   template <typename RealT, unsigned N>
   inline constexpr Range<RealT, N> toRange(const IndexRange<N> &ir)
   {
@@ -814,10 +814,11 @@ namespace Ravl2
     return ret;
   }
 
+  //! The length an index range's pixels cover: [min - 0.5, max + 0.5].
   template <typename RealT>
   inline constexpr Range<RealT, 1> toRange(IndexRange<1> ir)
   {
-    return Range<RealT, 1>(RealT(ir.min()), RealT(ir.max() + 1));
+    return Range<RealT, 1>(ir);
   }
 
   //! Convert to smallest integer range containing the real range.

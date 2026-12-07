@@ -130,12 +130,12 @@ namespace Ravl2
       Point<float,3> pnt1 = {-0.1f,-0.1f,distance};
       CHECK(cam.projectCheck(pix,pnt1));
       SPDLOG_INFO("Pix1 {}", pix);
-      EXPECT_FLOAT_EQ(pix[1], float(frame.min(1)));
+      EXPECT_FLOAT_EQ(pix[1], float(frame.min(1)) - 0.5f);// The edge of the first pixel
 
       Point<float,3> pnt2 = {0.1f,0.1f,distance};
       CHECK(cam.projectCheck(pix,pnt2));
       SPDLOG_INFO("Pix2 {}", pix);
-      EXPECT_FLOAT_EQ(pix[1], float(frame.max(1)+1));
+      EXPECT_FLOAT_EQ(pix[1], float(frame.max(1)) + 0.5f);
 
       {
         Point<float,2> pix2 = {50,50};

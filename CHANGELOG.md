@@ -26,6 +26,13 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- **Breaking: the real range of an `IndexRange` is [min − 0.5, max + 0.5]**, the area its pixels cover with pixel
+  centres at whole numbers; it was [min, max + 1]. This is the same size but centred on the pixels, where it was half a
+  pixel down and right of them. It applies to `toRange()`, `toPolygon()` and `toQuad()` of an `IndexRange`, the
+  `Range` and `Polygon` constructors taking one, and `PinholeCamera0::fromFrame()`, whose centre moves by −0.5 to the
+  centre of the image. Code still compiles, so check its uses: to get the limits for interpolation use [min, max],
+  and for pyramid level ranges use the new `pyramidLevelRange()`. Bilinear warps, lines and pyramid images are unchanged. The
+  convention is described at `toPoint(const Index &)`.
 - **`buildImagePyramid` level transforms include the half-pixel term.** A level pixel averages image cells
   [i s, (i+1) s), centred at image (i + 0.5) s − 0.5, so `transformFrom()` is now image = s·level + 0.5 (s − 1)
   (and `transformTo()` its inverse); it was a pure scale, which put level points 0.5 (s − 1) image pixels up and
@@ -219,6 +226,12 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- A unit test with exactly 4 failed checks was reported by CTest as skipped, and so counted as passed.
+- `toBoundary(IndexRange<2>)` gave an outline that didn't close, unless the rectangle was square.
+- `Range<RealT, N>::operator-=(offset)` (N > 1) added the offset.
+- **`meanCovariance(const Boundary &)` returned the mean half a pixel too far in both directions.** It is now the mean
+  of the region's pixel indices, consistent with `toPolygon()`. The area and covariance are unchanged. Code that
+  subtracted the half pixel itself must stop.
 - **RealSense `convertCamera()`/`toCamera()` applied "Inverse Brown Conrady" distortion the wrong way round** (D455
   colour). librealsense uses the coefficients as a forward distortion, despite the name. Cameras converted before
   this were off by up to about 18 px near the image edges: convert again from the intrinsics, and redo anything

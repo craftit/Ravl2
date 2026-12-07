@@ -20,6 +20,8 @@ namespace Ravl2
   //! The relationship between pixel coordinates and boundary
   //! vertex is that the boundary vertex [i,j] is the up-left corner
   //! of the pixel (i,j). The figure contains the orientation of edges too.
+  //! As a position on the image, where pixel centres are at whole numbers (see "Pixel coordinates" at
+  //! toPoint(const Index &)), vertex [i,j] is at (i - 0.5, j - 0.5).
   //!
   //! <pre>
   //!        [i,j] <------------ [i,j+1]

@@ -11,7 +11,8 @@ namespace Ravl2
 {
 
   //! @brief Compute the moments of the region defined by the boundary.
-  //! This is in boundary coordinates, which are shift by half a pixel.
+  //! These are sums over the region's pixel indices (as Moments2::addPixel() of each pixel gives), so the centroid
+  //! is an image position, with pixel centres at whole numbers (see toPoint(const Index &)).
   //! @param boundary - the boundary of the region.
   //! @return the moments of the region.
   //! The sums can get large, ideally the boundary should be shifted to the origin.
@@ -58,7 +59,7 @@ namespace Ravl2
   }
 
   //! Mean and covariance of the region defined by the boundary.
-  //! The boundary vertexes are on the pixel centers, this is corrected by adding 0.5 to the centroid.
+  //! The mean is that of the region's pixel indices: pixel centres are at whole numbers, as in toPolygon().
   //! @param boundary - the boundary of the region.
   //! @return the area, mean and covariance of the region.
   template <typename RealT>
@@ -71,7 +72,7 @@ namespace Ravl2
     Ravl2::Moments2<RealT> floatMoments(moments);
     [[maybe_unused]] auto covariance = floatMoments.covariance();
 
-    Ravl2::Point<RealT, 2> floatCentroid = floatMoments.centroid() + Ravl2::toPoint<RealT>(intCentroid) + Ravl2::toPoint<RealT>(0.5, 0.5);// Convert from boundary to pixel coordinates.
+    Ravl2::Point<RealT, 2> floatCentroid = floatMoments.centroid() + Ravl2::toPoint<RealT>(intCentroid);
 
     return {RealT(moments.area()), floatCentroid, covariance};
   }

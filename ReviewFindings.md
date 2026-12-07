@@ -241,6 +241,11 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
   - the "Inverse Brown Conrady" colour model is fitted with OpenCV's (`convertCamera()`: 0.01 px worst case with a D455's coefficients).
     It was applied the wrong way round until 2026-12-07 (up to 18 px off at the edges; found by EnkiVision's
     turntable measurements); the test now compares with `rs2_project_point_to_pixel()`.
+- [ ] **Pixel coordinates**, for even-sized patches: `warpNormalisedPatch` (`Image/NormalisedPatch.hh`) centres on the
+  integer `range().center()`, half a patch pixel off for an even size (reported by EnkiVision, not confirmed). Fixing it
+  changes descriptors and saved models, so EnkiVision wants to measure it separately.
+- [ ] `PinholeCamera0::fromFrameOrigin` uses size - 1 for the focal length where `fromFrame` uses size.
+- [ ] `DrawFilledEllipse` (`Image/DrawEllipse.hh`) calls `ellipse.Size()`, which doesn't exist, so it can't be used.
 - [ ] **D455 follow-ups** from frood:
   - *(Confirmed on frood, 1d86752)* `Camera::open` with the USB (ASIC) serial works; `asicSerial` is the USB
     serial. Per-stream capture times let the recorder write each stream at its own time.

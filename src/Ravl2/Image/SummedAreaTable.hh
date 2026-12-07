@@ -95,7 +95,8 @@ namespace Ravl2
       // Check it fits within the table.
       const Vector<CoordT,2> scale = pixelScale.template cast<CoordT>();
       const Vector<CoordT,2> offset =pixelOffset.template cast<CoordT>();
-      const Range<CoordT,2> outRng = toRange<CoordT>(out.range()) ;
+      // Output pixel i is the mean of input cells [i, i + 1) * scale + offset, counted from the cells' edges.
+      const Range<CoordT,2> outRng(toPoint<CoordT>(out.range().min()), toPoint<CoordT>(out.range().max() + toIndex(1, 1)));
       //SPDLOG_INFO("SampleGrid: Out:{} IndexRng:{} Scale:{} Offset:{} ", outRng,out.range(), scale, offset);
       const Point<CoordT,2> binOffset = toPoint<CoordT>(-1,-1);
       const Range<CoordT,2> rng = Range<CoordT,2>(outRng.min().cwiseProduct(scale) + offset,outRng.max().cwiseProduct(scale) + offset);

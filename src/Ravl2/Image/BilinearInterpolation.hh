@@ -65,10 +65,12 @@ namespace Ravl2
   template <typename CoordTypeT, unsigned N, typename SourceT, typename PointT>
   Range<CoordTypeT, N> interpolationBounds(const IndexRange<N> &indexRange, [[maybe_unused]] const InterpolateBilinear<SourceT, PointT> &interpolator)
   {
-    Range<CoordTypeT, N> targetRange = toRange<CoordTypeT>(indexRange);
-    // We reduce the range by 1 plus the machine epsilon times the maximum image size to avoid sampling
-    // outside the image.
-    return targetRange.shrinkMax(CoordTypeT(1) + (std::numeric_limits<CoordTypeT>::epsilon() * 4096));
+    // Between the first and last pixel centres, less the machine epsilon times the maximum image size to avoid
+    // sampling outside the image.
+    Range<CoordTypeT, N> bounds;
+    for(unsigned i = 0; i < N; ++i)
+      bounds[i] = Range<CoordTypeT, 1>(CoordTypeT(indexRange[i].min()), CoordTypeT(indexRange[i].max()));
+    return bounds.shrinkMax(std::numeric_limits<CoordTypeT>::epsilon() * 4096);
   }
 
 

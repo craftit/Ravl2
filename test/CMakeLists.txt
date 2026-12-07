@@ -96,6 +96,7 @@ add_executable(tests
         test_instantiation.cc
         test_capture.cc
         test_attributes.cc
+        test_pixel_convention.cc
         test_vectordocument.cc
 )
 target_compile_definitions(tests PRIVATE -DRAVL_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
@@ -163,7 +164,11 @@ catch_discover_tests(
   OUTPUT_SUFFIX
   .xml
   # Catch2 exits with 4 when everything it ran was skipped (e.g. no camera for the capture test): report that
-  # as skipped, not failed.
+  # as skipped, not failed. Catch2 3.4 otherwise exits with the number of failed assertions, so a test with exactly 4 was
+  # reported as skipped too: stop at 3.
+  EXTRA_ARGS
+  --abortx
+  3
   # Sanitizer builds: ignore leaks inside NVIDIA's driver (see lsan.supp). Harmless in other builds.
   PROPERTIES
   SKIP_RETURN_CODE

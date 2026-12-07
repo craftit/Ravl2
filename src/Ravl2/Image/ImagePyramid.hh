@@ -205,6 +205,19 @@ namespace Ravl2
   };
 
 
+  //! @brief The pixels of a pyramid level, before padding, as buildImagePyramid() makes them.
+  //! Level pixel i is the mean of image cells [i s, (i + 1) s), for s image pixels per level pixel; these are the
+  //! pixels whose cells are all in the image.
+  //! @param imageRange The range of the full image.
+  //! @param levelScale The level's scale alone (1 / s, no translation). Not the level's transform, which also has a
+  //!  half pixel term.
+  template <typename TransformT = ScaleTranslate<float, 2>>
+  [[nodiscard]] IndexRange<2> pyramidLevelRange(const IndexRange<2> &imageRange, const TransformT &levelScale)
+  {
+    const Range<float, 2> cells(toPoint<float>(imageRange.min()), toPoint<float>(imageRange.max() + toIndex(1, 1)));
+    return toInnerIndexRange(levelScale(cells)).shrinkMax(1);
+  }
+
   //! Create an image pyramid from an image.
   //! @param fullImg The image to create the pyramid from.
   //! @param subImg The summed area table of the image.
@@ -229,7 +242,7 @@ namespace Ravl2
     pyramid.addLevel(PyramidLevel(fullImg, levelScale));
     for(size_t i = 1; i < numLevels; ++i) {
       levelScale.scale(scale.cwiseInverse());
-      const IndexRange<2> sampleRange = toInnerIndexRange(levelScale(toRange<float>(fullImg.range()))).shrinkMax(1);
+      const IndexRange<2> sampleRange = pyramidLevelRange(fullImg.range(), levelScale);
       //SPDLOG_INFO("Level {} Scale:{} levelScale:{} sampleRange:{} Area:{} ",i, scale, levelScale,sampleRange,sampleRange.area());
       if(sampleRange.area() < minArea) {
         break;
