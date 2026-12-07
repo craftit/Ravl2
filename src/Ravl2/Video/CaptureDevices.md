@@ -255,7 +255,12 @@ sidecar["camera"] = attrs->values();                  // with serials, firmware 
 - **Threads.** Every handle to one camera in a process shares a lock. Another program changing options isn't kept out.
 - **Temperatures** can be read only while the depth sensor streams.
 - **Presets.** Setting `depth.visual_preset` changes other options too. `apply()` sets it first; read the others
-  again afterwards, as `onChange()` reports only the preset.
+  again afterwards, as `onChange()` reports only the preset. On D4xx cameras only presets 0 to 5 (Custom to Medium
+  Density) can be set. **Don't set 6 or 7 through librealsense either:** a D455 (firmware 5.17.3.10) refused 6, and
+  after 7 it stopped answering and its USB controller failed, which took every device on it down. 7 isn't proven to be
+  the cause.
+- **Reset** leaves `thermal_compensation`, `error_polling_enabled` and `sequence_name` alone, as librealsense's
+  defaults for them aren't how a D455 starts.
 - **Units** are the device's: depth exposure is in µs, colour exposure in 100 µs.
 - **Recordings** have the options that were recorded, read-only. `Options::settings` isn't applied to them.
 - `openDeviceAttributes(serial)` gives the options without streaming, as does the example:

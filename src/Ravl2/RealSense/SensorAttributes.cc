@@ -90,6 +90,13 @@ namespace Ravl2::RealSense
       }
     }
 
+    //! Options whose stated default isn't how a D455 starts: reset() would turn thermal compensation and error polling
+    //! off. Without a default, it leaves them alone.
+    bool hasMisleadingDefault(rs2_option id)
+    {
+      return id == RS2_OPTION_THERMAL_COMPENSATION || id == RS2_OPTION_ERROR_POLLING_ENABLED || id == RS2_OPTION_SEQUENCE_NAME;
+    }
+
     //! An option that decides whether another has any effect: it does while 'mode' is on, or off.
     struct Condition {
       rs2_option mode;
@@ -179,8 +186,8 @@ namespace Ravl2::RealSense
         for(const rs2_option id : mSensor.get_supported_options()) {
           try {
             OptionInfo info = retryBusy([&] { return describeOption(mSensor, id); });
-            if(id == RS2_OPTION_VISUAL_PRESET && mD400 && info.labels.empty())
-              labelD400Presets(info);
+            if(id == RS2_OPTION_VISUAL_PRESET && mD400)
+              limitD400Presets(info);
             list.push_back(std::move(info));
           } catch(const rs2::error &e) {
             // One that has no plain value (a region of interest), or that this device can't describe now.
@@ -215,13 +222,15 @@ namespace Ravl2::RealSense
     }
   }// namespace
 
-  void labelD400Presets(OptionInfo &option)
+  void limitD400Presets(OptionInfo &option)
   {
     option.labels.clear();
-    for(int v = int(option.range.min); v <= int(option.range.max) && v < int(RS2_RS400_VISUAL_PRESET_COUNT); ++v)
+    for(int v = int(RS2_RS400_VISUAL_PRESET_CUSTOM); v <= int(RS2_RS400_VISUAL_PRESET_MEDIUM_DENSITY); ++v)
       option.labels.emplace_back(float(v), textOr(rs2_rs400_visual_preset_to_string(rs2_rs400_visual_preset(v))));
-    if(!option.labels.empty())
-      option.range.max = option.labels.back().first;
+    option.range.min = option.labels.front().first;
+    option.range.max = option.labels.back().first;
+    option.range.step = 1;
+    option.range.def = std::clamp(option.range.def, option.range.min, option.range.max);
   }
 
   nlohmann::json optionSchema(const OptionInfo &option, bool color)
@@ -254,7 +263,8 @@ namespace Ravl2::RealSense
         if(r.step > 0)
           f["x-step"] = toJson(f, r.step);
       }
-      f["default"] = toJson(f, r.def);
+      if(!hasMisleadingDefault(option.id))
+        f["default"] = toJson(f, r.def);
       if(conditionOf(option.id))
         f["x-volatile"] = true;// The mode changes it
     }
@@ -367,7 +377,7 @@ namespace Ravl2::RealSense
 
     auto info = [&device](rs2_camera_info field) { return device.supports(field) ? std::string(device.get_info(field)) : std::string(); };
     const auto lock = lockFor(info(RS2_CAMERA_INFO_SERIAL_NUMBER));
-    const bool d400 = info(RS2_CAMERA_INFO_PRODUCT_LINE) == "D400";
+    const bool d400 = info(RS2_CAMERA_INFO_PRODUCT_LINE) == "D400" || info(RS2_CAMERA_INFO_NAME).find(" D4") != std::string::npos;
     std::set<std::string> names;
     for(const rs2::sensor &sensor : device.query_sensors()) {
       const std::string name = componentName(sensor);

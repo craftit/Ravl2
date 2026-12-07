@@ -38,9 +38,10 @@ namespace Ravl2::RealSense
   //! @param color True for the colour camera, whose exposure is in 100 us (the depth sensor's is in us).
   [[nodiscard]] nlohmann::json optionSchema(const OptionInfo &option, bool color = false);
 
-  //! @brief Label a D4xx's "Visual Preset" values ("High Accuracy", ...), which librealsense names but doesn't label,
-  //! and end its range at the last one with a name (librealsense gives one too many).
-  void labelD400Presets(OptionInfo &option);
+  //! @brief Make a D4xx's "Visual Preset" a menu of "Custom" to "Medium Density" (0 to 5), whatever librealsense offers.
+  //! It also lists 6 (Remove Ir Pattern), which a D455 refuses, and in newer versions 7 (Edge Enhancement), after which
+  //! one stopped answering and its USB controller failed.
+  void limitD400Presets(OptionInfo &option);
 
   //! @brief A sensor's option calls, behind an interface so that tests can stand in for a camera.
   //! Errors are std::runtime_error (as rs2::error is).

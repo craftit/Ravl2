@@ -353,14 +353,31 @@ namespace Ravl2::RealSense
     CHECK(optionSchema(emitter)["maximum"] == 2);
     CHECK_FALSE(optionSchema(emitter).contains("oneOf"));
 
-    // A D455's presets: values 0..7 without labels, the last of them not a preset.
-    OptionInfo preset;
-    preset.id = RS2_OPTION_VISUAL_PRESET;
-    preset.name = "Visual Preset";
-    preset.range = {0, float(RS2_RS400_VISUAL_PRESET_COUNT), 0, 1};
-    labelD400Presets(preset);
-    CHECK(optionSchema(preset)["oneOf"].size() == std::size_t(RS2_RS400_VISUAL_PRESET_COUNT));
-    CHECK(parseAttributeValue("visual_preset", optionSchema(preset), "high accuracy") == int(RS2_RS400_VISUAL_PRESET_HIGH_ACCURACY));
+    // reset() leaves alone an option whose stated default isn't how the camera starts.
+    OptionInfo thermal;
+    thermal.id = RS2_OPTION_THERMAL_COMPENSATION;
+    thermal.name = "Thermal Compensation";
+    thermal.range = {0, 1, 0, 1};
+    CHECK_FALSE(optionSchema(thermal).contains("default"));
+  }
+
+  TEST_CASE("RealSense D400 presets are limited to ones that are safe to set", "[RealSense]")
+  {
+    // librealsense offers a D455 0..7; 6 is refused by the camera, and 7 may have brought its USB controller down.
+    rs2::software_device device;
+    device.register_info(RS2_CAMERA_INFO_NAME, "Intel RealSense D455");
+    auto depth = device.add_sensor("Stereo Module");
+    depth.add_option(RS2_OPTION_VISUAL_PRESET, {0, 7, 0, 1});
+    auto attrs = makeDeviceAttributes(device);
+    const auto schema = attrs->schemaOf("depth.visual_preset");
+    CHECK(schema["oneOf"].size() == 6);
+    const auto accuracy = parseAttributeValue("depth.visual_preset", schema, "high accuracy");
+    CHECK(attrs->set("depth.visual_preset", accuracy) == int(RS2_RS400_VISUAL_PRESET_HIGH_ACCURACY));
+    for(int preset : {6, 7}) {
+      CHECK_THROWS_AS(attrs->set("depth.visual_preset", preset), AttributeError);
+      CHECK_THROWS_AS(attrs->apply({{"depth", {{"visual_preset", preset}}}}), AttributeError);
+    }
+    CHECK(depth.get_option(RS2_OPTION_VISUAL_PRESET) == float(RS2_RS400_VISUAL_PRESET_HIGH_ACCURACY));
   }
 
   namespace
