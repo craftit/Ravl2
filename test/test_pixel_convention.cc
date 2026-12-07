@@ -18,6 +18,7 @@
 #include "Ravl2/Geometry/ScaleTranslate.hh"
 #include "Ravl2/Image/BilinearInterpolation.hh"
 #include "Ravl2/Image/DrawCircle.hh"
+#include "Ravl2/Image/DrawEllipse.hh"
 #include "Ravl2/Image/DrawPolygon.hh"
 #include "Ravl2/Image/ImagePyramid.hh"
 #include "Ravl2/Image/PeakDetector.hh"
@@ -157,6 +158,46 @@ namespace Ravl2
         }
       }
     }
+  }
+
+  TEST_CASE("Filled ellipses have the ellipse's centre, area and shape")
+  {
+    const IndexRange<2> frame({{-30, 69}, {20, 139}});
+    for(const float angle : {0.0f, 0.6f, 2.0f}) {
+      CAPTURE(angle);
+      const Point<float, 2> centre = toPoint<float>(20.3f, 80.6f);
+      const Ellipse<float> ellipse(centre, 30.0f, 12.0f, angle);
+      Array<float, 2> drawn(frame, 0.0f);
+      DrawFilledEllipse(drawn, 1.0f, ellipse);
+      near(centroidOf(drawn), centre.cast<double>(), 0.1);
+      double area = 0;
+      int wrong = 0;
+      for(int r : frame.range(0))
+        for(int c : frame.range(1)) {
+          area += double(drawn[r][c]);
+          // Pixels clearly inside or outside: the residue is (distance / radius)^2 - 1.
+          const float residue = ellipse.residue(toPoint<float>(r, c));
+          if((residue < -0.15f && drawn[r][c] == 0.0f) || (residue > 0.15f && drawn[r][c] != 0.0f))
+            ++wrong;
+        }
+      CHECK(wrong == 0);
+      CHECK(std::abs(area / double(ellipse.area()) - 1.0) < 0.03);
+
+      Array<float, 2> outline(frame, 0.0f);
+      DrawEllipse(outline, 1.0f, ellipse);
+      near(centroidOf(outline), centre.cast<double>(), 0.5);
+    }
+
+    // One pixel when very small; clipped at, or missing beyond, the edge of the image.
+    Array<uint8_t, 2> img(frame, uint8_t(0));
+    DrawFilledEllipse(img, uint8_t(1), Ellipse<double>(toPoint<double>(5.4, 50.6), 1.0, 0.5, 0.0));
+    CHECK(centroidOf(img) == toPoint<double>(5, 51));
+    DrawFilledEllipse(img, uint8_t(2), Ellipse<double>(toPoint<double>(-30, 20), 10.0, 6.0, 0.3));
+    CHECK(img[-30][20] == 2);
+    CHECK(img[-10][60] == 0);
+    DrawFilledEllipse(img, uint8_t(3), Ellipse<double>(toPoint<double>(500, 500), 10.0, 6.0, 0.3));
+    for(const auto v : img)
+      REQUIRE(v != 3);
   }
 
   TEST_CASE("The boundary of a rectangle is closed and has its size")

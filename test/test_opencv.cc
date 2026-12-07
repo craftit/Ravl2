@@ -3,6 +3,7 @@
 //
 
 #include <array>
+#include <cmath>
 #include <stdexcept>
 #include <catch2/catch_test_macros.hpp>
 
@@ -15,7 +16,11 @@
 #include <filesystem>
 #include "Ravl2/3D/PinholeCamera4.hh"
 #include "Ravl2/3D/PinholeCameraFisheye.hh"
+#include "Ravl2/Geometry/ScaleTranslate.hh"
+#include "Ravl2/Image/BilinearInterpolation.hh"
+#include "Ravl2/Image/Warp.hh"
 #include <opencv2/calib3d.hpp>
+#include <opencv2/imgproc.hpp>
 
 namespace Ravl2
 {
@@ -251,4 +256,79 @@ namespace Ravl2
     }
     CHECK(bgr.at<cv::Vec3b>(3, 3)[2] == 3);
   }
+
+  TEST_CASE("OpenCV and RAVL2 positions on an image agree")
+  {
+    // The OpenCV part of test_pixel_convention.cc: an L on an image not starting at (0, 0), upright and turned by
+    // 180 degrees, with positions found by one library and checked by the other.
+    const IndexRange<2> frame({{-37, 26}, {21, 100}});
+    const Point<double, 2> origin = toPoint<double>(frame.min());// toCvMat() starts at (0, 0)
+    const auto cvCentroid = [&origin](const cv::Mat &mat) {
+      const cv::Moments m = cv::moments(mat);
+      return Point<double, 2>(toImagePoint(cv::Point2d(m.m10 / m.m00, m.m01 / m.m00)) + origin);
+    };
+    for(const bool turned : {false, true}) {
+      CAPTURE(turned);
+      Array<float, 2> img(frame, 0.0f);
+      double n = 0;
+      Point<double, 2> truth = Point<double, 2>::Zero();
+      for(int r = 14; r < 44; ++r)
+        for(int c = 18; c < 60; ++c)
+          if(c < 30 || r >= 36) {
+            const Index<2> at = turned ? toIndex(frame.max(0) - r, frame.max(1) - c) : toIndex(frame.min(0) + r, frame.min(1) + c);
+            img[at] = 1.0f;
+            truth += toPoint<double>(at);
+            n += 1;
+          }
+      truth /= n;
+      const cv::Mat mat = toCvMat(img);
+      CHECK((cvCentroid(mat) - truth).norm() < 1e-6);
+
+      // The same shift by both libraries. Each maps target to source positions.
+      const Vector<float, 2> shift = toVector<float>(2.25f, -3.5f);
+      Array<float, 2> warped(frame, 0.0f);
+      warp(warped, img, ScaleTranslate<float, 2>(toVector<float>(1, 1), shift));
+      const cv::Matx23d cvShift(1, 0, double(shift[1]), 0, 1, double(shift[0]));
+      cv::Mat cvWarped;
+      cv::warpAffine(mat, cvWarped, cvShift, mat.size(), cv::INTER_LINEAR | cv::WARP_INVERSE_MAP);
+      CHECK(cv::norm(cvWarped, toCvMat(warped), cv::NORM_INF) < 1e-3);
+      CHECK((cvCentroid(cvWarped) - (truth - shift.cast<double>())).norm() < 1e-3);
+
+      // Interpolation at a position.
+      const Point<float, 2> at = truth.cast<float>() + toVector<float>(0.3f, 0.4f);
+      Array<float, 2> ramp(frame);
+      for(int r : frame.range(0))
+        for(int c : frame.range(1))
+          ramp[r][c] = float(3 * r + 7 * c);
+      cv::Mat sample;
+      cv::getRectSubPix(toCvMat(ramp), cv::Size(1, 1), toCvImagePoint<float>(at - origin.cast<float>()), sample);
+      CHECK(std::abs(sample.at<float>(0, 0) - interpolateBilinear(ramp, at)) < 1e-2f);
+    }
+  }
+
+  TEST_CASE("OpenCV rectangles convert to the same pixels")
+  {
+    const IndexRange<2> pixels({{3, 7}, {10, 21}});
+    const cv::Rect rect = toCvRect(pixels);
+    CHECK(rect == cv::Rect(10, 3, 12, 5));
+    CHECK(toIndexRange(rect) == pixels);
+    CHECK(toIndexRange(cv::Rect(4, 5, 0, 0)).empty());
+
+    // A rectangle drawn by OpenCV has the centre RAVL2 gives it, and covers the same pixels.
+    Array<uint8_t, 2> img({30, 40}, uint8_t(0));
+    cv::Mat mat = toCvMat(img);
+    mat(rect).setTo(cv::Scalar(1));
+    for(int r : img.range(0))
+      for(int c : img.range(1))
+        REQUIRE(int(img[r][c]) == int(pixels.contains(toIndex(r, c))));
+    const cv::Moments m = cv::moments(mat);
+    const Point<double, 2> centre = toImagePoint(cv::Point2d(m.m10 / m.m00, m.m01 / m.m00));
+    CHECK((toRange<double>(pixels).center() - centre).norm() < 1e-9);
+
+    // Real rectangles keep their corner positions.
+    const cv::Rect2f area = toCvRect(toRange<float>(pixels));
+    CHECK(area == cv::Rect2f(9.5f, 2.5f, 12.0f, 5.0f));
+    CHECK(toInnerIndexRange(toRange(area)) == pixels);
+  }
+
 }

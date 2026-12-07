@@ -33,6 +33,9 @@ may have relied on or worked around: check code that uses them.
   centre of the image. Code still compiles, so check its uses: to get the limits for interpolation use [min, max],
   and for pyramid level ranges use the new `pyramidLevelRange()`. Bilinear warps, lines and pyramid images are unchanged. The
   convention is described at `toPoint(const Index &)`.
+- `toIndexRange(cv::Rect)` and `toCvRect(IndexRange<2>)` convert rectangles of whole pixels exactly. `toRange()` of a
+  `cv::Rect_` and `toCvRect()` of a `Range` are for real types only: an integer `cv::Rect` gave a `Range<int, 2>` that
+  ended one past the last pixel.
 - **`buildImagePyramid` level transforms include the half-pixel term.** A level pixel averages image cells
   [i s, (i+1) s), centred at image (i + 0.5) s − 0.5, so `transformFrom()` is now image = s·level + 0.5 (s − 1)
   (and `transformTo()` its inverse); it was a pure scale, which put level points 0.5 (s − 1) image pixels up and
@@ -226,6 +229,8 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- `DrawFilledEllipse` compiles (it called functions that don't exist). It and `DrawEllipse` choose the number of points
+  to stay within 0.1 pixels of the ellipse; `DrawEllipse` used too few for small or thin ones.
 - A unit test with exactly 4 failed checks was reported by CTest as skipped, and so counted as passed.
 - `toBoundary(IndexRange<2>)` gave an outline that didn't close, unless the rectangle was square.
 - `Range<RealT, N>::operator-=(offset)` (N > 1) added the offset.

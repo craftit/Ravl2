@@ -8,6 +8,8 @@
 //! OpenCV uses (x, y) ordering — x is horizontal, y is vertical.
 //! All 2D point conversions (toImagePoint, toCvImagePoint, toRange, toCvRect, toVector(cv::Size), toCvSize)
 //! swap the two components to account for this.
+//! Both have pixel centres at whole numbers, so positions need no offset. toCvMat() doesn't keep an array's origin:
+//! pixel (0, 0) of the cv::Mat is the array's range().min().
 //!
 //! **3D world points:**
 //! Both Ravl2 and OpenCV use (x, y, z) ordering for 3D points.
@@ -182,18 +184,35 @@ namespace Ravl2
     return cv::Affine3<RealT>(toCvMatx(affine.SRMatrix()), cv::Vec<RealT, 3>(t[0], t[1], t[2]));
   }
 
-  //! Convert a cv::Rect to a Range. Swaps x/y → row/col via toPoint().
+  //! Convert a cv::Rect, a rectangle of whole pixels, to the IndexRange of the same pixels.
+  //! Swaps x/y → row/col. cv::Rect's br() is one past its last pixel; IndexRange's max() is its last pixel.
+  inline constexpr IndexRange<2> toIndexRange(const cv::Rect &rect)
+  {
+    return IndexRange<2>({{rect.y, rect.y + rect.height - 1}, {rect.x, rect.x + rect.width - 1}});
+  }
+
+  //! Convert an IndexRange to the cv::Rect of the same pixels. Swaps row/col → x/y.
+  inline constexpr cv::Rect toCvRect(const IndexRange<2> &range)
+  {
+    return cv::Rect(range.min(1), range.min(0), range.size(1), range.size(0));
+  }
+
+  //! Convert a real cv::Rect_ to a Range with the same corner positions. Swaps x/y → row/col via toImagePoint().
+  //! For a rectangle of whole pixels (cv::Rect) use toIndexRange(), then toRange() if its area is needed.
   template <typename RealT = float>
+    requires std::is_floating_point_v<RealT>
   inline constexpr auto toRange(const cv::Rect_<RealT> &rect)
   {
     return Range<RealT, 2>(toImagePoint(rect.tl()), toImagePoint(rect.br()));
   }
 
-  //! Convert a Range to a cv::Rect. Swaps row/col → x/y via toCvPoint().
+  //! Convert a Range to a real cv::Rect_ with the same corner positions. Swaps row/col → x/y via toCvImagePoint().
+  //! Don't round it to get whole pixels: the corners of a pixel are at half numbers. Use toCvRect(IndexRange) for that.
   template <typename RealT>
+    requires std::is_floating_point_v<RealT>
   inline constexpr auto toCvRect(const Range<RealT, 2> &range)
   {
-    return cv::Rect_<RealT>(toCvImagePoint(range.min()), toCvImagePoint(range.max()));
+    return cv::Rect_<RealT>(toCvImagePoint<RealT>(range.min()), toCvImagePoint<RealT>(range.max()));
   }
 
   //! Convert a cv::Size to a Vector. Swaps: cv::Size(width,height) → Vector(height,width) = (row,col).
