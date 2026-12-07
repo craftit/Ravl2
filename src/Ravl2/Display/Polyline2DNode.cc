@@ -12,16 +12,11 @@
 namespace Ravl2::DebugDisplay
 {
 
-  // Helper to transform image-space point to screen-space
-  static inline ImVec2 toScreen(const SDL_FPoint &origin,
-                                const Ravl2::ScaleTranslate<float, 2> &view,
-                                float ix, float iy) noexcept
+  SDL_FPoint imageToScreen(const SDL_FPoint &origin, const Ravl2::ScaleTranslate<float, 2> &view, const SDL_FPoint &at) noexcept
   {
-    const float sx = view.scaleVector()[0];
-    const float sy = view.scaleVector()[1];
-    const float tx = view.translation()[0];
-    const float ty = view.translation()[1];
-    return ImVec2(origin.x + tx + ix * sx, origin.y + ty + iy * sy);
+    const auto &scale = view.scaleVector();
+    const auto &offset = view.translation();
+    return SDL_FPoint {origin.x + offset[0] + (at.x + 0.5f) * scale[0], origin.y + offset[1] + (at.y + 0.5f) * scale[1]};
   }
 
   void Polyline2DNode::render(RenderContext &ctx)
@@ -31,13 +26,17 @@ namespace Ravl2::DebugDisplay
 
     const size_t n = m_vertices.size();
     if(n < 2) return;
+    auto toScreen = [&ctx](const SDL_FPoint &at) {
+      const SDL_FPoint p = imageToScreen(ctx.origin, ctx.view2D, at);
+      return ImVec2(p.x, p.y);
+    };
 
     // Draw line segments
     for(size_t i = 1; i < n; ++i) {
       const auto &a = m_vertices[i - 1];
       const auto &b = m_vertices[i];
-      ImVec2 sa = toScreen(ctx.origin, ctx.view2D, a.x, a.y);
-      ImVec2 sb = toScreen(ctx.origin, ctx.view2D, b.x, b.y);
+      ImVec2 sa = toScreen(a);
+      ImVec2 sb = toScreen(b);
       drawList->AddLine(sa, sb, m_rgba, m_thickness);
     }
 
@@ -45,8 +44,8 @@ namespace Ravl2::DebugDisplay
     if(m_closed && n >= 3) {
       const auto &a = m_vertices.back();
       const auto &b = m_vertices.front();
-      ImVec2 sa = toScreen(ctx.origin, ctx.view2D, a.x, a.y);
-      ImVec2 sb = toScreen(ctx.origin, ctx.view2D, b.x, b.y);
+      ImVec2 sa = toScreen(a);
+      ImVec2 sb = toScreen(b);
       drawList->AddLine(sa, sb, m_rgba, m_thickness);
     }
   }

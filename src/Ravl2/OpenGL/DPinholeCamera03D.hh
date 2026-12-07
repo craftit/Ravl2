@@ -10,12 +10,19 @@
 
 #pragma once
 
+#include <array>
+
 #include "Ravl2/OpenGL/DObject.hh"
+#include "Ravl2/Geometry/Range.hh"
 #include "Ravl2/IndexRange.hh"
 #include "Ravl2/3D/PinholeCamera0.hh"
 
 namespace Ravl2
 {
+
+  //! @brief The OpenGL projection matrix (column-major) that puts what 'camera' sees in 'region' on the whole canvas,
+  //! for points in the camera's OpenCV frame (x right, y down, z forwards).
+  [[nodiscard]] std::array<float, 16> openGLProjection(const PinholeCamera0<float> &camera, const IndexRange<2> &region);
 
   //! Use PinholeCamera0C class to set OpenGL viewpoint
   class DPinholeCamera03DBodyC

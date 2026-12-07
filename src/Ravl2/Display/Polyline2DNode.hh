@@ -13,6 +13,11 @@ struct ImDrawList;
 namespace Ravl2::DebugDisplay
 {
 
+  //! @brief Where an image position (x = column, y = row) is on the screen.
+  //! The image is drawn with its first pixel's corner at origin + view.translation(), so pixel i covers
+  //! [i, i + 1) * scale from there. Image positions have pixel centres at whole numbers, so they're half a pixel in.
+  [[nodiscard]] SDL_FPoint imageToScreen(const SDL_FPoint &origin, const Ravl2::ScaleTranslate<float, 2> &view, const SDL_FPoint &at) noexcept;
+
   //! 2D polyline overlay as an ISceneNode.
   //! Renders a polyline in image coordinates, transformed to screen space via the view2D transform.
   class Polyline2DNode : public ISceneNode

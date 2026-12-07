@@ -26,6 +26,12 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- **`warpScale` and `warpScaleBilinear` place pixels the same way whether enlarging or reducing**, and as
+  `cv::resize` does: output position p is at input position (p + 0.5) s − 0.5, for s input pixels per output pixel.
+  Enlarging used to sample at p s (`warpScaleBilinear`), or to line up the first and last pixels (`warpScale`), and
+  with one dimension enlarged and the other reduced the reduced one was shifted by 0.5 (s − 1) input pixels. The output
+  size `warpScaleBilinear` chooses when enlarging is now the input size divided by the scale, one or more pixels larger
+  than before. Reducing both dimensions is unchanged.
 - **`warpNormalisedPatch` (and `HarrisAffineDetector` patches) of an even size are centred on the region.** They were
   sampled half a patch pixel off, as the centre was rounded to a whole pixel. Descriptors made from even-sized patches
   change, so rebuild any that are stored. Odd sizes are unchanged.
@@ -232,6 +238,10 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- Display polyline overlays are drawn with whole numbers at the pixels' centres. They were half an image pixel up and
+  left, which showed when zoomed in. If you added half a pixel to make up for it, stop.
+- `DPinholeCamera03DBodyC` (OpenGL) renders what the camera sees: it was half a pixel off, and ignored where the canvas
+  region starts.
 - `DrawFilledEllipse` compiles (it called functions that don't exist). It and `DrawEllipse` choose the number of points
   to stay within 0.1 pixels of the ellipse; `DrawEllipse` used too few for small or thin ones.
 - A unit test with exactly 4 failed checks was reported by CTest as skipped, and so counted as passed.

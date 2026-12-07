@@ -238,6 +238,7 @@ namespace Ravl2
   //! @param: result - output image
   //! @param: img - input image
   //! @param: scale - output image size is input size <i>divided</i> by <code>scale</code>
+  //! Output position p is at input position (p + 0.5) * scale - 0.5, whether enlarging or reducing.
   //! If <code>result</code> is empty, the correct size is computed.
 
   template <class InT, class OutT, typename RealT = float>
@@ -253,23 +254,24 @@ namespace Ravl2
     //warpSubsample(Array2T &result, const Array1T &img, Vector2f scale)
 
     //cout << "src frame:" << img.range() << std::endl;
-    // Output pixel j samples the source at j*scale, which must be within [min, max]. The tolerance stops float
-    // rounding in the step (e.g. warpScale's (in-1)/(out-1)) from excluding the pixel that lands on the edge.
+    // Output pixel j covers source cells [j, j + 1) * scale, as in warpSubsample(), and is sampled at their centre,
+    // (j + 0.5) * scale - 0.5. The tolerance stops float rounding in the scale from excluding a pixel on the edge.
     const IndexRange<2> &imgFrame = img.range();
-    constexpr RealT tolerance = RealT(1e-3);
-    IndexRange<2> rng(
-    IndexRange<1>(intCeil(RealT(imgFrame[0].min()) / scale[0] - tolerance),
-                    intFloor(RealT(imgFrame[0].max()) / scale[0] + tolerance)),
-    IndexRange<1>(intCeil(RealT(imgFrame[1].min()) / scale[1] - tolerance),
-                    intFloor(RealT(imgFrame[1].max()) / scale[1] + tolerance)));
+    auto outputRange = [](const IndexRange<1> &in, float step) {
+      const double lo = double(in.min()) / double(step);
+      const double hi = double(in.max() + 1) / double(step);
+      const double tolerance = 1e-3 + 2e-7 * std::max(std::abs(lo), std::abs(hi));
+      return IndexRange<1>(intCeil(lo - tolerance), intFloor(hi + tolerance) - 1);
+    };
+    const IndexRange<2> rng(outputRange(imgFrame[0], scale[0]), outputRange(imgFrame[1], scale[1]));
     if(result.range().empty()) {
       result = Array<OutT, 2>(rng);
     } else if(!rng.contains(result.range())) {
       throw std::out_of_range("warpScaleBilinear: result range samples outside the image");
     }
 
-    // Each position is computed from its index (not accumulated, which drifts) and clamped to the image, and the
-    // second neighbour is clamped in both dimensions, so no read leaves the image.
+    // Each position is computed from its index (not accumulated, which drifts) and clamped to the image's pixel
+    // centres (enlarging, the outermost samples are up to half a pixel outside them), and the second neighbour is clamped in both dimensions, so no read leaves the image.
     struct Tap {
       int i0;
       int i1;
@@ -285,9 +287,9 @@ namespace Ravl2
     std::vector<Tap> cols;
     cols.reserve(size_t(result.range(1).size()));
     for(int c = result.range(1).min(); c <= result.range(1).max(); ++c)
-      cols.push_back(tap(RealT(c) * scale[1], imgFrame[1].min(), imgFrame[1].max()));
+      cols.push_back(tap((RealT(c) + RealT(0.5)) * scale[1] - RealT(0.5), imgFrame[1].min(), imgFrame[1].max()));
     for(int r = result.range(0).min(); r <= result.range(0).max(); ++r) {
-      const Tap row = tap(RealT(r) * scale[0], imgFrame[0].min(), imgFrame[0].max());
+      const Tap row = tap((RealT(r) + RealT(0.5)) * scale[0] - RealT(0.5), imgFrame[0].min(), imgFrame[0].max());
       const RealT u = row.w;
       const RealT onemu = RealT(1) - u;
       auto out = result[r];
@@ -343,16 +345,10 @@ namespace Ravl2
         return false;// the sampler reallocated: shouldn't happen for a whole-image scale
       return true;
     }
-    // Distance between samples in the input image, per dimension. Reducing uses in/out, so the subsampler's
-    // averaging windows tile the image exactly. Enlarging uses (in-1)/(out-1), which puts the first and last
-    // output samples on the first and last input pixels: with in/out the last sample fell past the image edge.
-    auto step = [](int in, int out) {
-      if(out > in && out > 1)
-        return float(in - 1) / float(out - 1);
-      return float(in) / float(out);
-    };
-    Vector2f scale({step(img.range(0).size(), result.range(0).size()),
-		    step(img.range(1).size(), result.range(1).size())});
+    // Input pixels per output pixel. The images' areas coincide, as with cv::resize(): output position p is at
+    // input position (p + 0.5) * scale - 0.5.
+    const Vector2f scale({float(img.range(0).size()) / float(result.range(0).size()),
+                          float(img.range(1).size()) / float(result.range(1).size())});
     // This wil call warpSubsample if needed.
     return warpScaleBilinear(result, img,scale);
   }

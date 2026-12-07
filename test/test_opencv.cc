@@ -19,6 +19,7 @@
 #include "Ravl2/Geometry/ScaleTranslate.hh"
 #include "Ravl2/Image/BilinearInterpolation.hh"
 #include "Ravl2/Image/Warp.hh"
+#include "Ravl2/Image/WarpScale.hh"
 #include <opencv2/calib3d.hpp>
 #include <opencv2/imgproc.hpp>
 
@@ -304,6 +305,26 @@ namespace Ravl2
       cv::getRectSubPix(toCvMat(ramp), cv::Size(1, 1), toCvImagePoint<float>(at - origin.cast<float>()), sample);
       CHECK(std::abs(sample.at<float>(0, 0) - interpolateBilinear(ramp, at)) < 1e-2f);
     }
+  }
+
+  TEST_CASE("warpScale places pixels as cv::resize does")
+  {
+    Array<float, 2> img({24, 32});
+    for(int r = 0; r < 24; ++r)
+      for(int c = 0; c < 32; ++c)
+        img[r][c] = float(std::sin(0.4 * r) + std::cos(0.3 * c));
+    for(const auto &[rows, cols] : {std::array {60, 50}, std::array {48, 64}, std::array {25, 33}}) {// enlarging
+      Array<float, 2> ours({rows, cols});
+      REQUIRE(warpScale(ours, img));
+      cv::Mat theirs;
+      cv::resize(toCvMat(img), theirs, cv::Size(cols, rows), 0, 0, cv::INTER_LINEAR);
+      CHECK(cv::norm(theirs, toCvMat(ours), cv::NORM_INF) < 1e-3);
+    }
+    Array<float, 2> ours({12, 16});// reducing
+    REQUIRE(warpScale(ours, img));
+    cv::Mat theirs;
+    cv::resize(toCvMat(img), theirs, cv::Size(16, 12), 0, 0, cv::INTER_AREA);
+    CHECK(cv::norm(theirs, toCvMat(ours), cv::NORM_INF) < 1e-3);
   }
 
   TEST_CASE("OpenCV rectangles convert to the same pixels")

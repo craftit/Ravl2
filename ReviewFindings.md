@@ -241,6 +241,11 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
   - the "Inverse Brown Conrady" colour model is fitted with OpenCV's (`convertCamera()`: 0.01 px worst case with a D455's coefficients).
     It was applied the wrong way round until 2026-12-07 (up to 18 px off at the edges; found by EnkiVision's
     turntable measurements); the test now compares with `rs2_project_point_to_pixel()`.
+- [ ] **Display overlays and images not starting at (0, 0):** the image is drawn, and the pixel under the mouse
+  reported, from 0, but overlay points are in the image's own coordinates, so they're off by the image's origin.
+- [ ] **Chroma positions:** 4:2:0 conversions don't take account of where a video's chroma samples are (usually
+  in line with the left of each pair of luma pixels, where JPEG's are between them), so colour, not brightness, can be
+  half a pixel off.
 - [ ] `PinholeCamera0::fromFrameOrigin` uses size - 1 for the focal length where `fromFrame` uses size.
 - [ ] **D455 follow-ups** from frood:
   - *(Confirmed on frood, 1d86752)* `Camera::open` with the USB (ASIC) serial works; `asicSerial` is the USB

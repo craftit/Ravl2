@@ -10,28 +10,28 @@
 namespace Ravl2
 {
 
+  std::array<float, 16> openGLProjection(const PinholeCamera0<float> &camera, const IndexRange<2> &region)
+  {
+    // Pixel centres are at whole numbers, so the region's pixels cover [min - 0.5, max + 0.5], which is -1 to 1 in
+    // OpenGL's normalised device coordinates (y up).
+    const Range<float, 2> area = toRange<float>(region);
+    const float sx = area.size(1);
+    const float sy = area.size(0);
+    const Eigen::Matrix3f K = camera.intrinsicMatrix<CameraCoordinateSystemT::OpenCV>();
+    const float cx = K(0, 2) - area.min(1);
+    const float cy = K(1, 2) - area.min(0);
+    return {2.0f * K(0, 0) / sx, 0.0f, 0.0f, 0.0f,
+            0.0f, -2.0f * K(1, 1) / sy, 0.0f, 0.0f,
+            2.0f * cx / sx - 1.0f, 1.0f - 2.0f * cy / sy, 1.01f, 1.0f,
+            0.0f, 0.0f, -1.0f, 0.0f};
+  }
+
   bool DPinholeCamera03DBodyC::GUIRender([[maybe_unused]] Canvas3D &c3d) const
   {
-    // get camera
-    const PinholeCamera0<float>& cam = camera;
-
-    // virtual image size
-    auto sx = float(canvas_region.range(1).size());
-    auto sy = float(canvas_region.range(0).size());
-
-    // OpenCV-convention intrinsics (x = col, y = row) and the world-to-camera extrinsic in
-    // the OpenCV frame: the camera's internal values are (row, col)-ordered (see PinholeCamera0).
-    const Eigen::Matrix3f K = cam.intrinsicMatrix<CameraCoordinateSystemT::OpenCV>();
-    const Eigen::Matrix<float, 3, 4> Rt = cam.extrinsicMatrix<CameraCoordinateSystemT::OpenCV>();
-
-    // create camera projection matrix
-    float matrixProject[16] =
-    {
-      2.0f*K(0,0)/sx, 0.0, 0.0, 0.0,
-      0.0, -2.0f*K(1,1)/sy, 0.0,  0.0,
-      (2.0f*K(0,2)/sx)-1.0f, 1.0f-(2.0f*K(1,2)/sy), 1.01f,  1.0f,
-      0.0, 0.0, -1.0, 0.0
-    };
+    // The intrinsics and the world-to-camera extrinsic are used in the OpenCV frame (x = col, y = row): the
+    // camera's internal values are (row, col)-ordered (see PinholeCamera0).
+    const Eigen::Matrix<float, 3, 4> Rt = camera.extrinsicMatrix<CameraCoordinateSystemT::OpenCV>();
+    const std::array<float, 16> matrixProject = openGLProjection(camera, canvas_region);
 
     // create homogeneous transform matrix
     float matrixModelView[16] =
@@ -43,7 +43,7 @@ namespace Ravl2
     };
 
     glMatrixMode(GL_PROJECTION);
-    glLoadMatrixf(matrixProject);
+    glLoadMatrixf(matrixProject.data());
 
     glMatrixMode(GL_MODELVIEW);
     glLoadMatrixf(matrixModelView);

@@ -108,6 +108,19 @@ namespace Ravl2::DebugDisplay
     CHECK(node->vertices()[0].x == 7.0f);// column
     CHECK(node->vertices()[0].y == 2.0f);// row
   }
+  TEST_CASE("Overlay points are drawn at pixel centres")
+  {
+    // At 10 screen pixels per image pixel, with the image's corner at (105, 207), pixel (x, y) = (3, 2) covers
+    // [135, 145) x [227, 237).
+    const ScaleTranslate<float, 2> view(toVector<float>(10, 10), toVector<float>(5, 7));
+    const SDL_FPoint at = imageToScreen(SDL_FPoint {100, 200}, view, SDL_FPoint {3, 2});
+    CHECK(at.x == 140.0f);
+    CHECK(at.y == 232.0f);
+    const SDL_FPoint corner = imageToScreen(SDL_FPoint {100, 200}, view, SDL_FPoint {-0.5f, -0.5f});
+    CHECK(corner.x == 105.0f);
+    CHECK(corner.y == 207.0f);
+  }
+
   TEST_CASE("Appended plot series are capped")
   {
     ChannelRegistry channels;
