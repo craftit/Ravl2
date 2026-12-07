@@ -5,6 +5,7 @@
 // degrees, so an offset fixed to the image axes can't cancel out.
 
 #include <cmath>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,7 @@
 #include "Ravl2/Image/DrawEllipse.hh"
 #include "Ravl2/Image/DrawPolygon.hh"
 #include "Ravl2/Image/ImagePyramid.hh"
+#include "Ravl2/Image/NormalisedPatch.hh"
 #include "Ravl2/Image/PeakDetector.hh"
 #include "Ravl2/Image/Segmentation/Boundary.hh"
 #include "Ravl2/Image/Segmentation/BoundaryMoments.hh"
@@ -198,6 +200,54 @@ namespace Ravl2
     DrawFilledEllipse(img, uint8_t(3), Ellipse<double>(toPoint<double>(500, 500), 10.0, 6.0, 0.3));
     for(const auto v : img)
       REQUIRE(v != 3);
+  }
+
+  TEST_CASE("Normalised patches are centred on the region whatever their size")
+  {
+    // A blob at the region's centre must be at the patch's centre: for an even size that is between two pixels.
+    const Point<double, 2> at = toPoint<double>(-3.3, 70.8);
+    Array<float, 2> img(IndexRange<2>({{-50, 49}, {20, 129}}));
+    for(int r : img.range(0))
+      for(int c : img.range(1))
+        img[r][c] = float(std::exp(-(toPoint<double>(r, c) - at).squaredNorm() / (2 * 4.0 * 4.0)));
+    for(const auto &size : {IndexRange<2>({{-16, 16}, {-16, 16}}), IndexRange<2>({{0, 31}, {0, 31}}),
+                            IndexRange<2>({{-16, 15}, {-16, 15}}), IndexRange<2>({{5, 36}, {-40, 0}})}) {
+      for(const float angle : {0.0f, 0.7f, std::numbers::pi_v<float>}) {
+        CAPTURE(size.min(0), size.max(0), size.min(1), size.max(1), angle);
+        Matrix<float, 2, 2> turn;
+        turn << std::cos(angle), -std::sin(angle), std::sin(angle), std::cos(angle);
+        Array<float, 2> patch(size, 0.0f);
+        REQUIRE(warpNormalisedPatch(patch, img, Affine<float, 2>(Matrix<float, 2, 2>(turn * 20.0f), at.cast<float>())));
+        near(centroidOf(patch), toRange<double>(size).center(), 0.02);
+      }
+    }
+  }
+
+  TEST_CASE("Cameras project to positions with pixel centres at whole numbers")
+  {
+    // A blob on a plane facing the camera, seen by taking each pixel back to the plane. Its centre in the image must be
+    // where the camera projects its centre on the plane, for a camera upright and turned by 180 degrees.
+    const IndexRange<2> frame({{-20, 59}, {30, 129}});
+    const float distance = 2.0f;
+    const auto upright = PinholeCamera0<float>::fromFrame(frame, 1.0f, distance);
+    const Point<float, 2> centre = toRange<float>(frame).center();
+    const float f = float(frame.range(1).size()) * distance;
+    const auto turned = PinholeCamera0<float>::fromParameters<CameraCoordinateSystemT::Native>(
+      f, centre, Isometry3<float>(Quaternion<float>::fromAngleAxis(std::numbers::pi_v<float>, toVector<float>(0, 0, 1)), toVector<float>(0, 0, 0)), frame);
+    const Point<float, 3> blob = toPoint<float>(0.083f, -0.117f, distance);
+    std::vector<PointT> seen;
+    for(const auto &camera : {upright, turned}) {
+      Array<double, 2> img(frame);
+      for(int r : frame.range(0))
+        for(int c : frame.range(1))
+          img[r][c] = std::exp(-double((camera.unprojectZ(toPoint<float>(r, c), distance) - blob).squaredNorm()) / (2 * 0.04 * 0.04));
+      Point<float, 2> projected;
+      camera.project(projected, blob);
+      near(centroidOf(img), projected.cast<double>(), 1e-2);
+      seen.push_back(centroidOf(img));
+    }
+    REQUIRE((seen[0] - seen[1]).norm() > 10.0);
+    near((seen[0] + seen[1]) / 2, centre.cast<double>(), 1e-2);
   }
 
   TEST_CASE("The boundary of a rectangle is closed and has its size")

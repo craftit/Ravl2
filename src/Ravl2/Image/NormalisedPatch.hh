@@ -23,7 +23,7 @@ namespace Ravl2
   {
     assert(target.range().size(0) > 0 && target.range().size(1) > 0);
     const float targetRadius = float(std::min(target.range().size(0), target.range().size(1))) / 2.0f;
-    const Point<float, 2> targetCentre = toPoint<float>(target.range().center());
+    const Point<float, 2> targetCentre = toRange<float>(target.range()).center();// Between two pixels for an even size
     const Matrix<float, 2, 2> srMatrix = norm2img.SRMatrix() / targetRadius;
     const Affine<float, 2> target2source(srMatrix, norm2img.translation() - srMatrix * targetCentre);
     return warp<WarpWrapMode::Stop>(target, source, target2source);

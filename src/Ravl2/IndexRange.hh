@@ -126,7 +126,9 @@ namespace Ravl2
       return a;
     }
     
-    //! Get the center of the range.
+    //! Get the index at the center of the range.
+    //! Even sizes have no middle index, see IndexRange<1>::center(). For the position of the center use
+    //! toRange<float>(range).center().
     [[nodiscard]] constexpr auto center() const noexcept
     {
       Index<N> ret;

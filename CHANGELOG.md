@@ -26,6 +26,9 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- **`warpNormalisedPatch` (and `HarrisAffineDetector` patches) of an even size are centred on the region.** They were
+  sampled half a patch pixel off, as the centre was rounded to a whole pixel. Descriptors made from even-sized patches
+  change, so rebuild any that are stored. Odd sizes are unchanged.
 - **Breaking: the real range of an `IndexRange` is [min − 0.5, max + 0.5]**, the area its pixels cover with pixel
   centres at whole numbers; it was [min, max + 1]. This is the same size but centred on the pixels, where it was half a
   pixel down and right of them. It applies to `toRange()`, `toPolygon()` and `toQuad()` of an `IndexRange`, the

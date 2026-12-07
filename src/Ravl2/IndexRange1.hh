@@ -86,7 +86,9 @@ namespace Ravl2
       return m_min > m_max ? 0 : (m_max - m_min) + 1;
     }
     
-    //! Get the center of the range.
+    //! Get the index at the center of the range.
+    //! For an even size the center is between two indices, and this is the one nearer 0. For the position of the center
+    //! use toRange<float>(range).center().
     [[nodiscard]] constexpr int center() const noexcept
     {
       return (m_min + m_max) / 2;
