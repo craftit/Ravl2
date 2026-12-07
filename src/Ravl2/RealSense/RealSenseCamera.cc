@@ -50,19 +50,24 @@ namespace Ravl2::RealSense
       return devices;
     }
 
-    //! librealsense's "Inverse Brown Conrady" (rsutil.h's deprojection): distorted normalised point to undistorted.
-    std::array<double, 2> inverseBrownConrady(const std::array<double, 5> &c, double x, double y)
+    //! OpenCV's Brown Conrady, coefficients (k1, k2, p1, p2, k3): undistorted normalised point to distorted.
+    std::array<double, 2> brownConrady(const std::array<double, 5> &c, double x, double y)
     {
       const double r2 = x * x + y * y;
       const double f = 1 + c[0] * r2 + c[1] * r2 * r2 + c[4] * r2 * r2 * r2;
       return {x * f + 2 * c[2] * x * y + c[3] * (r2 + 2 * x * x), y * f + 2 * c[3] * x * y + c[2] * (r2 + 2 * y * y)};
     }
 
-    //! OpenCV's (forward) Brown Conrady, coefficients (k1, k2, p1, p2, k3): undistorted normalised point to distorted.
-    std::array<double, 2> brownConrady(const std::array<double, 5> &c, double x, double y)
+    //! librealsense's "Inverse Brown Conrady", as rs2_project_point_to_pixel() applies it: undistorted normalised
+    //! point to distorted. Despite the name (and the enum's comment), it distorts, like OpenCV's model; it differs
+    //! only in using the radially scaled x and y in the tangential terms.
+    std::array<double, 2> librealsenseInverseBrownConrady(const std::array<double, 5> &c, double x, double y)
     {
-      // The same polynomial, applied the other way.
-      return inverseBrownConrady(c, x, y);
+      const double r2 = x * x + y * y;
+      const double f = 1 + c[0] * r2 + c[1] * r2 * r2 + c[4] * r2 * r2 * r2;
+      x *= f;
+      y *= f;
+      return {x + 2 * c[2] * x * y + c[3] * (r2 + 2 * x * x), y + 2 * c[3] * x * y + c[2] * (r2 + 2 * y * y)};
     }
 
     //! Copy a video frame into an array of PixelT (same bytes per pixel), row by row (frames may be padded).
@@ -134,9 +139,9 @@ namespace Ravl2::RealSense
     if(!zero && !inverse)
       coefficients = given;
     if(inverse) {
-      // Fit OpenCV's forward model to the inverse one: for distorted points d over the image, with n = inverse(d)
-      // undistorted, find coefficients c with forward_c(n) = d. forward_c(n) - n is linear in c, so this is
-      // linear least squares.
+      // librealsense's model is OpenCV's but for the tangential terms: fit OpenCV's to it. For undistorted points n
+      // that land on the image at d, find coefficients c with opencv_c(n) = d. opencv_c(n) - n is linear in c, so
+      // this is linear least squares.
       const double fx = double(intrinsics.fx), fy = double(intrinsics.fy);
       const double cx = double(intrinsics.cx), cy = double(intrinsics.cy);
       constexpr int steps = 40;
@@ -146,8 +151,21 @@ namespace Ravl2::RealSense
           const double u = (intrinsics.width - 1) * double(j) / steps;
           const double v = (intrinsics.height - 1) * double(i) / steps;
           const std::array<double, 2> d {(u - cx) / fx, (v - cy) / fy};
+          // The undistorted point that lands there, by fixed point iteration.
+          std::array<double, 2> n = d;
+          double residual = 0;
+          for(int iteration = 0; iteration < 100; ++iteration) {
+            const auto at = librealsenseInverseBrownConrady(given, n[0], n[1]);
+            residual = std::hypot(at[0] - d[0], at[1] - d[1]);
+            if(!(residual > 1e-10))
+              break;
+            n[0] -= at[0] - d[0];
+            n[1] -= at[1] - d[1];
+          }
+          if(!(residual < 1e-6))
+            return std::nullopt;// Distortion too strong to invert over the image
           distorted.push_back(d);
-          undistorted.push_back(inverseBrownConrady(given, d[0], d[1]));
+          undistorted.push_back(n);
         }
       Eigen::MatrixXd A(2 * Eigen::Index(distorted.size()), 5);
       Eigen::VectorXd b(2 * Eigen::Index(distorted.size()));

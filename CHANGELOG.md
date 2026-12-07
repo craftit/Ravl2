@@ -219,6 +219,10 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- **RealSense `convertCamera()`/`toCamera()` applied "Inverse Brown Conrady" distortion the wrong way round** (D455
+  colour). librealsense uses the coefficients as a forward distortion, despite the name. Cameras converted before
+  this were off by up to about 18 px near the image edges: convert again from the intrinsics, and redo anything
+  computed with them.
 - Arrays on macOS (Apple's libc++): `std::make_shared<T[]>(n)` allocates up to 7 bytes too few when
   `n * sizeof(T)` isn't a multiple of 8, so writing the last pixels of odd-sized RGB8/uint16 images corrupted the
   heap. Array buffers are padded on libc++ (`detail::makeArrayBuffer`).

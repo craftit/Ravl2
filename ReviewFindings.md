@@ -238,8 +238,9 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
 - [ ] **RealSense:**
   - not part of `cmake --install`;
   - no RavlIO `realsense://` URL;
-  - the "Inverse Brown Conrady" colour model is fitted with OpenCV's forward model (`convertCamera()`: 0.05 px
-    worst case for frood's D455); an exact inverse-model camera would be (b) if the fit ever isn't enough.
+  - the "Inverse Brown Conrady" colour model is fitted with OpenCV's (`convertCamera()`: 0.01 px worst case with a D455's coefficients).
+    It was applied the wrong way round until 2026-12-07 (up to 18 px off at the edges; found by EnkiVision's
+    turntable measurements); the test now compares with `rs2_project_point_to_pixel()`.
 - [ ] **D455 follow-ups** from frood:
   - *(Confirmed on frood, 1d86752)* `Camera::open` with the USB (ASIC) serial works; `asicSerial` is the USB
     serial. Per-stream capture times let the recorder write each stream at its own time.

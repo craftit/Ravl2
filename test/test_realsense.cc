@@ -2,15 +2,18 @@
 // RealSense support, tested with librealsense's software device (synthetic frames; no camera needed).
 //
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <cmath>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <thread>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <librealsense2/hpp/rs_internal.hpp>
+#include <librealsense2/rsutil.h>
 
 #include "Ravl2/RealSense/RealSenseCamera.hh"
 
@@ -214,7 +217,7 @@ namespace Ravl2::RealSense
     }
   }
 
-  TEST_CASE("RealSense inverse Brown Conrady intrinsics are fitted with a forward model", "[RealSense]")
+  TEST_CASE("RealSense inverse Brown Conrady intrinsics project as librealsense does", "[RealSense]")
   {
     // A D455 colour camera at 1280x720 (frood's unit's coefficients).
     Intrinsics in;
@@ -233,22 +236,23 @@ namespace Ravl2::RealSense
     CHECK(converted->rmsErrorPixels <= converted->maxErrorPixels);
     REQUIRE(toCamera(in));
     CHECK_FALSE(toCamera(in, converted->maxErrorPixels / 2));
-    // librealsense's model maps distorted pixel (u, v) to the ray (x, y, 1); the camera projects the ray back
-    // to (v, u).
-    const std::array<double, 5> c {-0.057, 0.067, -0.0008, 0.0003, -0.022};
+    // Against librealsense's own projection, so the test doesn't depend on how the model's name is read.
+    rs2_intrinsics rs {in.width, in.height, in.cx, in.cy, in.fx, in.fy, RS2_DISTORTION_INVERSE_BROWN_CONRADY, {}};
+    std::copy(in.coefficients.begin(), in.coefficients.end(), std::begin(rs.coeffs));
     double worst = 0;
-    for(double u : {0.0, 100.0, 646.0, 900.0, 1279.0})
-      for(double v : {0.0, 200.0, 367.0, 719.0}) {
-        const double dx = (u - double(in.cx)) / double(in.fx), dy = (v - double(in.cy)) / double(in.fy);
-        const double r2 = dx * dx + dy * dy;
-        const double f = 1 + c[0] * r2 + c[1] * r2 * r2 + c[4] * r2 * r2 * r2;
-        const double x = dx * f + 2 * c[2] * dx * dy + c[3] * (r2 + 2 * dx * dx);
-        const double y = dy * f + 2 * c[3] * dx * dy + c[2] * (r2 + 2 * dy * dy);
+    for(float u : {0.0f, 100.0f, 560.0f, 900.0f, 1279.0f})
+      for(float v : {0.0f, 200.0f, 367.0f, 560.0f, 719.0f}) {
+        const float pixel[2] = {u, v};
+        float point[3] = {};
+        float expected[2] = {};
+        rs2_deproject_pixel_to_point(point, &rs, pixel, 1.0f);
+        rs2_project_point_to_pixel(expected, &rs, point);
+        CHECK(std::hypot(expected[0] - u, expected[1] - v) < 0.01f);
         Vector<double, 2> pix;
-        converted->camera.project(pix, Vector<double, 3>(x, y, 1));
-        worst = std::max(worst, std::hypot(pix[0] - v, pix[1] - u));
+        converted->camera.project(pix, Vector<double, 3>(double(point[0]), double(point[1]), double(point[2])));
+        worst = std::max(worst, std::hypot(pix[0] - double(expected[1]), pix[1] - double(expected[0])));
       }
-    CHECK(worst <= converted->maxErrorPixels + 1e-6);
+    CHECK(worst <= converted->maxErrorPixels + 1e-3);
   }
 
   TEST_CASE("RealSense devices are found by either serial", "[RealSense]")

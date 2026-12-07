@@ -124,8 +124,9 @@ Notes from a D455:
 - **Bandwidth.** Colour, depth and both infrared imagers at 1280x720@30 lose frames below librealsense (its own
   tools do the same); `Options::infraredRight = false` streams the left imager only, and then all streams keep
   30 fps.
-- **Colour calibration.** The D455 colour camera uses "Inverse Brown Conrady"; `convertCamera()` fits OpenCV's
-  forward model to it (about 0.05 px worst case) and reports the error, so `toCamera()` gives a `PinholeCamera4`.
+- **Colour calibration.** The D455 colour camera uses "Inverse Brown Conrady". Despite the name, librealsense
+  applies it as a forward distortion (undistorted to distorted), nearly OpenCV's; `convertCamera()` fits OpenCV's
+  model to it and reports the error (0.01 px worst case with a D455's coefficients), so `toCamera()` gives a `PinholeCamera4`.
 - **Recording depth.** Write depth (`Array<uint16_t, 2>`) and infrared losslessly with `FfmpegMediaWriter` (FFV1
   in .mkv), with the same `timeOrigin` as the colour file; see "Depth and other grey video" in `ReadMe.md`.
 

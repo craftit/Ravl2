@@ -88,9 +88,10 @@ namespace Ravl2::RealSense
 
   //! @brief The intrinsics as a RAVL2 camera at the origin, looking along +z (OpenCV frame: x right, y down).
   //! "None", "Brown Conrady" and models with zero coefficients convert exactly. "Inverse Brown Conrady" (some
-  //! colour cameras, e.g. D455's), which maps distorted points to undistorted ones, is fitted with OpenCV's forward
-  //! model by least squares over the image: for a D455 colour camera to well under a tenth of a pixel; see
-  //! maxErrorPixels. Other models give std::nullopt.
+  //! colour cameras, e.g. D455's) distorts as OpenCV's model does, whatever its name suggests (see
+  //! rs2_project_point_to_pixel()), but for a small difference in the tangential terms; OpenCV's model is fitted to
+  //! it by least squares over the image, to well under a tenth of a pixel for a D455; see maxErrorPixels. Other
+  //! models, and distortion too strong to invert over the image, give std::nullopt.
   [[nodiscard]] std::optional<ConvertedCamera> convertCamera(const Intrinsics &intrinsics);
 
   //! convertCamera()'s camera, or std::nullopt if there is none or a fit is off by more than 'maxErrorPixels'.
