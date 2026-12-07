@@ -248,6 +248,12 @@ sidecar["camera"] = attrs->values();                  // with serials, firmware 
 - **Automatic modes.** `exposure` and `gain` are inactive while `enable_auto_exposure` is on, and `white_balance`
   while `enable_auto_white_balance` is, as with V4L2. librealsense would turn the automatic mode off when they're set;
   here that has to be asked for, so restoring stored settings can't turn it off by accident.
+- **Limits.** `depth.auto_exposure_limit` and `auto_gain_limit` are inactive while their `..._toggle` is off; turn it
+  on to set one. (In librealsense, setting a limit turns its toggle on.)
+- **Idle cameras are slow to set.** When it isn't streaming, a D455 is often busy for a second or two after a set.
+  Reads are tried again until it answers, so `--set` and `--reset` can take a while. While streaming this doesn't happen.
+- **Threads.** Every handle to one camera in a process shares a lock. Another program changing options isn't kept out.
+- **Temperatures** can be read only while the depth sensor streams.
 - **Presets.** Setting `depth.visual_preset` changes other options too. `apply()` sets it first; read the others
   again afterwards, as `onChange()` reports only the preset.
 - **Units** are the device's: depth exposure is in µs, colour exposure in 100 µs.

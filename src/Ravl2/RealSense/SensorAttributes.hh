@@ -10,6 +10,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,13 +38,36 @@ namespace Ravl2::RealSense
   //! @param color True for the colour camera, whose exposure is in 100 us (the depth sensor's is in us).
   [[nodiscard]] nlohmann::json optionSchema(const OptionInfo &option, bool color = false);
 
+  //! @brief Label a D4xx's "Visual Preset" values ("High Accuracy", ...), which librealsense names but doesn't label,
+  //! and end its range at the last one with a name (librealsense gives one too many).
+  void labelD400Presets(OptionInfo &option);
+
+  //! @brief A sensor's option calls, behind an interface so that tests can stand in for a camera.
+  //! Errors are std::runtime_error (as rs2::error is).
+  class SensorOptions
+  {
+  public:
+    virtual ~SensorOptions() = default;
+
+    [[nodiscard]] virtual std::vector<OptionInfo> options() = 0;
+    [[nodiscard]] virtual float get(rs2_option id) = 0;
+    virtual void set(rs2_option id, float value) = 0;
+  };
+
   //! @brief The options of one sensor as Attributes.
-  //! Exposure and gain are inactive while the sensor's auto exposure is on, and white balance while auto white
-  //! balance is. (librealsense itself would turn the automatic mode off when they're set.)
-  //! The handle is thread-safe, can be used while the sensor streams, and keeps the device open.
-  [[nodiscard]] std::shared_ptr<Attributes> makeSensorAttributes(rs2::sensor sensor);
+  //! - Exposure and gain are inactive while the sensor's auto exposure is on, and white balance while auto white
+  //!   balance is. (librealsense itself would turn the automatic mode off when they're set.) The limits of auto exposure
+  //!   and gain are inactive while their toggles are off. (Setting one would turn its toggle on.)
+  //! - An idle D4xx often answers "Device or resource busy" for a second or two after a set, so reads are tried again.
+  //!   If a value that was set still can't be read back, set() returns the value sent, with a warning in the log.
+  //! @param color True for the colour camera (see optionSchema()).
+  //! @param lock Held during each access; null for one of its own.
+  [[nodiscard]] std::shared_ptr<Attributes> makeSensorAttributes(std::shared_ptr<SensorOptions> options, bool color = false,
+                                                                 std::shared_ptr<std::mutex> lock = {});
 
   //! @brief The options of all of a device's sensors, as components, and its identity.
+  //! The handle is thread-safe, can be used while the sensors stream, and keeps the device open. Every handle to one
+  //! device (by serial) in this process shares a lock; other programs using the camera aren't excluded.
   [[nodiscard]] std::shared_ptr<Attributes> makeDeviceAttributes(const rs2::device &device);
 
   //! @brief Open a device for its options only, without streaming from it.

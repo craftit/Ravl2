@@ -518,9 +518,10 @@ namespace Ravl2
           throw AttributeError(AttributeError::Reason::ReadOnly, std::string(name), fmt::format("Attribute '{}' is read-only", name));
         if(auto why = validateAttributeValue(entry->schema, value))
           throw AttributeError(AttributeError::Reason::Invalid, std::string(name), fmt::format("Attribute '{}': {}", name, *why));
-        if(entry->state && !entry->state().value("active", true))
-          throw AttributeError(AttributeError::Reason::Inactive, std::string(name),
-                               fmt::format("Attribute '{}' is inactive (overridden by an automatic mode); turn that off first", name));
+        if(entry->state)
+          if(const json state = entry->state(); !state.value("active", true))
+            throw AttributeError(AttributeError::Reason::Inactive, std::string(name),
+                                 fmt::format("Attribute '{}' is inactive: {}", name, state.value("reason", "an automatic mode is overriding it; turn that off first")));
         json effective = entry->setter ? entry->setter(value) : value;
         {
           std::lock_guard lock(mImpl->mutex);

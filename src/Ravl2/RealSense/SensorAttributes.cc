@@ -4,11 +4,16 @@
 #include "Ravl2/RealSense/SensorAttributes.hh"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <functional>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <string_view>
+#include <thread>
 
 #include <fmt/format.h>
 #include <spdlog/spdlog.h>
@@ -85,14 +90,38 @@ namespace Ravl2::RealSense
       }
     }
 
-    //! The automatic mode that overrides an option while it's on.
-    std::optional<rs2_option> overriddenBy(rs2_option id)
+    //! An option that decides whether another has any effect: it does while 'mode' is on, or off.
+    struct Condition {
+      rs2_option mode;
+      bool activeWhenOn;
+    };
+
+    std::optional<Condition> conditionOf(rs2_option id)
     {
       switch(id) {
         case RS2_OPTION_EXPOSURE:
-        case RS2_OPTION_GAIN: return RS2_OPTION_ENABLE_AUTO_EXPOSURE;
-        case RS2_OPTION_WHITE_BALANCE: return RS2_OPTION_ENABLE_AUTO_WHITE_BALANCE;
+        case RS2_OPTION_GAIN: return Condition {RS2_OPTION_ENABLE_AUTO_EXPOSURE, false};
+        case RS2_OPTION_WHITE_BALANCE: return Condition {RS2_OPTION_ENABLE_AUTO_WHITE_BALANCE, false};
+        case RS2_OPTION_AUTO_EXPOSURE_LIMIT: return Condition {RS2_OPTION_AUTO_EXPOSURE_LIMIT_TOGGLE, true};
+        case RS2_OPTION_AUTO_GAIN_LIMIT: return Condition {RS2_OPTION_AUTO_GAIN_LIMIT_TOGGLE, true};
         default: return std::nullopt;
+      }
+    }
+
+    //! Call 'access', again while the device says it's busy. An idle D4xx does for about a third of the reads just
+    //! after a set, each taking about a second to fail; waiting first doesn't help much.
+    template <typename AccessT>
+    auto retryBusy(AccessT &&access)
+    {
+      constexpr int attempts = 8;
+      for(int i = 1;; ++i) {
+        try {
+          return access();
+        } catch(const std::runtime_error &e) {
+          if(i == attempts || std::string_view(e.what()).find("busy") == std::string_view::npos)
+            throw;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
       }
     }
 
@@ -113,7 +142,7 @@ namespace Ravl2::RealSense
       const auto &r = info.range;
       if(r.step > 0 && isWhole(r.min) && isWhole(r.max) && isWhole(r.step) && (r.max - r.min) / r.step < 64)
         for(float v = r.min; v <= r.max; v += r.step)
-          if(const char *label = sensor.get_option_value_description(id, v))
+          if(const std::string label = textOr(sensor.get_option_value_description(id, v)); !label.empty())
             info.labels.emplace_back(v, label);
       return info;
     }
@@ -135,7 +164,65 @@ namespace Ravl2::RealSense
         return "motion";
       return toAttributeName(name);
     }
+
+    class LibrealsenseOptions : public SensorOptions
+    {
+    public:
+      LibrealsenseOptions(rs2::sensor sensor, bool d400)
+          : mSensor(std::move(sensor)),
+            mD400(d400)
+      {}
+
+      std::vector<OptionInfo> options() override
+      {
+        std::vector<OptionInfo> list;
+        for(const rs2_option id : mSensor.get_supported_options()) {
+          try {
+            OptionInfo info = retryBusy([&] { return describeOption(mSensor, id); });
+            if(id == RS2_OPTION_VISUAL_PRESET && mD400 && info.labels.empty())
+              labelD400Presets(info);
+            list.push_back(std::move(info));
+          } catch(const rs2::error &e) {
+            // One that has no plain value (a region of interest), or that this device can't describe now.
+            SPDLOG_DEBUG("RealSense {}: option {} left out: {}", sensorName(mSensor), rs2_option_to_string(id), e.what());
+          }
+        }
+        return list;
+      }
+
+      float get(rs2_option id) override { return mSensor.get_option(id); }
+      void set(rs2_option id, float value) override { mSensor.set_option(id, value); }
+
+    private:
+      rs2::sensor mSensor;
+      bool mD400;
+    };
+
+    //! The lock for a device, shared by every handle to it in this process.
+    std::shared_ptr<std::mutex> lockFor(const std::string &serial)
+    {
+      static std::mutex mutex;
+      static std::map<std::string, std::weak_ptr<std::mutex>> locks;
+      if(serial.empty())
+        return std::make_shared<std::mutex>();
+      std::lock_guard guard(mutex);
+      auto lock = locks[serial].lock();
+      if(!lock) {
+        lock = std::make_shared<std::mutex>();
+        locks[serial] = lock;
+      }
+      return lock;
+    }
   }// namespace
+
+  void labelD400Presets(OptionInfo &option)
+  {
+    option.labels.clear();
+    for(int v = int(option.range.min); v <= int(option.range.max) && v < int(RS2_RS400_VISUAL_PRESET_COUNT); ++v)
+      option.labels.emplace_back(float(v), textOr(rs2_rs400_visual_preset_to_string(rs2_rs400_visual_preset(v))));
+    if(!option.labels.empty())
+      option.range.max = option.labels.back().first;
+  }
 
   nlohmann::json optionSchema(const OptionInfo &option, bool color)
   {
@@ -168,8 +255,8 @@ namespace Ravl2::RealSense
           f["x-step"] = toJson(f, r.step);
       }
       f["default"] = toJson(f, r.def);
-      if(overriddenBy(option.id))
-        f["x-volatile"] = true;// The automatic mode changes it
+      if(conditionOf(option.id))
+        f["x-volatile"] = true;// The mode changes it
     }
     if(const int order = orderOf(option.id); order != 0)
       f["x-order"] = order;
@@ -178,63 +265,84 @@ namespace Ravl2::RealSense
     return f;
   }
 
-  std::shared_ptr<Attributes> makeSensorAttributes(rs2::sensor sensor)
+  std::shared_ptr<Attributes> makeSensorAttributes(std::shared_ptr<SensorOptions> options, bool color, std::shared_ptr<std::mutex> lock)
   {
+    if(!lock)
+      lock = std::make_shared<std::mutex>();
     auto attributes = std::make_shared<AttributeSet>();
-    auto mutex = std::make_shared<std::mutex>();// One option at a time on this sensor
-    const bool color = componentName(sensor) == "color";
+    std::vector<OptionInfo> list;
+    {
+      std::lock_guard guard(*lock);
+      list = options->options();
+    }
+    std::map<rs2_option, std::string> modes;// Names, for messages
+    for(const OptionInfo &info : list)
+      modes.emplace(info.id, toAttributeName(info.name));
+
     std::set<std::string> names;
-    for(const rs2_option id : sensor.get_supported_options()) {
-      json schema;
-      std::string name;
-      rs2::option_range range {};
-      try {
-        const OptionInfo info = describeOption(sensor, id);
-        range = info.range;
-        schema = optionSchema(info, color);
-        name = toAttributeName(info.name);
-      } catch(const rs2::error &e) {
-        // One that has no plain value (a region of interest), or that this device can't describe now.
-        SPDLOG_DEBUG("RealSense {}: option {} left out: {}", sensorName(sensor), rs2_option_to_string(id), e.what());
-        continue;
-      }
+    for(const OptionInfo &info : list) {
+      const rs2_option id = info.id;
+      const json schema = optionSchema(info, color);
+      const std::string name = toAttributeName(info.name);
       if(name.empty() || !names.insert(name).second)
         continue;
 
-      auto getter = [sensor, mutex, id, schema, name]() -> json {
+      auto getter = [options, lock, id, schema, name]() -> json {
         try {
-          std::lock_guard lock(*mutex);
-          return toJson(schema, sensor.get_option(id));
-        } catch(const rs2::error &e) {
+          std::lock_guard guard(*lock);
+          return toJson(schema, retryBusy([&] { return options->get(id); }));
+        } catch(const std::runtime_error &e) {
           throw AttributeError(AttributeError::Reason::Refused, name, fmt::format("RealSense option '{}' couldn't be read: {}", name, e.what()));
         }
       };
-      AttributeSet::SetterT setter;
-      if(!schema.value("readOnly", false))
-        setter = [sensor, mutex, id, schema, name, range](const json &value) -> json {
-          const float raw = toStep(value.is_boolean() ? (value.get<bool>() ? 1.0f : 0.0f) : value.get<float>(), range);
+
+      // Why the option has no effect now, or nothing if it has. Call with the lock held.
+      std::function<std::optional<std::string>()> inactive;
+      if(const auto condition = conditionOf(id); condition && modes.contains(condition->mode))
+        inactive = [options, condition = *condition, mode = modes.at(condition->mode), name]() -> std::optional<std::string> {
           try {
-            std::lock_guard lock(*mutex);
+            const bool on = retryBusy([&] { return options->get(condition.mode); }) != 0.0f;
+            if(on == condition.activeWhenOn)
+              return std::nullopt;
+            return fmt::format("{} is {}", mode, on ? "on" : "off");
+          } catch(const std::runtime_error &e) {
+            throw AttributeError(AttributeError::Reason::Refused, name, fmt::format("RealSense option '{}': couldn't read {}: {}", name, mode, e.what()));
+          }
+        };
+
+      AttributeSet::SetterT setter;
+      if(!info.readOnly)
+        setter = [options, lock, id, schema, name, range = info.range, inactive](const json &value) -> json {
+          const float raw = toStep(value.is_boolean() ? (value.get<bool>() ? 1.0f : 0.0f) : value.get<float>(), range);
+          std::lock_guard guard(*lock);
+          // Checked again with the lock held: another thread may have changed the mode since set() did.
+          if(inactive)
+            if(const auto why = inactive())
+              throw AttributeError(AttributeError::Reason::Inactive, name, fmt::format("RealSense option '{}' is inactive: {}", name, *why));
+          auto read = [&] { return toJson(schema, retryBusy([&] { return options->get(id); })); };
+          try {
             // With a fractional step, float rounding makes librealsense refuse values that are on one, even the
             // default (depth units of 0.001): don't ask for what's already so.
-            if(isWhole(range.step) || toJson(schema, sensor.get_option(id)) != toJson(schema, raw))
-              sensor.set_option(id, raw);
-            return toJson(schema, sensor.get_option(id));
-          } catch(const rs2::error &e) {
+            if(isWhole(range.step) || read() != toJson(schema, raw))
+              retryBusy([&] { options->set(id, raw); });
+          } catch(const std::runtime_error &e) {
             throw AttributeError(AttributeError::Reason::Refused, name,
                                  fmt::format("RealSense option '{}' = {}: the device refused it: {}", name, value.dump(), e.what()));
           }
+          try {
+            return read();
+          } catch(const std::runtime_error &e) {
+            SPDLOG_WARN("RealSense option '{}' was set to {}, but couldn't be read back: {}", name, toJson(schema, raw).dump(), e.what());
+            return toJson(schema, raw);
+          }
         };
       AttributeSet::StateT state;
-      if(const auto mode = overriddenBy(id); mode && sensor.supports(*mode))
-        state = [sensor, mutex, mode = *mode, name]() -> json {
-          try {
-            std::lock_guard lock(*mutex);
-            return {{"active", sensor.get_option(mode) == 0.0f}};
-          } catch(const rs2::error &e) {
-            throw AttributeError(AttributeError::Reason::Refused, name,
-                                 fmt::format("RealSense option '{}': couldn't read {}: {}", name, rs2_option_to_string(mode), e.what()));
-          }
+      if(inactive)
+        state = [lock, inactive]() -> json {
+          std::lock_guard guard(*lock);
+          if(const auto why = inactive())
+            return {{"active", false}, {"reason", *why}};
+          return {{"active", true}};
         };
       attributes->add(name, schema, std::move(getter), std::move(setter), std::move(state));
     }
@@ -257,6 +365,9 @@ namespace Ravl2::RealSense
     identity("usb_type", RS2_CAMERA_INFO_USB_TYPE_DESCRIPTOR);
     identity("physical_port", RS2_CAMERA_INFO_PHYSICAL_PORT);
 
+    auto info = [&device](rs2_camera_info field) { return device.supports(field) ? std::string(device.get_info(field)) : std::string(); };
+    const auto lock = lockFor(info(RS2_CAMERA_INFO_SERIAL_NUMBER));
+    const bool d400 = info(RS2_CAMERA_INFO_PRODUCT_LINE) == "D400";
     std::set<std::string> names;
     for(const rs2::sensor &sensor : device.query_sensors()) {
       const std::string name = componentName(sensor);
@@ -264,7 +375,7 @@ namespace Ravl2::RealSense
         SPDLOG_WARN("RealSense: options of sensor '{}' left out, as another is also '{}'", sensorName(sensor), name);
         continue;
       }
-      attributes->addComponent(name, makeSensorAttributes(sensor));
+      attributes->addComponent(name, makeSensorAttributes(std::make_shared<LibrealsenseOptions>(sensor, d400), name == "color", lock));
     }
     return attributes;
   }

@@ -246,8 +246,11 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
 - [ ] **Chroma positions:** 4:2:0 conversions don't take account of where a video's chroma samples are (usually
   in line with the left of each pair of luma pixels, where JPEG's are between them), so colour, not brightness, can be
   half a pixel off.
-- [ ] **RealSense options on a D455** (`RealSense/SensorAttributes.hh`, not yet run on a device): the list, menus and
-  units; setting exposure, gain and laser power while streaming; `settings()` then `apply()` giving the same state.
+- [ ] **RealSense options on a D455** (`RealSense/SensorAttributes.hh`): run on frood at `9fef0d6` (librealsense 2.59.1).
+  Setting while streaming, menus, serials and colour exposure in 100 us were right. Fixed since, to be run again there:
+  reads failing as busy on an idle camera, which stopped `reset()` and `apply()`; the automatic limits' toggles left on by
+  `apply()` and `reset()`; presets without labels; log lines in `cameraControls --json`; two handles to one camera not
+  excluding each other. Not confirmed: that depth exposure is in us.
 - [ ] `PinholeCamera0::fromFrameOrigin` uses size - 1 for the focal length where `fromFrame` uses size.
 - [ ] **D455 follow-ups** from frood:
   - *(Confirmed on frood, 1d86752)* `Camera::open` with the USB (ASIC) serial works; `asicSerial` is the USB

@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <cmath>
 #include <iterator>
+#include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <thread>
@@ -350,6 +352,131 @@ namespace Ravl2::RealSense
     emitter.labels.pop_back();
     CHECK(optionSchema(emitter)["maximum"] == 2);
     CHECK_FALSE(optionSchema(emitter).contains("oneOf"));
+
+    // A D455's presets: values 0..7 without labels, the last of them not a preset.
+    OptionInfo preset;
+    preset.id = RS2_OPTION_VISUAL_PRESET;
+    preset.name = "Visual Preset";
+    preset.range = {0, float(RS2_RS400_VISUAL_PRESET_COUNT), 0, 1};
+    labelD400Presets(preset);
+    CHECK(optionSchema(preset)["oneOf"].size() == std::size_t(RS2_RS400_VISUAL_PRESET_COUNT));
+    CHECK(parseAttributeValue("visual_preset", optionSchema(preset), "high accuracy") == int(RS2_RS400_VISUAL_PRESET_HIGH_ACCURACY));
+  }
+
+  namespace
+  {
+    //! An idle D455's depth sensor as frood's behaves: reads after a set fail as busy for a while, setting a limit turns
+    //! its toggle on, and turning the toggle off puts the limit back to the maximum.
+    struct FakeDepthSensor : SensorOptions {
+      std::map<rs2_option, float> values {{RS2_OPTION_LASER_POWER, 150.0f}, {RS2_OPTION_AUTO_EXPOSURE_LIMIT, 200000.0f},
+                                          {RS2_OPTION_AUTO_EXPOSURE_LIMIT_TOGGLE, 0.0f}};
+      int busyReads = 0;//!< How many reads fail after each set
+      int failuresLeft = 0;
+      std::string setError;
+
+      std::vector<OptionInfo> options() override
+      {
+        return {{RS2_OPTION_LASER_POWER, "Laser Power", "", {0, 360, 150, 30}, false, {}},
+                {RS2_OPTION_AUTO_EXPOSURE_LIMIT, "Auto Exposure Limit", "", {1, 200000, 8500, 1}, false, {}},
+                {RS2_OPTION_AUTO_EXPOSURE_LIMIT_TOGGLE, "Auto Exposure Limit Toggle", "", {0, 1, 0, 1}, false, {}}};
+      }
+      float get(rs2_option id) override
+      {
+        if(failuresLeft > 0) {
+          --failuresLeft;
+          throw std::runtime_error("get_xu(id=) failed! Last Error: Device or resource busy");
+        }
+        return values.at(id);
+      }
+      void set(rs2_option id, float value) override
+      {
+        if(!setError.empty())
+          throw std::runtime_error(setError);
+        values[id] = value;
+        if(id == RS2_OPTION_AUTO_EXPOSURE_LIMIT)
+          values[RS2_OPTION_AUTO_EXPOSURE_LIMIT_TOGGLE] = 1.0f;
+        if(id == RS2_OPTION_AUTO_EXPOSURE_LIMIT_TOGGLE && value == 0.0f)
+          values[RS2_OPTION_AUTO_EXPOSURE_LIMIT] = 200000.0f;
+        failuresLeft = busyReads;
+      }
+    };
+  }// namespace
+
+  TEST_CASE("RealSense options on a busy device", "[RealSense]")
+  {
+    auto sensor = std::make_shared<FakeDepthSensor>();
+    auto attrs = makeSensorAttributes(sensor);
+    sensor->busyReads = 3;
+    CHECK(attrs->set("laser_power", 90) == 90);
+    attrs->reset();
+    CHECK(sensor->values[RS2_OPTION_LASER_POWER] == 150.0f);
+
+    // Set, but never read back: the value sent, not an error.
+    sensor->busyReads = 1000;
+    CHECK(attrs->set("laser_power", 60) == 60);
+    sensor->failuresLeft = 0;
+    CHECK(attrs->get("laser_power") == 60);
+
+    // Really refused.
+    sensor->setError = "set_xu(...) failed! Permission denied";
+    try {
+      attrs->set("laser_power", 120);
+      FAIL("a refused value was accepted");
+    } catch(const AttributeError &e) {
+      CHECK(e.reason() == AttributeError::Reason::Refused);
+      CHECK(std::string(e.what()).find("Permission denied") != std::string::npos);
+    }
+  }
+
+  TEST_CASE("RealSense automatic limits are restored with their toggles", "[RealSense]")
+  {
+    auto sensor = std::make_shared<FakeDepthSensor>();
+    auto attrs = makeSensorAttributes(sensor);
+    const auto off = attrs->settings();
+    CHECK_FALSE(off.contains("auto_exposure_limit"));
+    try {
+      attrs->set("auto_exposure_limit", 5000);
+      FAIL("a limit was set with its toggle off");
+    } catch(const AttributeError &e) {
+      CHECK(e.reason() == AttributeError::Reason::Inactive);
+      CHECK(std::string(e.what()).find("auto_exposure_limit_toggle is off") != std::string::npos);
+    }
+
+    attrs->apply({{"auto_exposure_limit", 5000}, {"auto_exposure_limit_toggle", true}});
+    CHECK(sensor->values[RS2_OPTION_AUTO_EXPOSURE_LIMIT] == 5000.0f);
+    const auto on = attrs->settings();
+
+    attrs->apply(off);
+    CHECK(attrs->settings() == off);
+    CHECK(sensor->values[RS2_OPTION_AUTO_EXPOSURE_LIMIT_TOGGLE] == 0.0f);
+    attrs->apply(on);
+    CHECK(attrs->settings() == on);
+    CHECK(sensor->values[RS2_OPTION_AUTO_EXPOSURE_LIMIT] == 5000.0f);
+    attrs->reset();
+    CHECK(sensor->values[RS2_OPTION_AUTO_EXPOSURE_LIMIT_TOGGLE] == 0.0f);
+    attrs->reset();// and stays off
+    CHECK(attrs->settings() == off);
+  }
+
+  TEST_CASE("Two handles to a RealSense can be used from two threads", "[RealSense]")
+  {
+    // Two handles made from one software device, used from several threads.
+    rs2::software_device device;
+    device.register_info(RS2_CAMERA_INFO_SERIAL_NUMBER, "444");
+    auto depth = device.add_sensor("Stereo Module");
+    depth.add_option(RS2_OPTION_EXPOSURE, {1, 165000, 8500, 1});
+    depth.add_option(RS2_OPTION_LASER_POWER, {0, 360, 150, 30});
+    std::atomic<int> wrong = 0;
+    {
+      std::vector<std::jthread> threads;
+      for(const char *name : {"depth.exposure", "depth.laser_power"})
+        threads.emplace_back([&wrong, name, attrs = makeDeviceAttributes(device)] {
+          for(int i = 1; i <= 200; ++i)
+            if(attrs->set(name, 30 * (i % 10 + 1)) != 30 * (i % 10 + 1))
+              ++wrong;
+        });
+    }
+    CHECK(wrong == 0);
   }
 
   TEST_CASE("A RealSense recording's options can be read", "[RealSense]")

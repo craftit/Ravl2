@@ -19,6 +19,8 @@
 
 #include <CLI/CLI.hpp>
 #include <fmt/format.h>
+#include <spdlog/sinks/stdout_color_sinks.h>
+#include <spdlog/spdlog.h>
 
 #include "Ravl2/EntryPnt.hh"
 #include "Ravl2/IO/Attributes.hh"
@@ -45,6 +47,7 @@ int RAVL2_MAIN(int argc, char **argv)
   std::string realSense;
   auto *realSenseOption = app.add_option("--realsense", realSense, "A RealSense by serial (librealsense's or the USB one), or the first if none is given")->expected(0, 1);
 #endif
+  spdlog::set_default_logger(spdlog::stderr_color_mt("cameraControls"));// So --json prints only json on stdout
   CLI11_PARSE(app, argc, argv);
 
   try {

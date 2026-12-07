@@ -92,7 +92,8 @@ namespace Ravl2
   //!
   //! @par Thread safety
   //! Every method is thread-safe, and may be called while the stream it belongs to is being read or written
-  //! from another thread (a UI changing exposure during a recording).
+  //! from another thread (a UI changing exposure during a recording). apply(), reset(), values() and settings() make
+  //! several accesses, so another thread's changes can come between them.
   class Attributes
   {
   public:
@@ -142,7 +143,8 @@ namespace Ravl2
     virtual nlohmann::json reset();
 
     //! @brief The dynamic state of an attribute, for a UI or a check before set():
-    //! {"active": bool} (false while an auto mode overrides it), and anything else the owner reports.
+    //! {"active": bool} (false while an auto mode overrides it), "reason" (why it's inactive, e.g.
+    //! "enable_auto_exposure is on") if the owner says, and anything else it reports.
     //! The default is {"active": true}. @throws AttributeError (Unknown)
     [[nodiscard]] virtual nlohmann::json state(std::string_view name) const;
 
