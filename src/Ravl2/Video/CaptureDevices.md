@@ -252,6 +252,8 @@ sidecar["camera"] = attrs->values();                  // with serials, firmware 
   on to set one. (In librealsense, setting a limit turns its toggle on.)
 - **Idle cameras are slow to set.** When it isn't streaming, a D455 is often busy for a second or two after a set.
   Reads are tried again until it answers, so `--set` and `--reset` can take a while. While streaming this doesn't happen.
+- **While streaming** a few options can't be changed (`depth.auto_exposure_mode`). Options that already have the value
+  asked for aren't sent, so `apply()` of stored settings works unless one of those has to change.
 - **Threads.** Every handle to one camera in a process shares a lock. Another program changing options isn't kept out.
 - **Temperatures** can be read only while the depth sensor streams.
 - **Presets.** Setting `depth.visual_preset` changes other options too. `apply()` sets it first; read the others

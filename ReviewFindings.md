@@ -249,8 +249,9 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
 - [x] **RealSense options on a D455** (`RealSense/SensorAttributes.hh`): checked on frood up to `7747716` (librealsense
   2.59.1, firmware 5.17.3.10). **Don't try presets 6 or 7:** the USB controller failed soon after they were set through
   librealsense (see `Video/CaptureDevices.md`).
-- [ ] **RealSense advanced mode parameters** (the attribute `advanced_mode`): not yet run on a device. Store `settings()`,
-  set a preset (0 to 5 only), `apply()` them from another process, and compare `serialize_json()`.
+- [ ] **RealSense `apply()` while streaming:** on a D455 at `b754640` it stopped at `auto_exposure_mode`, which can't be
+  set then, though it wasn't changing. Options that already have the value are no longer sent; to be run again on the
+  camera. `advanced_mode` worked there: idle, stored settings undid a preset set by another process.
 - [ ] `PinholeCamera0::fromFrameOrigin` uses size - 1 for the focal length where `fromFrame` uses size.
 - [ ] **D455 follow-ups** from frood:
   - *(Confirmed on frood, 1d86752)* `Camera::open` with the USB (ASIC) serial works; `asicSerial` is the USB

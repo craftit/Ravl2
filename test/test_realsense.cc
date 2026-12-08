@@ -445,6 +445,39 @@ namespace Ravl2::RealSense
     }
   }
 
+  TEST_CASE("RealSense options that already have the value aren't sent", "[RealSense]")
+  {
+    // A streaming D455 refuses to set auto_exposure_mode, even to the value it has.
+    struct StreamingSensor : SensorOptions {
+      std::map<rs2_option, float> values {{RS2_OPTION_AUTO_EXPOSURE_MODE, 0.0f}, {RS2_OPTION_LASER_POWER, 150.0f}, {RS2_OPTION_VISUAL_PRESET, 3.0f}};
+      std::vector<rs2_option> sent;
+
+      std::vector<OptionInfo> options() override
+      {
+        return {{RS2_OPTION_AUTO_EXPOSURE_MODE, "Auto Exposure Mode", "", {0, 1, 0, 1}, false, {}},
+                {RS2_OPTION_LASER_POWER, "Laser Power", "", {0, 360, 150, 30}, false, {}},
+                {RS2_OPTION_VISUAL_PRESET, "Visual Preset", "", {0, 5, 0, 1}, false, {}}};
+      }
+      float get(rs2_option id) override { return values.at(id); }
+      void set(rs2_option id, float value) override
+      {
+        if(id == RS2_OPTION_AUTO_EXPOSURE_MODE)
+          throw std::runtime_error("setting this option during streaming is not allowed!");
+        sent.push_back(id);
+        values[id] = value;
+      }
+    };
+    auto sensor = std::make_shared<StreamingSensor>();
+    auto attrs = makeSensorAttributes(sensor);
+    auto settings = attrs->settings();
+    settings["laser_power"] = 90;
+    attrs->apply(settings);
+    // The preset is sent though it's the same, as what it set may have been changed since.
+    CHECK(sensor->sent == std::vector<rs2_option> {RS2_OPTION_VISUAL_PRESET, RS2_OPTION_LASER_POWER});
+    CHECK(attrs->settings() == settings);
+    CHECK_THROWS_AS(attrs->set("auto_exposure_mode", true), AttributeError);// A real change is still refused
+  }
+
   TEST_CASE("RealSense automatic limits are restored with their toggles", "[RealSense]")
   {
     auto sensor = std::make_shared<FakeDepthSensor>();

@@ -335,11 +335,20 @@ namespace Ravl2::RealSense
             if(const auto why = inactive())
               throw AttributeError(AttributeError::Reason::Inactive, name, fmt::format("RealSense option '{}' is inactive: {}", name, *why));
           auto read = [&] { return toJson(schema, retryBusy([&] { return options->get(id); })); };
+          // Don't ask for what's already so. Some options can't be set while streaming (auto_exposure_mode), which would
+          // stop apply() of settings that change nothing, and with a fractional step float rounding makes librealsense
+          // refuse values that are on one, even the default (depth units of 0.001). A preset is always sent, as what it
+          // set may have been changed since.
+          if(id != RS2_OPTION_VISUAL_PRESET) {
+            try {
+              if(json now = read(); now == toJson(schema, raw))
+                return now;
+            } catch(const std::runtime_error &e) {
+              SPDLOG_DEBUG("RealSense option '{}' couldn't be read before setting it: {}", name, e.what());
+            }
+          }
           try {
-            // With a fractional step, float rounding makes librealsense refuse values that are on one, even the
-            // default (depth units of 0.001): don't ask for what's already so.
-            if(isWhole(range.step) || read() != toJson(schema, raw))
-              retryBusy([&] { options->set(id, raw); });
+            retryBusy([&] { options->set(id, raw); });
           } catch(const std::runtime_error &e) {
             throw AttributeError(AttributeError::Reason::Refused, name,
                                  fmt::format("RealSense option '{}' = {}: the device refused it: {}", name, value.dump(), e.what()));
