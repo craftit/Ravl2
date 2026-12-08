@@ -777,7 +777,11 @@ namespace Ravl2
         line += fmt::format(" ({})", unit->get<std::string>());
       if(!isWriteOnly(fragment)) {
         try {
-          line += " = " + attributes.get(name).dump();
+          const json value = attributes.get(name);
+          if(value.is_object() && value.size() > 4)
+            line += fmt::format(" = {{{} values}}", value.size());// Too long for a line
+          else
+            line += " = " + value.dump();
         } catch(const std::exception &) {
           line += " = ?";
         }

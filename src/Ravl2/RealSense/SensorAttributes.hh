@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -66,7 +67,16 @@ namespace Ravl2::RealSense
   [[nodiscard]] std::shared_ptr<Attributes> makeSensorAttributes(std::shared_ptr<SensorOptions> options, bool color = false,
                                                                  std::shared_ptr<std::mutex> lock = {});
 
-  //! @brief The options of all of a device's sensors, as components, and its identity.
+  //! @brief Add a D4xx's advanced mode parameters, as the attribute "advanced_mode".
+  //! A visual preset changes these as well as options, and they outlast the program. With them, settings() and apply() can
+  //! put back what a preset changed. The value is librealsense's own json object. Busy reads are tried again, as for options.
+  //! @param read Returns the parameters as json text (rs400::advanced_mode::serialize_json()).
+  //! @param write Sets them (load_json()).
+  //! @param lock Held during each access; null for one of its own.
+  void addAdvancedMode(AttributeSet &attributes, std::function<std::string()> read, std::function<void(const std::string &)> write,
+                       std::shared_ptr<std::mutex> lock = {});
+
+  //! @brief The options of all of a device's sensors, as components, its identity, and a D4xx's advanced mode parameters.
   //! The handle is thread-safe, can be used while the sensors stream, and keeps the device open. Every handle to one
   //! device (by serial) in this process shares a lock; other programs using the camera aren't excluded.
   [[nodiscard]] std::shared_ptr<Attributes> makeDeviceAttributes(const rs2::device &device);

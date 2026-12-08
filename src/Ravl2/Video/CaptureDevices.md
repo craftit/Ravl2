@@ -259,6 +259,11 @@ sidecar["camera"] = attrs->values();                  // with serials, firmware 
   Density) can be set. **Don't set 6 or 7 through librealsense either:** a D455 (firmware 5.17.3.10) refused 6, and
   after 7 it stopped answering and its USB controller failed, which took every device on it down. 7 isn't proven to be
   the cause.
+- **Going back from a preset.** A preset also changes depth parameters that aren't options (librealsense's "advanced
+  mode"). They stay changed after the program ends, when `visual_preset` reads 0 (Custom) again, and **`reset()` doesn't
+  undo them**. They are the attribute `advanced_mode`, a json object, so store `settings()` before setting a preset and
+  `apply()` it afterwards. `values()` has them too, so a recording's sidecar says what they were. They're only there if
+  the camera has advanced mode on (the D455 tried did); RAVL2 doesn't switch it.
 - **Reset** leaves `thermal_compensation`, `error_polling_enabled` and `sequence_name` alone, as librealsense's
   defaults for them aren't how a D455 starts.
 - **Units** are the device's: depth exposure is in µs, colour exposure in 100 µs.

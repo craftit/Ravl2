@@ -475,6 +475,66 @@ namespace Ravl2::RealSense
     CHECK(attrs->settings() == off);
   }
 
+  TEST_CASE("RealSense advanced mode parameters restore what a preset changed", "[RealSense]")
+  {
+    // As a D455: a preset changes parameters and the laser power; loading parameters sets the laser power in them too.
+    nlohmann::json parameters = {{"param-lambdaad", "751"}, {"param-medianthreshold", "796"}, {"controls-laserpower", "150"}};
+    int preset = 0;
+    int writes = 0;
+    int busy = 0;
+    std::vector<std::string> order;
+    AttributeSet attrs;
+    attrs.add("visual_preset", optionSchema({RS2_OPTION_VISUAL_PRESET, "Visual Preset", "", {0, 5, 0, 1}, false, {}}), [&]() -> nlohmann::json { return preset; },
+              [&](const nlohmann::json &v) -> nlohmann::json {
+                order.emplace_back("preset");
+                preset = v.get<int>();
+                if(preset != 0)
+                  parameters = {{"param-lambdaad", "618"}, {"param-medianthreshold", "0"}, {"controls-laserpower", "360"}};
+                return v;
+              });
+    attrs.add("laser_power", optionSchema({RS2_OPTION_LASER_POWER, "Laser Power", "", {0, 360, 150, 30}, false, {}}),
+              [&]() -> nlohmann::json { return std::stoi(parameters["controls-laserpower"].get<std::string>()); },
+              [&](const nlohmann::json &v) -> nlohmann::json {
+                order.emplace_back("laser");
+                parameters["controls-laserpower"] = std::to_string(v.get<int>());
+                return v;
+              });
+    addAdvancedMode(
+      attrs,
+      [&]() {
+        if(busy > 0) {
+          --busy;
+          throw std::runtime_error("get_xu(id=) failed! Last Error: Device or resource busy");
+        }
+        return parameters.dump();
+      },
+      [&](const std::string &text) {
+        order.emplace_back("advanced");
+        ++writes;
+        parameters = nlohmann::json::parse(text);
+        busy = 2;
+      });
+
+    const nlohmann::json start = attrs.settings();
+    const nlohmann::json startParameters = parameters;
+    CHECK(start["advanced_mode"] == parameters);
+    attrs.set("visual_preset", 3);
+    CHECK(attrs.settings() != start);
+    preset = 0;// As another process sees it
+    order.clear();
+    attrs.apply(start);
+    CHECK(order == std::vector<std::string> {"preset", "advanced", "laser"});
+    CHECK(parameters == startParameters);
+    CHECK(attrs.settings() == start);
+
+    // Nothing is sent if they're already so, and only an object is accepted.
+    CHECK(writes == 1);
+    attrs.apply(start);
+    CHECK(writes == 1);
+    CHECK_THROWS_AS(attrs.set("advanced_mode", "text"), AttributeError);
+    CHECK(writes == 1);
+  }
+
   TEST_CASE("Two handles to a RealSense can be used from two threads", "[RealSense]")
   {
     // Two handles made from one software device, used from several threads.

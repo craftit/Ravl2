@@ -16,6 +16,7 @@
 #include <thread>
 
 #include <fmt/format.h>
+#include <librealsense2/rs_advanced_mode.hpp>
 #include <spdlog/spdlog.h>
 
 namespace Ravl2::RealSense
@@ -71,12 +72,16 @@ namespace Ravl2::RealSense
       }
     }
 
+    //! When apply() sets the advanced mode parameters: after the preset, which changes them, and before the options, as
+    //! they include some of those (exposure, laser power).
+    constexpr int advancedModeOrder = -2;
+
     //! When apply() sets an option: presets change other options, so they go first, then modes, then the values the
     //! modes override. HDR is switched on once its sequence is set up.
     int orderOf(rs2_option id)
     {
       switch(id) {
-        case RS2_OPTION_VISUAL_PRESET: return -2;
+        case RS2_OPTION_VISUAL_PRESET: return -3;// advancedModeOrder comes next
         case RS2_OPTION_ENABLE_AUTO_EXPOSURE:
         case RS2_OPTION_ENABLE_AUTO_WHITE_BALANCE:
         case RS2_OPTION_AUTO_EXPOSURE_PRIORITY:
@@ -359,6 +364,49 @@ namespace Ravl2::RealSense
     return attributes;
   }
 
+  void addAdvancedMode(AttributeSet &attributes, std::function<std::string()> read, std::function<void(const std::string &)> write, std::shared_ptr<std::mutex> lock)
+  {
+    const std::string name = "advanced_mode";
+    if(!lock)
+      lock = std::make_shared<std::mutex>();
+    const json schema = {{"type", "object"},
+                         {"title", "Advanced Mode Parameters"},
+                         {"description", "The stereo matching and other parameters that a visual preset changes, as librealsense's json"},
+                         {"x-order", advancedModeOrder},
+                         {"x-volatile", true}};// Presets and automatic modes change them
+    // Call with the lock held.
+    auto readNow = [read = std::move(read)]() { return json::parse(retryBusy(read)); };
+    auto getter = [readNow, lock, name]() -> json {
+      try {
+        std::lock_guard guard(*lock);
+        return readNow();
+      } catch(const std::exception &e) {
+        throw AttributeError(AttributeError::Reason::Refused, name, fmt::format("RealSense advanced mode parameters couldn't be read: {}", e.what()));
+      }
+    };
+    auto setter = [readNow, write = std::move(write), lock, name](const json &value) -> json {
+      std::lock_guard guard(*lock);
+      try {
+        if(json now = readNow(); now == value)
+          return now;// Nothing to change: there are many parameters to send
+      } catch(const std::exception &e) {
+        SPDLOG_DEBUG("RealSense advanced mode parameters couldn't be read before setting them: {}", e.what());
+      }
+      try {
+        retryBusy([&] { write(value.dump()); });
+      } catch(const std::exception &e) {
+        throw AttributeError(AttributeError::Reason::Refused, name, fmt::format("RealSense advanced mode parameters: the device refused them, and some may have been set: {}", e.what()));
+      }
+      try {
+        return readNow();
+      } catch(const std::exception &e) {
+        SPDLOG_WARN("RealSense advanced mode parameters were set, but couldn't be read back: {}", e.what());
+        return value;
+      }
+    };
+    attributes.add(name, schema, std::move(getter), std::move(setter));
+  }
+
   std::shared_ptr<Attributes> makeDeviceAttributes(const rs2::device &device)
   {
     auto attributes = std::make_shared<AttributeSet>();
@@ -386,6 +434,20 @@ namespace Ravl2::RealSense
         continue;
       }
       attributes->addComponent(name, makeSensorAttributes(std::make_shared<LibrealsenseOptions>(sensor, d400), name == "color", lock));
+    }
+
+    // Advanced mode is never switched on or off here, as that restarts the camera.
+    try {
+      if(!device.is<rs2::playback>() && device.is<rs400::advanced_mode>()) {
+        const rs400::advanced_mode advanced(device);
+        std::unique_lock guard(*lock);
+        const bool enabled = retryBusy([&] { return advanced.is_enabled(); });
+        guard.unlock();
+        if(enabled)
+          addAdvancedMode(*attributes, [advanced] { return advanced.serialize_json(); }, [advanced](const std::string &text) { advanced.load_json(text); }, lock);
+      }
+    } catch(const rs2::error &e) {
+      SPDLOG_WARN("RealSense: advanced mode parameters left out: {}", e.what());
     }
     return attributes;
   }

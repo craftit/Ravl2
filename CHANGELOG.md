@@ -418,7 +418,8 @@ may have relied on or worked around: check code that uses them.
   `fit()` as the fixed quad's part is worked out once.
 - RealSense sensor options (exposure, gain, laser power, presets, temperatures, ...) and identity as attributes:
   `RealSense::Camera::attributes()`, `Options::settings`, and `openDeviceAttributes()` without streaming
-  (`Ravl2/RealSense/SensorAttributes.hh`). `cameraControls --realsense` lists and sets them.
+  (`Ravl2/RealSense/SensorAttributes.hh`). On a D4xx they include the advanced mode parameters that presets change
+  (`advanced_mode`), so stored settings can undo a preset. `cameraControls --realsense` lists and sets them.
 - **Attributes** (`IO/Attributes.hh`), the Ravl2 counterpart of RAVL's `AttributeCtrl`: named, live settings and
   metadata of a stream or device, as json values described by JSON Schema. `StreamInputBase`/`StreamOutputBase`
   and their proxies have `attributes()` (null when there are none); `AttributeSet` builds them or holds settings
