@@ -166,7 +166,7 @@ namespace Ravl2
     typename SourceArrayT,
     typename TransformT,
     typename FillTypeT = typename TargetArrayT::value_type,
-    typename PointT = Point<float, SourceArrayT::dimensions>,
+    typename PointT = Point<CoordTypeT, SourceArrayT::dimensions>,
     typename SamplerT = InterpolateBilinear<SourceArrayT, PointT>,
     typename OperationT = AssignOp<typename TargetArrayT::value_type>,
     unsigned N = SourceArrayT::dimensions>
@@ -183,7 +183,12 @@ namespace Ravl2
     // Check if it is a projective transform
     auto realSourceRange = interpolationBounds<CoordTypeT>(source.range(), sampler);
     {
-      auto realSampleRange = projectedBounds(transform, target.range());
+      const auto realSampleRange = [&]() {
+        if constexpr(std::is_same_v<TransformT, Projection<CoordTypeT, 2>>)
+          return projectedBounds(transform, target.range());// Allows for the line at infinity
+        else
+          return projectedBounds<TransformT, N, CoordTypeT>(transform, target.range());
+      }();
       // Drift slack for the fast-path gate: projectedBounds evaluates target
       // corners directly, but WarpAffineIter / WarpProjectiveIter reach the
       // same corners by accumulating column-vector additions and drift by
@@ -196,7 +201,7 @@ namespace Ravl2
       driftMargin *= std::numeric_limits<CoordTypeT>::epsilon() * CoordTypeT(4);
       if(realSourceRange.shrink(driftMargin).contains(realSampleRange)) {
         // Iterate over the target image, no need for bounds check.
-        for(auto it = beginWarp(target,transform); it.valid();) {
+        for(auto it = beginWarpAs<CoordTypeT>(target, transform); it.valid();) {
           do {
             // Get the pixel value from the source image
             auto sourcePoint = it.warpedIndex();
@@ -219,7 +224,7 @@ namespace Ravl2
       } else {
         // Iterate over the target image
         // We could project the polygon and iterate over that.
-        for(auto it = beginWarp(target,transform); it.valid();) {
+        for(auto it = beginWarpAs<CoordTypeT>(target, transform); it.valid();) {
           do {
             // Get the point in the source image
             auto sourcePoint = it.warpedIndex();

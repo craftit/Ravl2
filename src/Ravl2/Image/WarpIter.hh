@@ -135,7 +135,7 @@ namespace Ravl2 {
 
     IteratorT mIter;
     TransformT mTransform;
-    friend class WarpIter< WarpGeneralIter<TransformT, IteratorT>, CoordTypeT>;
+    friend class WarpIter< WarpGeneralIter<TransformT, IteratorT, CoordTypeT>, CoordTypeT>;
   };
 
   //! Iterator for affine warping.
@@ -176,9 +176,9 @@ namespace Ravl2 {
     IteratorT mIter;
 
   private:
-    Matrix<float,2,2> mAffine;
-    Point<float,2> mAt;
-    Point<float,2> mRowStart;
+    Matrix<CoordTypeT,2,2> mAffine;
+    Point<CoordTypeT,2> mAt;
+    Point<CoordTypeT,2> mRowStart;
 
     friend class WarpIter< WarpAffineIter, CoordTypeT>;
   };
@@ -221,9 +221,9 @@ namespace Ravl2 {
     IteratorT mIter;
 
   private:
-    Matrix<float,3,3> mHomography;
-    Point<float,3> mProjAt;
-    Point<float,3> mRowStart;
+    Matrix<CoordTypeT,3,3> mHomography;
+    Point<CoordTypeT,3> mProjAt;
+    Point<CoordTypeT,3> mRowStart;
 
     friend class WarpIter< WarpProjectiveIter, CoordTypeT>;
   };
@@ -250,5 +250,14 @@ namespace Ravl2 {
     return WarpProjectiveIter(container.begin(), transform);
   }
 
+  //! Begin a warp iterator with the given type of coordinates, whatever the transform.
+  template <typename CoordTypeT, typename ContainerT, typename TransformT>
+  auto beginWarpAs(ContainerT &container, const TransformT &transform)
+  {
+    if constexpr(std::is_same_v<TransformT, Affine<CoordTypeT, 2>> || std::is_same_v<TransformT, Projection<CoordTypeT, 2>>)
+      return beginWarp(container, transform);
+    else
+      return WarpGeneralIter<TransformT, decltype(container.begin()), CoordTypeT>(container.begin(), transform);
+  }
 
 } // Ravl2

@@ -22,6 +22,16 @@ namespace Ravl2
 {
   TEST_CASE("Math")
   {
+    // Same as std::floor, whichever way it's done on this machine.
+    for(float x : {0.0f, -0.0f, 0.25f, 1.0f, 7.999f, -0.25f, -1.0f, -1.5f, -1e-9f, 1279.5f, -2000.125f}) {
+      CAPTURE(x);
+      CHECK(floorAndFraction(x).whole == int(std::floor(x)));
+      CHECK(floorAndFraction(x).fraction == x - std::floor(x));
+      CHECK(floorAndFraction(double(x)).whole == int(std::floor(double(x))));
+    }
+    CHECK(floorAndFraction(-3).whole == -3);
+    CHECK(floorAndFraction(-3).fraction == 0.0);
+
     // Check the intFloor
     CHECK_EQ(Ravl2::intFloor(1.0),1);
     CHECK_EQ(Ravl2::intFloor(0.1),0);

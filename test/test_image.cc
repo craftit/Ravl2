@@ -181,6 +181,54 @@ namespace Ravl2
 
   }
 
+  TEST_CASE("Warps sample where the transform says")
+  {
+    // Against sampling each position by itself, for images that don't start at 0, some of the target mapping outside.
+    auto check = [](auto real) {
+      using RealT = decltype(real);
+      Array<uint8_t, 2> img(IndexRange<2>({{-20, 40}, {-30, 50}}));
+      uint32_t seed = 1;
+      for(auto &p : img)
+        p = uint8_t((seed = seed * 1664525u + 1013904223u) >> 24);
+      Matrix<RealT, 3, 3> m;
+      m << RealT(0.9), RealT(0.2), RealT(3.3), RealT(-0.15), RealT(1.1), RealT(-4.7), RealT(0.002), RealT(-0.003), RealT(1);
+      const Projection<RealT, 2> projection(m);
+      const Affine<RealT, 2> affine(Matrix<RealT, 2, 2>(m.template block<2, 2>(0, 0)), toPoint<RealT>(3.3, -4.7));
+      const auto general = [&](const Point<RealT, 2> &p) -> Point<RealT, 2> { return projection(p); };
+      auto compare = [&](const auto &transform, const IndexRange<2> &range, bool inside) {
+        Array<RealT, 2> out(range, RealT(-1));
+        CHECK(warp<WarpWrapMode::Leave, RealT>(out, img, transform, RealT(0)) == inside);
+        double worst = 0;
+        int used = 0;
+        for(auto it = out.begin(); it.valid(); ++it) {
+          const Point<RealT, 2> at = transform(toPoint<RealT>(it.index()));
+          if(*it == RealT(-1))
+            continue;
+          ++used;
+          // A position on the edge of the image can round to just outside it here, where warp() has it just inside.
+          const int r = std::clamp(int(std::floor(at[0])), img.range(0).min(), img.range(0).max() - 1);
+          const int c = std::clamp(int(std::floor(at[1])), img.range(1).min(), img.range(1).max() - 1);
+          const double u = double(at[0]) - r, t = double(at[1]) - c;
+          const double expected = (1 - u) * ((1 - t) * img[r][c] + t * img[r][c + 1]) + u * ((1 - t) * img[r + 1][c] + t * img[r + 1][c + 1]);
+          worst = std::max(worst, std::abs(double(*it) - expected));
+        }
+        CHECK((used == range.area()) == inside);
+        CHECK(used > 100);
+        // Of 255, in an image of noise: stepping along in float is a few 1e-4 pixels out at the end of a large target.
+        CHECK(worst < (std::is_same_v<RealT, double> ? 1e-4 : 0.1));
+      };
+      const IndexRange<2> small({{-9, 9}, {-9, 9}});
+      const IndexRange<2> large({{-30, 45}, {-40, 60}});
+      for(const auto &[range, inside] : {std::pair {small, true}, std::pair {large, false}}) {
+        compare(projection, range, inside);
+        compare(affine, range, inside);
+        compare(general, range, inside);
+      }
+    };
+    check(float());
+    check(double());
+  }
+
   TEST_CASE("WarpBounds")
   {
     SECTION("Projection")

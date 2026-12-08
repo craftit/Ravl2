@@ -10,6 +10,7 @@
 #pragma once
 
 #include <cstdint>
+#include <type_traits>
 #include "Ravl2/Math.hh"
 #include "Ravl2/Array.hh"
 #include "Ravl2/Geometry/Geometry.hh"
@@ -31,12 +32,8 @@ namespace Ravl2
   {
     const auto px = pnt[0];
     const auto py = pnt[1];
-    const auto fx = std::floor(px);// Row
-    const auto fy = std::floor(py);// Col
-    const auto u = px - fx;
-    const auto t = py - fy;
-    const int ix = int(fx);
-    const int iy = int(fy);
+    const auto [ix, u] = floorAndFraction(px);// Row
+    const auto [iy, t] = floorAndFraction(py);// Col
     const auto *pixel1 = &((img)[ix][iy]);
     const auto *pixel2 = &((img)[ix + 1][iy]);
     const auto onemu = (1 - u);
@@ -54,7 +51,9 @@ namespace Ravl2
   struct InterpolateBilinear {
     constexpr auto operator()(const SourceT &source, const PointT &pnt) const
     {
-      return interpolateBilinear(source, pnt);
+      // In double if the position is.
+      using WorkT = std::conditional_t<std::is_same_v<typename PointT::value_type, double>, double, float>;
+      return interpolateBilinear<WorkT>(source, pnt);
     }
   };
 

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cmath>
 #include <numbers>
+#include <type_traits>
 
 namespace Ravl2
 {
@@ -44,6 +45,42 @@ namespace Ravl2
   constexpr IntT intFloor(RealT x)
   {
     return static_cast<IntT>(x);
+  }
+
+  //! A number as a whole number and what is left over: x = whole + fraction, with 0 <= fraction <= 1.
+  template <typename RealT>
+  struct FloorAndFraction {
+    int whole;
+    RealT fraction;
+  };
+
+  //! @brief Split x into the greatest whole number not above it, and the rest.
+  //! Same values as std::floor(x) and x - std::floor(x), for x in the range of an int.
+  //! For inner loops: std::floor() is slow on x86-64 unless the compiler may use SSE4.1, which it can't by default.
+  template <typename RealT>
+    requires std::is_floating_point_v<RealT>
+  [[nodiscard]] constexpr FloorAndFraction<RealT> floorAndFraction(RealT x)
+  {
+#if defined(__SSE4_1__) || defined(__aarch64__)
+    const RealT whole = std::floor(x);
+    return {int(whole), x - whole};
+#else
+    int whole = int(x);// Towards zero
+    RealT fraction = x - RealT(whole);
+    if(fraction < 0) [[unlikely]] {
+      --whole;
+      fraction = x - RealT(whole);
+    }
+    return {whole, fraction};
+#endif
+  }
+
+  //! A whole number has nothing left over.
+  template <typename IntT>
+    requires std::is_integral_v<IntT>
+  [[nodiscard]] constexpr FloorAndFraction<double> floorAndFraction(IntT x)
+  {
+    return {int(x), 0.0};
   }
 
   //! Returns the value x rounded to the nearest integer.

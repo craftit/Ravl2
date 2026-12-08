@@ -408,6 +408,9 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `warp` works in `double` (`warp<mode, double>(...)` with `double` transforms), which didn't compile.
+- `floorAndFraction()` (`Math.hh`): a faster `std::floor` for inner loops. Warps with bilinear interpolation are up to
+  twice as fast on x86-64 builds without SSE4.1 (the default), with the same results.
 - `QuadProjection` (`Geometry/QuadProjection.hh`): the projection from one quad onto each of many others, faster than
   `fit()` as the fixed quad's part is worked out once.
 - RealSense sensor options (exposure, gain, laser power, presets, temperatures, ...) and identity as attributes:
