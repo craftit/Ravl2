@@ -2,6 +2,11 @@
 // Created by charles galambos on 07/09/2024.
 //
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <random>
+#include <catch2/catch_template_test_macros.hpp>
 #include <spdlog/spdlog.h>
 #include "Ravl2/Catch2checks.hh"
 #include "Ravl2/Geometry/Projection.hh"
@@ -196,5 +201,117 @@ namespace Ravl2
       }
     }
 
+  }
+
+  namespace
+  {
+    //! The projection as fit() used to find it: 8 equations, with the last element assumed to be 1.
+    template <typename RealT>
+    Projection<RealT, 2> solveProjection(const Quad<RealT, 2> &to, const Quad<RealT, 2> &from)
+    {
+      Matrix<RealT, 8, 8> A = Matrix<RealT, 8, 8>::Zero();
+      Vector<RealT, 8> b = Vector<RealT, 8>::Zero();
+      for(int i = 0; i < 4; ++i) {
+        const auto x = from[size_t(i)];
+        const auto y = to[size_t(i)];
+        for(int k = 0; k < 2; ++k) {
+          A.row(i * 2 + k).segment(k * 3, 3) << x[0], x[1], RealT(1);
+          A.row(i * 2 + k).tail(2) << -x[0] * y[k], -x[1] * y[k];
+          b[i * 2 + k] = y[k];
+        }
+      }
+      const Vector<RealT, 8> v = A.colPivHouseholderQr().solve(b);
+      Matrix<RealT, 3, 3> m;
+      m << v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], RealT(1);
+      return Projection<RealT, 2>(m);
+    }
+
+    template <typename RealT>
+    Quad<RealT, 2> patchQuad()
+    {
+      return {toPoint<RealT>(-9.5, -9.5), toPoint<RealT>(9.5, -9.5), toPoint<RealT>(9.5, 9.5), toPoint<RealT>(-9.5, 9.5)};
+    }
+  }// namespace
+
+  TEMPLATE_TEST_CASE("A projection through four points matches solving for it", "", float, double)
+  {
+    using RealT = TestType;
+    const auto patch = patchQuad<RealT>();
+    const QuadProjection<RealT> projection(patch);
+    std::mt19937 rng(1);
+    std::uniform_real_distribution<double> unit(0.0, 1.0);
+    double worstCorner = 0, worstInside = 0, worstElement = 0;
+    for(int k = 0; k < 2000; ++k) {
+      // Quads 6 to 200 pixels across, turned and bent, anywhere in a 720p image.
+      const double size = 3.0 + 97.0 * unit(rng) * unit(rng), angle = 6.283 * unit(rng), row = 720.0 * unit(rng), col = 1280.0 * unit(rng);
+      Quad<RealT, 2> quad;
+      for(size_t i = 0; i < 4; ++i) {
+        const double a = angle + 1.5708 * double(i), r = size * (0.75 + 0.5 * unit(rng));
+        quad[i] = toPoint<RealT>(row + r * std::cos(a), col + r * std::sin(a));
+      }
+      if(k % 2 == 1)
+        std::swap(quad[1], quad[2]);// an outline that crosses itself
+      const auto closed = projection.onto(quad);
+      REQUIRE(closed.has_value());
+      Projection<RealT, 2> fitted;
+      REQUIRE(fit(fitted, quad, patch));
+      CHECK(fitted.matrix() == closed->matrix());
+      for(size_t i = 0; i < 4; ++i)
+        worstCorner = std::max(worstCorner, double(euclidDistance((*closed)(patch[i]), quad[i])));
+      if(k % 2 == 1)
+        continue;// Points inside it can go to infinity
+      const auto solved = solveProjection<double>({quad[0].template cast<double>(), quad[1].template cast<double>(), quad[2].template cast<double>(), quad[3].template cast<double>()}, patchQuad<double>());
+      worstElement = std::max(worstElement, (closed->matrix().template cast<double>() - solved.matrix()).cwiseAbs().maxCoeff());
+      for(double r = -9; r <= 9; r += 3)
+        for(double c = -9; c <= 9; c += 3)
+          worstInside = std::max(worstInside, euclidDistance(Point<double, 2>((*closed)(toPoint<RealT>(r, c)).template cast<double>()), solved(toPoint<double>(r, c))));
+    }
+    const double tolerance = std::is_same_v<RealT, float> ? 2e-3 : 1e-8;
+    CHECK(worstCorner < tolerance);
+    CHECK(worstInside < tolerance);
+    CHECK(worstElement < tolerance);// the same scale too: the last element is 1
+  }
+
+  TEST_CASE("A projection can send the origin to infinity")
+  {
+    // (r, c) -> (1 / r, c / r). The last element is 0, so it can't be scaled to 1.
+    Matrix<float, 3, 3> m;
+    m << 0, 0, 1, 0, 1, 0, 1, 0, 0;
+    const Projection<float, 2> expected(m);
+    const Quad<float, 2> from {toPoint<float>(1, -1), toPoint<float>(2, -1), toPoint<float>(2, 1), toPoint<float>(1, 1)};
+    Quad<float, 2> to;
+    std::ranges::transform(from, to.begin(), expected);
+    Projection<float, 2> fitted;
+    REQUIRE(fit(fitted, to, from));
+    for(float r : {1.0f, 1.3f, 4.0f})
+      CHECK(euclidDistance(fitted(toPoint<float>(r, 0.5f)), expected(toPoint<float>(r, 0.5f))) < 1e-5f);
+  }
+
+  TEST_CASE("Four points with three in line have no projection")
+  {
+    const auto patch = patchQuad<float>();
+    Projection<float, 2> proj;
+    auto isRefused = [&](const Quad<float, 2> &quad) {
+      return !fit(proj, quad, patch) && !fit(proj, patch, quad) && proj.matrix() == Projection<float, 2>().matrix();
+    };
+    for(size_t flat = 0; flat < 4; ++flat) {
+      // Each corner in turn on the line between its neighbours, also where the coordinates are rounded.
+      for(const auto &offset : {toPoint<float>(0, 0), toPoint<float>(701.3f, 1203.7f)}) {
+        Quad<float, 2> quad = patch;
+        for(auto &p : quad)
+          p = Point<float, 2>(p * 1.37f + offset);
+        quad[flat] = quad[(flat + 1) % 4] * 0.3f + quad[(flat + 3) % 4] * 0.7f;
+        CHECK(isRefused(quad));
+      }
+    }
+    Quad<float, 2> point;
+    std::ranges::fill(point, toPoint<float>(3, 4));
+    CHECK(isRefused(point));
+    for(float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+      Quad<float, 2> quad = patch;
+      quad[2][1] = bad;
+      CHECK(isRefused(quad));
+    }
+    CHECK_FALSE(QuadProjection<float>().onto(patch).has_value());
   }
 }

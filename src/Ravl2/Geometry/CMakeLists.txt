@@ -38,6 +38,7 @@ add_library (Ravl2Geometry
         FitSimilarity.cc FitSimilarity.hh
         PolyApprox.hh PolyApprox.cc
         Quad.cc Quad.hh
+        QuadProjection.hh
         NSphere.cc NSphere.hh
         GPSCoordinate.cc GPSCoordinate.hh
         VectorDocument.cc VectorDocument.hh

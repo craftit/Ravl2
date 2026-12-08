@@ -26,6 +26,9 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- **`fit(Projection, to, from)` with four points returns false if three of them are in line**, in either set, and leaves
+  the projection unchanged. It used to return true with a meaningless one: check the result if you ignored it. It is now
+  worked out in closed form, in double: more accurate with `float`, faster, and right when the origin maps to infinity.
 - **`warpScale` and `warpScaleBilinear` place pixels the same way whether enlarging or reducing**, and as
   `cv::resize` does: output position p is at input position (p + 0.5) s − 0.5, for s input pixels per output pixel.
   Enlarging used to sample at p s (`warpScaleBilinear`), or to line up the first and last pixels (`warpScale`), and
@@ -405,6 +408,8 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `QuadProjection` (`Geometry/QuadProjection.hh`): the projection from one quad onto each of many others, faster than
+  `fit()` as the fixed quad's part is worked out once.
 - RealSense sensor options (exposure, gain, laser power, presets, temperatures, ...) and identity as attributes:
   `RealSense::Camera::attributes()`, `Options::settings`, and `openDeviceAttributes()` without streaming
   (`Ravl2/RealSense/SensorAttributes.hh`). `cameraControls --realsense` lists and sets them.

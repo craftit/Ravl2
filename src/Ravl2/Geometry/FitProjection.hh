@@ -7,9 +7,12 @@
 
 #pragma once
 
+#include <algorithm>
+
 #include "Ravl2/Assert.hh"
 #include "Ravl2/Concepts.hh"
 #include "Ravl2/Geometry/Projection.hh"
+#include "Ravl2/Geometry/QuadProjection.hh"
 #include "Ravl2/Math/LeastSquares.hh"
 
 namespace Ravl2
@@ -109,73 +112,37 @@ namespace Ravl2
   }
 
 
-  //: Fit a projective transform given to the mapping between original and newPos.
+  //! @brief Fit a projection taking the points 'org' to 'newPos'.
+  //! Four points are mapped exactly (see QuadProjection, which is faster for mapping one set onto many); more are fitted
+  //! by least squares.
+  //! @return False for fewer than four points, or four of which three are in line (in either set). 'proj' is then unchanged.
   template <typename RealT,SimpleContainer DataContainer1T,SimpleContainer DataContainer2T> // DataContainer1/2T must be a container of Point<RealT,2>
    requires std::is_floating_point_v<RealT>
   bool fit(Projection<RealT,2> &proj, const DataContainer2T &newPos, const DataContainer1T &org)
   {
-
     //for some containers it is slow to find size so cache it here
-    auto orgSize = org.size();
+    const auto orgSize = org.size();
 
-    RavlAssertMsg(orgSize == newPos.size(),"Projection2dC FitProjection(), Point arrays must have the same size.");
+    RavlAssertMsg(orgSize == newPos.size(),"fit(Projection), Point arrays must have the same size.");
     // we need at least four points to fit a 2D homography
-    if (orgSize < 4) {
-      //throw std::runtime_error("Sample size too small in Projection2dC. ");
+    if(orgSize < 4)
       return false;
-    }
-    RealT zh1 = 1.0;
-    RealT zh2 = 1.0;
-    if (orgSize == 4) {
-      // FIXME:- Pick better values for zh1 and zh2 !!
-
-      // initialise homography P by fitting to four point pairs, assuming that
-      // bottom-right element P[2][2] is not zero.
-
-      // Construct 8x8 matrix of linear equations
-      Matrix<RealT,8,8> A = Matrix<RealT,8,8>::Zero();
-      Vector<RealT,8> b = Vector<RealT,8>::Zero();
-
-      // distinguish between explicit and implicit forms of point observations
-      IndexT i=0;
-      auto it1 = org.begin();
-      const auto it1end = org.end();
-      auto it2 = newPos.begin();
-      const auto it2end = newPos.end();
-      for(;it1 != it1end && it2 != it2end;++it1,++it2,i++) {
-	      RealT x1, y1, x2, y2;
-	      x1=(*it1)[0]; y1=(*it1)[1];
-	      x2=(*it2)[0]; y2=(*it2)[1];
-
-	      A(i*2,0) = x1*zh2; A(i*2,1) = y1*zh2; A(i*2,2) = zh1*zh2;
-	      A(i*2,6) = -x1*x2; A(i*2,7) = -y1*x2;
-	      b[i*2] = zh1*x2;
-	      A(i*2+1,3) = x1*zh2; A(i*2+1,4) = y1*zh2; A(i*2+1,5) = zh1*zh2;
-	      A(i*2+1,6) = -x1*y2; A(i*2+1,7) = -y1*y2;
-	      b[i*2+1] = zh1*y2;
-      }
-
-      // solve for solution vector
-      try {
-        //auto solver = A.bdcSvd(Eigen::ComputeFullU | Eigen::ComputeFullV);
-        auto solver = A.colPivHouseholderQr();
-        auto sb = solver.solve(b);
-      	Matrix<RealT, 3, 3> P({{sb[0], sb[1], sb[2]},
-			       {sb[3], sb[4], sb[5]},
-			       {sb[6], sb[7], 1.0}}
-			     );
-      	proj = Projection<RealT, 2>(P, zh1, zh2);
-      } catch (const std::exception &e) {
-	      SPDLOG_WARN("FitProjection() failed to solve for homography: {}", e.what());
-	      return false;
-      }
+    if(orgSize == 4) {
+      Quad<RealT,2> from;
+      Quad<RealT,2> to;
+      std::copy_n(org.begin(), 4, from.begin());
+      std::copy_n(newPos.begin(), 4, to.begin());
+      const auto exact = QuadProjection<RealT>(from).onto(to);
+      if(!exact)
+        return false;
+      proj = *exact;
       return true;
     }
 
     Matrix<RealT,3,3> P = Matrix<RealT,3,3>::Identity();
     if(!fitProjection(P,newPos,org))
       return false;
-    proj = Projection<RealT,2> (P,zh1,zh2);
+    proj = Projection<RealT,2>(P);
     return true;
   }
 
