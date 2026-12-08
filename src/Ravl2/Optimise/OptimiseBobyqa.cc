@@ -2552,12 +2552,13 @@ namespace Ravl2
   {}
 
   OptimiseBobyqa::OptimiseBobyqa(std::size_t maxEvaluations, double rhoBegin, double rhoEnd,
-                                 std::size_t numInterpolationPoints, bool verbose)
+                                 std::size_t numInterpolationPoints, bool verbose, std::vector<double> variableScale)
       : Optimise(verbose),
         mMaxEvaluations(maxEvaluations),
         mRhoBegin(rhoBegin),
         mRhoEnd(rhoEnd),
-        mNumInterpolationPoints(numInterpolationPoints)
+        mNumInterpolationPoints(numInterpolationPoints),
+        mVariableScale(std::move(variableScale))
   {
     validate();
   }
@@ -2569,6 +2570,9 @@ namespace Ravl2
         mRhoEnd(config.getNumber<double>("rhoEnd", "Final trust region radius, the accuracy required in the variables", 1e-4, 1e-15, 1e12)),
         mNumInterpolationPoints(config.getUnsigned("numInterpolationPoints", "Number of interpolation points, in [n+2,(n+1)(n+2)/2]; 0 selects 2n+1", 0u, 0u, 1000000u))
   {
+    const auto scale = config.getNumericVector<float>("variableScale", "What a distance of 1 in rhoBegin and rhoEnd is in each variable; empty for 1 in all of them",
+                                                      1.0f, 0.0f, 1e12f, std::numeric_limits<std::size_t>::max());
+    mVariableScale.assign(scale.begin(), scale.end());
     validate();
   }
 
@@ -2579,6 +2583,11 @@ namespace Ravl2
     }
     if(mMaxEvaluations < 1) {
       throw std::invalid_argument("OptimiseBobyqa: maxEvaluations must be at least 1");
+    }
+    for(const double scale : mVariableScale) {
+      if(!(scale > 0.0) || !std::isfinite(scale)) {
+        throw std::invalid_argument(fmt::format("OptimiseBobyqa: the scale of a variable must be above 0, got {}", scale));
+      }
     }
   }
 
@@ -2598,16 +2607,35 @@ namespace Ravl2
       throw std::invalid_argument(fmt::format("OptimiseBobyqa: start has {} dimensions, domain has {}", startPoint.size(), domain.dim()));
     }
 
-    // The core works in double; evaluate the user's float function at the float rounding of each point.
+    const VectorT<double> lower = domain.min().template cast<double>();
+    const VectorT<double> upper = domain.max().template cast<double>();
+    VectorT<double> scale = VectorT<double>::Ones(domain.dim());
+    if(!mVariableScale.empty()) {
+      if(mVariableScale.size() != std::size_t(domain.dim())) {
+        throw std::invalid_argument(fmt::format("OptimiseBobyqa: {} variable scales given for {} variables", mVariableScale.size(), domain.dim()));
+      }
+      for(Eigen::Index i = 0; i < domain.dim(); ++i) {
+        scale[i] = mVariableScale[std::size_t(i)];
+        if(!(upper[i] - lower[i] >= 2 * mRhoBegin * scale[i])) {
+          throw std::invalid_argument(fmt::format("OptimiseBobyqa: dimension {} has bounds [{}, {}], narrower than 2*rhoBegin*scale = {}; reduce one of those or widen the bounds",
+                                                  i, lower[i], upper[i], 2 * mRhoBegin * scale[i]));
+        }
+      }
+    }
+    // The core works on x / scale, in double; evaluate the user's float function at the float rounding of each point.
+    // Scaling and back can round to just outside the bounds.
+    const auto toVariables = [&](const VectorT<double> &x) -> VectorT<RealT> {
+      return x.cwiseProduct(scale).cwiseMax(lower).cwiseMin(upper).template cast<RealT>();
+    };
     VectorT<RealT> point(domain.dim());
-    const std::function<double(const VectorT<double> &)> costDouble = [&func, &point](const VectorT<double> &x) {
-      point = x.cast<RealT>();
+    const std::function<double(const VectorT<double> &)> costDouble = [&](const VectorT<double> &x) {
+      point = toVariables(x);
       return static_cast<double>(func(point));
     };
 
-    const BobyqaResult<double> core = bobyqaMinimise(costDouble, startPoint.cast<double>(), domain.min().cast<double>(),
-                                                     domain.max().cast<double>(), mNumInterpolationPoints, mRhoBegin,
-                                                     mRhoEnd, mMaxEvaluations);
+    const BobyqaResult<double> core = bobyqaMinimise(costDouble, startPoint.template cast<double>().cwiseQuotient(scale),
+                                                     lower.cwiseQuotient(scale), upper.cwiseQuotient(scale),
+                                                     mNumInterpolationPoints, mRhoBegin, mRhoEnd, mMaxEvaluations);
 
     if(core.status != BobyqaStatus::Converged) {
       SPDLOG_DEBUG("OptimiseBobyqa: stopped early ({}) after {} evaluations, best cost {}", toString(core.status),
@@ -2618,7 +2646,7 @@ namespace Ravl2
     }
 
     BobyqaResult<RealT> result;
-    result.x = core.x.cast<RealT>();
+    result.x = toVariables(core.x);
     result.cost = static_cast<RealT>(core.cost);
     result.evaluations = core.evaluations;
     result.status = core.status;

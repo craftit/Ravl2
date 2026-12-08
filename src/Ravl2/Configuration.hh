@@ -630,6 +630,10 @@ namespace Ravl2
     [[nodiscard]] RealT getReal(const std::string_view &name, const std::string_view &description, RealT defaultValue, RealT min, RealT max, std::function<bool(float)> update = {})
     { return getNumber<RealT>(name, description, defaultValue, min, max,update); }
 
+    //! @brief Get a list of numbers.
+    //! @param defaultValue The value of every element, if the field isn't given.
+    //! @param size The number of elements there must be, or std::numeric_limits<size_t>::max() for any number (none, if
+    //!   the field isn't given).
     template <typename DataT>
     [[nodiscard]] std::vector<DataT> getNumericVector(const std::string_view &name, const std::string_view &description, DataT defaultValue, DataT min, DataT max,size_t size)
     {

@@ -65,6 +65,13 @@ TEST_CASE("Configuration")
     ASSERT_EQ(b[1], 5);
     ASSERT_EQ(b[2], 6);
     
+    // Any number of elements; none if it isn't given.
+    constexpr size_t anySize = std::numeric_limits<size_t>::max();
+    Ravl2::Configuration lists = Ravl2::Configuration::fromJSONString(R"( { "f":[1,2.5], "i":[7] } )");
+    CHECK(lists.getNumericVector<float>("f", "floats", 0.0f, 0.0f, 100.0f, anySize) == std::vector<float> {1.0f, 2.5f});
+    CHECK(lists.getNumericVector<int>("i", "ints", 0, 0, 100, anySize) == std::vector<int> {7});
+    CHECK(lists.getNumericVector<float>("f2", "not given", 1.0f, 0.0f, 100.0f, anySize).empty());
+
     // Get as a point
     auto pnt = config.getPoint<float,3>("a", "test 1", 0.0f, 0.0f, 100.0f);
     ASSERT_EQ(pnt[0], 1);

@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <functional>
 #include <string_view>
+#include <vector>
 #include "Ravl2/Optimise/Optimise.hh"
 
 namespace Ravl2
@@ -73,9 +74,14 @@ namespace Ravl2
   //! it within a trust region and the domain bounds, shrinking the trust region from rhoBegin to rhoEnd.
   //! Typically needs far fewer cost evaluations than OptimisePowell on smooth problems.
   //!
-  //! rhoBegin and rhoEnd are absolute distances in the units of the variables, applied to every
-  //! dimension alike, so the variables should be scaled to have similar magnitudes. Every dimension of the
-  //! domain must be at least 2*rhoBegin wide. At least two variables are required.
+  //! rhoBegin and rhoEnd are absolute distances in the units of the variables, applied to every dimension alike, unless
+  //! there is a scale for each variable: the trust region is then rho * scale[i] in variable i. Give one when their units
+  //! differ, as for a pose in metres and radians:
+  //! @code
+  //! // Steps from 5 cm down to 0.05 mm, and from 0.1 down to 1e-4 radians.
+  //! OptimiseBobyqa bobyqa(1000, 1.0, 1e-3, 0, false, {0.05, 0.05, 0.05, 0.1, 0.1, 0.1});
+  //! @endcode
+  //! Every dimension of the domain must be at least 2 * rhoBegin * scale wide. At least two variables are required.
   //!
   //! Internally the computation is in double precision; the cost function is evaluated at the float
   //! rounding of each point and returns a float. When rhoEnd asks for more accuracy than a float
@@ -95,8 +101,11 @@ namespace Ravl2
     //! @param rhoEnd Final trust region radius (the accuracy required in the variables).
     //! @param numInterpolationPoints Number of interpolation points; 0 selects 2n+1.
     //! @param verbose Log a summary of each run.
+    //! @param variableScale What a distance of 1 in rhoBegin and rhoEnd is in each variable; empty for 1 in all of them.
+    //!   minimise() throws std::invalid_argument if there isn't one for each variable.
     explicit OptimiseBobyqa(std::size_t maxEvaluations, double rhoBegin = 0.1, double rhoEnd = 1e-4,
-                            std::size_t numInterpolationPoints = 0, bool verbose = false);
+                            std::size_t numInterpolationPoints = 0, bool verbose = false,
+                            std::vector<double> variableScale = {});
 
     //! Construct from a configuration
     explicit OptimiseBobyqa(Configuration &config);
@@ -112,6 +121,9 @@ namespace Ravl2
 
     //! Number of interpolation points; 0 means 2n+1.
     [[nodiscard]] std::size_t numInterpolationPoints() const { return mNumInterpolationPoints; }
+
+    //! Scale of each variable; empty means 1 for all of them.
+    [[nodiscard]] const std::vector<double> &variableScale() const { return mVariableScale; }
 
     //! @brief Determines Xmin=arg min_{X} func(X) within the domain.
     //! @param domain The bounds of the variables.
@@ -136,6 +148,7 @@ namespace Ravl2
     double mRhoBegin = 0.1;
     double mRhoEnd = 1e-4;
     std::size_t mNumInterpolationPoints = 0;
+    std::vector<double> mVariableScale;
   };
 
   void initOptimiseBobyqa();

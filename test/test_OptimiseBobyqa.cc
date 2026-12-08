@@ -141,6 +141,44 @@ namespace Ravl2
       REQUIRE(bobyqa.rhoBegin() == 0.25);
       REQUIRE(bobyqa.rhoEnd() == 0.001);
       REQUIRE(bobyqa.numInterpolationPoints() == 5);
+      REQUIRE(bobyqa.variableScale().empty());
+      Configuration scaled = Configuration::fromJSONString(R"({"variableScale": [0.5, 2]})");
+      REQUIRE(OptimiseBobyqa(scaled).variableScale() == std::vector<double> {0.5, 2.0});
+    }
+
+    SECTION("A scale for each variable")
+    {
+      // The same problem with the second variable in units 1000 times smaller, so its numbers are 1000 times larger.
+      std::size_t outside = 0;
+      const CostDomain<RealT> domain({-2.0f, -2000.0f}, {2.0f, 2000.0f});
+      auto func = [&](const VectorT<RealT> &x) -> RealT {
+        if(!(std::abs(x[0]) <= 2.0f && std::abs(x[1]) <= 2000.0f))
+          ++outside;
+        return rosenbrock(vec2(x[0], x[1] / 1000.0f));
+      };
+      const CostDomain<RealT> plainDomain({-2.0f, -2.0f}, {2.0f, 2.0f});
+      const auto plain = OptimiseBobyqa(1000, 0.5, 1e-4).minimiseDetailed(plainDomain, rosenbrock, vec2(-1.2f, 1.0f));
+      const auto scaled = OptimiseBobyqa(1000, 0.5, 1e-4, 0, false, {1.0, 1000.0}).minimiseDetailed(domain, func, vec2(-1.2f, 1000.0f));
+      const auto unscaled = OptimiseBobyqa(1000, 0.5, 1e-4).minimiseDetailed(domain, func, vec2(-1.2f, 1000.0f));
+      CAPTURE(plain.evaluations, scaled.evaluations, unscaled.evaluations);
+      CHECK(outside == 0);
+      CHECK(std::abs(scaled.x[0] - 1.0f) < 0.02f);
+      CHECK(std::abs(scaled.x[1] - 1000.0f) < 40.0f);
+      CHECK(scaled.evaluations < 2 * plain.evaluations);
+      CAPTURE(scaled.cost, unscaled.cost, toString(unscaled.status));
+      CHECK(scaled.cost < 1e-3f);
+      CHECK(unscaled.cost > 100 * scaled.cost);// It gives up far from the minimum
+
+      // A range narrower than 2 * rhoBegin can be used with a small enough scale.
+      const CostDomain<RealT> narrow({-1.0f, 0.0f}, {1.0f, 0.01f});
+      auto bowl = [](const VectorT<RealT> &x) -> RealT { return x[0] * x[0] + 1e4f * (x[1] - 0.004f) * (x[1] - 0.004f); };
+      CHECK_THROWS_AS(OptimiseBobyqa(200, 0.1, 1e-4).minimise(narrow, bowl), std::invalid_argument);
+      const auto [x, cost] = OptimiseBobyqa(200, 0.1, 1e-4, 0, false, {1.0, 0.01}).minimise(narrow, bowl);
+      CHECK(std::abs(x[1] - 0.004f) < 1e-4f);
+      CHECK(cost < 1e-4f);
+
+      CHECK_THROWS_AS(OptimiseBobyqa(200, 0.1, 1e-4, 0, false, {1.0}).minimise(narrow, bowl), std::invalid_argument);
+      CHECK_THROWS_AS(OptimiseBobyqa(200, 0.1, 1e-4, 0, false, {1.0, 0.0}), std::invalid_argument);
     }
   }
 }// namespace Ravl2

@@ -408,7 +408,10 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `OptimiseBobyqa` can have a scale for each variable (`variableScale`, also in its configuration), for variables in
+  different units such as metres and radians. Without one it works as before.
 - `warp` works in `double` (`warp<mode, double>(...)` with `double` transforms), which didn't compile.
+- `Configuration::getNumericVector` reads lists of any length (`size` of `std::numeric_limits<size_t>::max()`).
 - `floorAndFraction()` (`Math.hh`): a faster `std::floor` for inner loops. Warps with bilinear interpolation are up to
   twice as fast on x86-64 builds without SSE4.1 (the default), with the same results.
 - `QuadProjection` (`Geometry/QuadProjection.hh`): the projection from one quad onto each of many others, faster than

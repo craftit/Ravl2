@@ -2,6 +2,7 @@
 // Created by Charles Galambos on 06/03/2021.
 //
 
+#include <limits>
 #include "Ravl2/Configuration.hh"
 #include "Ravl2/StringUtils.hh"
 #include "Ravl2/IO/TypeConverter.hh"
@@ -169,7 +170,7 @@ namespace Ravl2
   //! Initialise a vector field
   [[nodiscard]] std::any ConfigNode::initVector(const std::string_view &name, const std::string_view &description, float defaultValue, float min, float max,size_t size)
   {
-    std::vector<float> vec(size,defaultValue);
+    std::vector<float> vec(size == std::numeric_limits<size_t>::max() ? 0 : size, defaultValue);
     auto x = setChild(std::string(name), std::string(description),vec);
     for(auto &v : std::any_cast<std::vector<float>>(x->value())) {
       checkRange(v, min, max);
@@ -180,7 +181,7 @@ namespace Ravl2
   //! Initialise a vector field
   [[nodiscard]] std::any ConfigNode::initVector(const std::string_view &name, const std::string_view &description, int defaultValue, int min, int max,size_t size)
   {
-    std::vector<int> vec(size,defaultValue);
+    std::vector<int> vec(size == std::numeric_limits<size_t>::max() ? 0 : size, defaultValue);
     auto x = setChild(std::string(name), std::string(description),vec);
     for(auto &v : std::any_cast<std::vector<int>>(x->value())) {
       checkRange(v, min, max);

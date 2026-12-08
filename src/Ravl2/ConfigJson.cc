@@ -173,7 +173,7 @@ namespace Ravl2
   {
     // Just use the default value?
     if(m_json.find(name) == m_json.end()) {
-      m_json[name] = defaultValue;
+      m_json[name] = std::vector<float>(size == std::numeric_limits<size_t>::max() ? 0 : size, defaultValue);
       return ConfigNode::initVector(name, description, defaultValue, min, max,size);
     }
     
@@ -183,7 +183,7 @@ namespace Ravl2
       throw std::runtime_error("Expected a array in field.");
     }
     std::vector<float> val;
-    val.reserve(size);
+    val.reserve(value.size());
     for(auto &v : value) {
       if(!v.is_number()) {
         SPDLOG_ERROR("Expected a number for field {}.{}  got '{}'  ", rootPathString(), name, v.dump());
@@ -209,7 +209,7 @@ namespace Ravl2
   {
     // Just use the default value?
     if(m_json.find(name) == m_json.end()) {
-      m_json[name] = defaultValue;
+      m_json[name] = std::vector<int>(size == std::numeric_limits<size_t>::max() ? 0 : size, defaultValue);
       return ConfigNode::initVector(name, description, defaultValue, min, max,size);
     }
 
@@ -219,7 +219,7 @@ namespace Ravl2
       throw std::runtime_error("Expected a array in field.");
     }
     std::vector<int> val;
-    val.reserve(size);
+    val.reserve(value.size());
     for(auto &v : value) {
       if(!v.is_number()) {
         SPDLOG_ERROR("Expected a number for field {}.{}  got '{}'  ", rootPathString(), name, v.dump());
