@@ -45,6 +45,12 @@ all three classes through `SegmentExtremaCore`:
 On the clip (Matas, callback): 251588 thresholds by default, 198639 with a ratio of 1.25, 237099 with stable levels
 only, 194692 with both. The benchmark takes `--min-area-ratio` and `--stable-only`.
 
+**Measured in EnkiVision (2026-12-10, a box, rebuilt models): keep the defaults for tracking.** On turntable frames
+a ratio of 1.25 took the extractor's flecks from 177 to 134 (in twin pairs: 67% to 45%), stable levels only to 173
+(61%); stills barely changed. But on a recording of the box held and moved in clutter, frames with a pose fell from
+610 to 287 (1.25), 386-458 (stable only) and 195-213 (both), for at most 229 to 155 ms of extraction; both together
+also gave 14-20% wrong tracks on the turntable. The near-twin sizes help matching through motion and blur.
+
 Twins can't come from different region records: when two regions merge, the larger keeps its record and goes on,
 so a parent is at least twice the area of the child that merged into it. A parent/child check found none.
 
