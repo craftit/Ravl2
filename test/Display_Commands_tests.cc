@@ -8,6 +8,7 @@
 #include "Ravl2/Display/AddPolylineOverlay2D.hh"
 #include "Ravl2/Display/AddSeriesData.hh"
 #include "Ravl2/Display/Channel.hh"
+#include "Ravl2/Display/DebugDisplay.hh"
 #include "Ravl2/Display/CompositeNode.hh"
 #include "Ravl2/Display/Image2DNode.hh"
 #include "Ravl2/Display/Polyline2DNode.hh"
@@ -150,6 +151,19 @@ namespace Ravl2::DebugDisplay
     const SDL_FPoint at = imageToScreen(SDL_FPoint {100, 200}, view, SDL_FPoint {-2, 11}, firstPixel);
     CHECK(at.x == 100 + 5 + 2.5f * 10);
     CHECK(at.y == 200 + 7 + 1.5f * 10);
+  }
+
+  TEST_CASE("Display commands are dropped once the window is closed")
+  {
+    DebugDisplay::setHeadlessForTests(true);
+    CHECK_FALSE(DebugDisplay::windowClosed());
+    auto cmd = makeSetBaseImage2D(Array<uint8_t, 2>({2, 2}, uint8_t(1)));
+    cmd->channel = "closed";
+    CHECK(DebugDisplay::enqueue(cmd).has_value());
+    DebugDisplay::setWindowClosedForTests(true);
+    CHECK(DebugDisplay::windowClosed());
+    CHECK_FALSE(DebugDisplay::enqueue(cmd).has_value());
+    DebugDisplay::setWindowClosedForTests(false);
   }
 
   TEST_CASE("Appended plot series are capped")

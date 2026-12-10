@@ -421,6 +421,9 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `DebugDisplay::windowClosed()`: true once the user has closed the display window. Closing it doesn't end the
+  program, which had no way to find out; a live program can now check it each frame and finish normally. After the
+  close, display commands (`ioSave("display://...")`) are dropped instead of filling the queue.
 - SegmentExtrema options to report fewer near-twin sizes of a region (off by default): `setMinAreaRatio()` (how far
   apart in area a region's thresholds must be; 1.15 as before) and `setStableLevelsOnly()` (only levels where the
   margin is a local maximum). See `Image/Segmentation/SegmentExtrema.md`.

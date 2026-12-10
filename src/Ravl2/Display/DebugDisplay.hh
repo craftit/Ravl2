@@ -38,6 +38,15 @@ namespace Ravl2::DebugDisplay
   //! Query whether headless mode is enabled.
   bool isHeadless() noexcept;
 
+  //! @brief True once the user has closed the display window and the display has shut down. Thread-safe.
+  //! Closing the window doesn't end the program: a program that shows frames as it goes (a live camera, say) can
+  //! check this, e.g. once a frame, and finish normally (closing its files) when it's true. After the close,
+  //! enqueue() and so ioSave("display://...") drop what they're given. Always false when headless.
+  [[nodiscard]] bool windowClosed() noexcept;
+
+  //! For tests: mark the window as closed (or not) without one.
+  void setWindowClosedForTests(bool closed) noexcept;
+
   struct IRenderCommand;// fwd decl
 
   //! Initialisation options for the debug display subsystem.
@@ -59,7 +68,8 @@ namespace Ravl2::DebugDisplay
   //! Enqueue a typed render command (command carries its own context, e.g., channel).
   //! Thread-safe.
   //! @param command Shared pointer to a command; may be referenced elsewhere until applied.
-  //! @return std::expected<void, std::string> with error message on failure.
+  //! @return std::expected<void, std::string> with error message on failure: a null command, or the window has
+  //!   been closed (see windowClosed()), when the command is dropped.
   std::expected<void, std::string> enqueue(std::shared_ptr<IRenderCommand> command);
 
 }// namespace Ravl2::DebugDisplay

@@ -285,6 +285,8 @@ namespace Ravl2::DebugDisplay
   {
     std::once_flag g_startOnce;
     std::atomic_bool g_started {false};
+    std::atomic_bool g_windowClosing {false};//!< The user closed the window: commands are dropped from now on.
+    std::atomic_bool g_windowClosed {false}; //!< ... and the display has finished shutting down: see windowClosed().
 
 #ifdef __APPLE__
     // On macOS, track whether we're running on main thread
@@ -661,8 +663,9 @@ namespace Ravl2::DebugDisplay
           forwardKeyboardToImGui(e);
 #endif
           if(e.type == SDL_QUIT) {
-            // Signal quit - return false to break main loop
-            SPDLOG_INFO("DebugDisplay: SDL_QUIT received, requesting shutdown");
+            // Signal quit - return false to break main loop. The program carries on: it can ask windowClosed().
+            SPDLOG_INFO("DebugDisplay: SDL_QUIT received (window closed), shutting the display down");
+            g_windowClosing.store(true, std::memory_order_release);
             if(g_guiThread) {
               g_guiThread->request_stop();
             }
@@ -1090,6 +1093,14 @@ namespace Ravl2::DebugDisplay
         }
       }
 
+      // Commands still queued (images...) will never be shown: free them. Once the window is closed, enqueue()
+      // takes no more.
+      {
+        std::shared_ptr<IRenderCommand> dropped;
+        while(g_queue.tryPop(dropped))
+          dropped.reset();
+      }
+
       // Scene nodes own bgfx textures. g_channels is a static, so left alone it would be destroyed during static
       // destruction, after bgfx::shutdown() and off this thread. Release them here while the renderer is alive.
       g_guiPending.clear();
@@ -1106,6 +1117,10 @@ namespace Ravl2::DebugDisplay
       g_bgfx.shutdown();
 
       g_sdlApp.shutdown();
+      // Only now, with the renderer gone: a program that ends as soon as it sees windowClosed() doesn't race the
+      // teardown (bgfx, Vulkan) into static destruction.
+      if(g_windowClosing.load(std::memory_order_acquire))
+        g_windowClosed.store(true, std::memory_order_release);
       SPDLOG_INFO("DebugDisplay: GUI thread exiting");
     }
   }// namespace
@@ -1153,6 +1168,17 @@ namespace Ravl2::DebugDisplay
     });
   }
 
+  bool windowClosed() noexcept
+  {
+    return g_windowClosed.load(std::memory_order_acquire);
+  }
+
+  void setWindowClosedForTests(bool closed) noexcept
+  {
+    g_windowClosing.store(closed, std::memory_order_release);
+    g_windowClosed.store(closed, std::memory_order_release);
+  }
+
   std::expected<void, std::string> enqueue(std::shared_ptr<IRenderCommand> command)
   {
     if(!g_started.load(std::memory_order_acquire)) {
@@ -1160,6 +1186,11 @@ namespace Ravl2::DebugDisplay
     }
     if(!command) {
       return std::unexpected(std::string {"DebugDisplay enqueue: null command"});
+    }
+    if(g_windowClosing.load(std::memory_order_acquire)) {
+      static std::once_flag logged;
+      std::call_once(logged, [] { SPDLOG_INFO("DebugDisplay: the window has been closed; display commands are dropped"); });
+      return std::unexpected(std::string {"DebugDisplay enqueue: the window has been closed"});
     }
 
     if(!g_queue.tryPush(std::move(command))) {
