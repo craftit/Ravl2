@@ -39,7 +39,8 @@ namespace Ravl2::RealSense
     //! The value of an option as its schema's type.
     json toJson(const json &schema, float value)
     {
-      const std::string type = schema.value("type", "number");
+      const auto found = schema.find("type");
+      const std::string type = found != schema.end() && found->is_string() ? found->get<std::string>() : "number";
       if(type == "boolean")
         return value != 0.0f;
       if(type == "integer" && isWhole(value))
@@ -100,6 +101,12 @@ namespace Ravl2::RealSense
     bool hasMisleadingDefault(rs2_option id)
     {
       return id == RS2_OPTION_THERMAL_COMPENSATION || id == RS2_OPTION_ERROR_POLLING_ENABLED || id == RS2_OPTION_SEQUENCE_NAME;
+    }
+
+    //! Measurements a D455 can only read while streaming. Otherwise they read as null.
+    bool onlyWhileStreaming(rs2_option id)
+    {
+      return id == RS2_OPTION_ASIC_TEMPERATURE || id == RS2_OPTION_PROJECTOR_TEMPERATURE;
     }
 
     //! An option that decides whether another has any effect: it does while 'mode' is on, or off.
@@ -248,7 +255,7 @@ namespace Ravl2::RealSense
     const bool whole = isWhole(r.min) && isWhole(r.max) && isWhole(r.step) && isWhole(r.def);
     if(option.readOnly) {
       // A measurement or a constant: its range says little, and the value can be outside it or have a fraction.
-      f["type"] = "number";
+      f["type"] = onlyWhileStreaming(option.id) ? json::array({"number", "null"}) : json("number");
       f["readOnly"] = true;
       f["x-volatile"] = true;
     } else {
@@ -307,6 +314,9 @@ namespace Ravl2::RealSense
           std::lock_guard guard(*lock);
           return toJson(schema, retryBusy([&] { return options->get(id); }));
         } catch(const std::runtime_error &e) {
+          // A D455 measures these only while streaming: not having one then isn't an error.
+          if(onlyWhileStreaming(id) && std::string_view(e.what()).find("doesn't support") != std::string_view::npos)
+            return nullptr;
           throw AttributeError(AttributeError::Reason::Refused, name, fmt::format("RealSense option '{}' couldn't be read: {}", name, e.what()));
         }
       };

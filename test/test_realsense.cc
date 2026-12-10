@@ -428,6 +428,23 @@ namespace Ravl2::RealSense
     attrs->reset();
     CHECK(sensor->values[RS2_OPTION_LASER_POWER] == 150.0f);
 
+    // Temperatures read as null when the device can't measure them (not streaming); other failures are errors.
+    {
+      struct IdleSensor : SensorOptions {
+        std::vector<OptionInfo> options() override
+        {
+          return {{RS2_OPTION_ASIC_TEMPERATURE, "Asic Temperature", "", {-40, 125, 0, 0}, true, {}},
+                  {RS2_OPTION_MOTION_MODULE_TEMPERATURE, "Motion Module Temperature", "", {-40, 125, 0, 0}, true, {}}};
+        }
+        float get(rs2_option) override { throw std::runtime_error("object doesn't support option #26"); }
+        void set(rs2_option, float) override {}
+      };
+      auto idle = makeSensorAttributes(std::make_shared<IdleSensor>());
+      CHECK(idle->get("asic_temperature").is_null());
+      CHECK_THROWS_AS(idle->get("motion_module_temperature"), AttributeError);
+      CHECK(idle->values()["asic_temperature"].is_null());
+    }
+
     // Set, but never read back: the value sent, not an error.
     sensor->busyReads = 1000;
     CHECK(attrs->set("laser_power", 60) == 60);
