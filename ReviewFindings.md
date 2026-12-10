@@ -257,7 +257,8 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
 - [x] **RealSense `apply()` while streaming and `advanced_mode`:** passed on frood's D455 at `32bd350`: stored settings
   undo a preset and changed options while streaming (no frames lost, one waited for 411 ms) and when idle; a real change of
   `auto_exposure_mode` while streaming is still refused; `--reset` finishes. Temperatures read as null when idle since.
-- [ ] `PinholeCamera0::fromFrameOrigin` uses size - 1 for the focal length where `fromFrame` uses size.
+- [x] `PinholeCamera0::fromFrameOrigin` uses size - 1 for the focal length where `fromFrame` uses size. *(Fixed: size, as
+  `fromFrame`; EnkiVision checked its uses: nothing stored depends on it.)*
 - [ ] **D455 follow-ups** from frood:
   - *(Confirmed on frood, 1d86752)* `Camera::open` with the USB (ASIC) serial works; `asicSerial` is the USB
     serial. Per-stream capture times let the recorder write each stream at its own time.

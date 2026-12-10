@@ -168,12 +168,13 @@ namespace Ravl2
       cam.project(pix,toVector<float>(0,0,distance));
       EXPECT_FLOAT_EQ(pix[0], 0);
       EXPECT_FLOAT_EQ(pix[1], 0);
+      // horizontalSize spans the image from edge to edge, as fromFrame() takes it.
       cam.project(pix,toVector<float>(horizontalSize/2,0.0,distance));
       SPDLOG_INFO("Pix {}", pix);
-      EXPECT_FLOAT_EQ(pix[1], float(frame.max(1)));
+      EXPECT_FLOAT_EQ(pix[1], float(frame.max(1)) + 0.5f);
       cam.project(pix,toVector<float>(-horizontalSize/2,0.0,distance));
       SPDLOG_INFO("Pix {}", pix);
-      EXPECT_FLOAT_EQ(pix[1], float(frame.min(1)));
+      EXPECT_FLOAT_EQ(pix[1], float(frame.min(1)) - 0.5f);
 
       testCamera(cam);
     }

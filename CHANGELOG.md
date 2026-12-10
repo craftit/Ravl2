@@ -27,6 +27,8 @@ may have relied on or worked around: check code that uses them.
 
 ### Changed
 
+- `PinholeCamera0::fromFrameOrigin` takes `horizontalSize` from edge to edge of the image, as `fromFrame` does: its focal
+  length was (width - 1) * distance / horizontalSize, now width * distance / horizontalSize (0.16% longer at 640 pixels).
 - **SegmentExtrema (all three classes) no longer reports a region twice:** thresholds with no pixels between their
   levels gave the same pixels, and both were reported (3% of thresholds on the benchmark clip). The more stable is kept.
 - Subsampled chroma (4:2:2, 4:2:0) is put where JPEG and video put it: converting to it averages the pixels each

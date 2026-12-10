@@ -252,13 +252,15 @@ namespace Ravl2
     //! Construct a camera that fills the image at the given distance
     //! with the camera at the origin looking along the +ve z-axis, at pixel 0,0
     //! @param frame - the image frame for the camera
-    //! @param horizontalSize - the size of the image in the x direction  (frame.range(1))
+    //! @param horizontalSize - the width the image covers at the given distance, from the outer edge of its first
+    //!   column to the outer edge of its last (frame.range(1)), as fromFrame() takes it
     //! @param distance - the distance from the camera to the image plane
     static PinholeCamera0 fromFrameOrigin(const IndexRange<2> &frame,
                                     float horizontalSize,
                                     float distance)
     {
-      float f = float(frame.range(1).size()-1) * distance / (horizontalSize);
+      // (It used width - 1, from the first column's centre to the last's.)
+      float f = float(frame.range(1).size()) * distance / (horizontalSize);
       return fromParameters<CameraCoordinateSystemT::Native>(f,{0,0},Isometry3<float>(Quaternion<float>::identity(),{0,0,0}),frame);
     }
     
