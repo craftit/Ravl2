@@ -1,11 +1,19 @@
 #include "Ravl2/Display/Image2DNodeBase.hh"
 
+#include <format>
+
 #if defined(RAVL2_WITH_BGFX)
 #include <bgfx/bgfx.h>
 #endif
 
 namespace Ravl2::DebugDisplay
 {
+
+  std::string Image2DNodeBase::coordinateText(int x, int y) const
+  {
+    return std::format("row: {}, col: {}", originRow + y, originCol + x);
+  }
+
 
   Image2DNodeBase::~Image2DNodeBase()
   {

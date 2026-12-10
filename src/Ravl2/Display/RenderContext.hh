@@ -20,6 +20,7 @@ namespace Ravl2::DebugDisplay
     ImDrawList *imguiDrawList = nullptr;//!< ImGui draw list for overlays
     SDL_FPoint origin {0.f, 0.f};       //!< Screen-space origin (top-left of content area)
     ScaleTranslate<float, 2> view2D {}; //!< 2D view transform (scale + translation)
+    SDL_FPoint firstPixel {0.f, 0.f};   //!< Image coordinates of the image's first pixel (x = column, y = row)
   };
 
 }// namespace Ravl2::DebugDisplay

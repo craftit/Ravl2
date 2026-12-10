@@ -26,6 +26,7 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+
 - **`fit(Projection, to, from)` with four points returns false if three of them are in line**, in either set, and leaves
   the projection unchanged. It used to return true with a meaningless one: check the result if you ignored it. It is now
   worked out in closed form, in double: more accurate with `float`, faster, and right when the origin maps to infinity.
@@ -241,6 +242,9 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- Display shows images that don't start at (0, 0) in their own coordinates: overlays were off by the image's origin, the
+  pixel readout counted from 0 (it now says "row, col" in the image's coordinates), and `int16_t`/`int32_t` images
+  were copied from (0, 0), the wrong pixels or outside the image.
 - Display polyline overlays are drawn with whole numbers at the pixels' centres. They were half an image pixel up and
   left, which showed when zoomed in. If you added half a pixel to make up for it, stop.
 - `DPinholeCamera03DBodyC` (OpenGL) renders what the camera sees: it was half a pixel off, and ignored where the canvas

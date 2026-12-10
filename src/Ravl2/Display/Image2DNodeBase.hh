@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include "Ravl2/Display/ISceneNode.hh"
 #include "Ravl2/Display/RenderContext.hh"
 
@@ -15,6 +16,10 @@ namespace Ravl2::DebugDisplay
     // Common properties
     int width = 0;
     int height = 0;
+    //! The image coordinates of the first pixel: (row, col) = (originRow, originCol). Pixel queries take positions
+    //! from the first pixel (0 to width - 1, 0 to height - 1); what's shown and overlays use the image's own.
+    int originRow = 0;
+    int originCol = 0;
 
     // GPU texture resources (bgfx). Always declared, even without RAVL2_WITH_BGFX,
     // because that define is PRIVATE to Ravl2Display: a conditional layout would make
@@ -40,6 +45,9 @@ namespace Ravl2::DebugDisplay
 
     //! Upload type-specific data to GPU - must be implemented by derived classes
     virtual void uploadToGPU() = 0;
+
+    //! The text for the pixel at (x, y) from the first pixel, in the image's own coordinates.
+    [[nodiscard]] std::string coordinateText(int x, int y) const;
 
     // Accessors
     int getWidth() const { return width; }

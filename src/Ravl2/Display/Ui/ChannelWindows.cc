@@ -282,8 +282,8 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
                 // Map mouse to image pixel using image origin + view2D transform (reuse sx,sy,tx,ty from above)
                 const float denomX = (sx != 0.0f) ? sx : 1.0f;
                 const float denomY = (sy != 0.0f) ? sy : 1.0f;
-                const int ix = static_cast<int>((fx - (origin.x + tx)) / denomX);
-                const int iy = static_cast<int>((fy - (origin.y + ty)) / denomY);
+                const int ix = static_cast<int>(std::floor((fx - (origin.x + tx)) / denomX));
+                const int iy = static_cast<int>(std::floor((fy - (origin.y + ty)) / denomY));
 
                 // Query pixel information
                 PixelQueryResult queryResult = ch.sceneContent->queryPixelInfo(ix, iy);
@@ -309,6 +309,7 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
           rc.imguiDrawList = ImGui::GetWindowDrawList();
           rc.origin = origin;
           rc.view2D = ch.view2D;
+          rc.firstPixel = imageNode ? SDL_FPoint {float(imageNode->originCol), float(imageNode->originRow)} : SDL_FPoint {0.f, 0.f};
 
           // Render the scene content (includes overlays if using CompositeNode)
           ch.sceneContent->render(rc);

@@ -12,11 +12,13 @@
 namespace Ravl2::DebugDisplay
 {
 
-  SDL_FPoint imageToScreen(const SDL_FPoint &origin, const Ravl2::ScaleTranslate<float, 2> &view, const SDL_FPoint &at) noexcept
+  SDL_FPoint imageToScreen(const SDL_FPoint &origin, const Ravl2::ScaleTranslate<float, 2> &view, const SDL_FPoint &at,
+                           const SDL_FPoint &firstPixel) noexcept
   {
     const auto &scale = view.scaleVector();
     const auto &offset = view.translation();
-    return SDL_FPoint {origin.x + offset[0] + (at.x + 0.5f) * scale[0], origin.y + offset[1] + (at.y + 0.5f) * scale[1]};
+    return SDL_FPoint {origin.x + offset[0] + (at.x - firstPixel.x + 0.5f) * scale[0],
+                       origin.y + offset[1] + (at.y - firstPixel.y + 0.5f) * scale[1]};
   }
 
   void Polyline2DNode::render(RenderContext &ctx)
@@ -27,7 +29,7 @@ namespace Ravl2::DebugDisplay
     const size_t n = m_vertices.size();
     if(n < 2) return;
     auto toScreen = [&ctx](const SDL_FPoint &at) {
-      const SDL_FPoint p = imageToScreen(ctx.origin, ctx.view2D, at);
+      const SDL_FPoint p = imageToScreen(ctx.origin, ctx.view2D, at, ctx.firstPixel);
       return ImVec2(p.x, p.y);
     };
 

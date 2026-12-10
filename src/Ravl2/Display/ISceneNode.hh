@@ -11,7 +11,7 @@ namespace Ravl2::DebugDisplay
   //! Result from querying pixel information at a specific coordinate.
   struct PixelQueryResult {
     bool valid = false;                  //!< Hit test success
-    std::string coordinateText;          //!< "x: 123, y: 456"
+    std::string coordinateText;          //!< "row: 456, col: 123", in the image's own coordinates
     std::string valueText;               //!< Type-specific formatted value
     std::optional<std::string> extraInfo;//!< Optional additional details
   };

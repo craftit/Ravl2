@@ -47,7 +47,7 @@ namespace Ravl2::DebugDisplay
 
     return {
       .valid = true,
-      .coordinateText = std::format("x: {}, y: {}", x, y),
+      .coordinateText = coordinateText(x, y),
       .valueText = std::format("Value: {}", value),
       .extraInfo = std::nullopt};
   }
@@ -167,7 +167,7 @@ namespace Ravl2::DebugDisplay
 
     return {
       .valid = true,
-      .coordinateText = std::format("x: {}, y: {}", x, y),
+      .coordinateText = coordinateText(x, y),
       .valueText = formatValue(value),
       .extraInfo = formatExtra(value)};
   }
@@ -259,7 +259,7 @@ namespace Ravl2::DebugDisplay
 
     return {
       .valid = true,
-      .coordinateText = std::format("x: {}, y: {}", x, y),
+      .coordinateText = coordinateText(x, y),
       .valueText = formatValue(value),
       .extraInfo = std::nullopt};
   }
@@ -327,7 +327,7 @@ namespace Ravl2::DebugDisplay
 
     return {
       .valid = true,
-      .coordinateText = std::format("x: {}, y: {}", x, y),
+      .coordinateText = coordinateText(x, y),
       .valueText = formatValue(value),
       .extraInfo = std::nullopt};
   }
@@ -423,7 +423,7 @@ namespace Ravl2::DebugDisplay
 
     return {
       .valid = true,
-      .coordinateText = std::format("x: {}, y: {}", x, y),
+      .coordinateText = coordinateText(x, y),
       .valueText = formatValue(value),
       .extraInfo = std::nullopt};
   }

@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "Ravl2/Array.hh"
 #include "Ravl2/Display/AddPolylineOverlay2D.hh"
 #include "Ravl2/Display/AddSeriesData.hh"
 #include "Ravl2/Display/Channel.hh"
@@ -119,6 +120,36 @@ namespace Ravl2::DebugDisplay
     const SDL_FPoint corner = imageToScreen(SDL_FPoint {100, 200}, view, SDL_FPoint {-0.5f, -0.5f});
     CHECK(corner.x == 105.0f);
     CHECK(corner.y == 207.0f);
+  }
+
+  TEST_CASE("Images not starting at 0 keep their coordinates")
+  {
+    // An image from (10, -4): rows 10..12, columns -4..-1.
+    Array<int16_t, 2> img(IndexRange<2>({{10, 12}, {-4, -1}}));
+    for(int r : img.range(0))
+      for(int c : img.range(1))
+        img[r][c] = int16_t(r * 100 + c);
+    ChannelRegistry channels;
+    auto cmd = makeSetBaseImage2D(img);
+    cmd->channel = "img";
+    cmd->apply(channels);
+    auto *node = dynamic_cast<Image2DNode<int16_t> *>(channels.getOrCreateChannel("img").sceneContent.get());
+    REQUIRE(node != nullptr);
+    CHECK(node->getWidth() == 4);
+    CHECK(node->getHeight() == 3);
+    CHECK(node->samplePixel(0, 0) == 10 * 100 - 4);// The first pixel, not (0, 0)
+    CHECK(node->samplePixel(3, 2) == 12 * 100 - 1);
+    // The readout gives the image's own coordinates.
+    const auto query = node->queryPixelInfo(1, 2);
+    REQUIRE(query.valid);
+    CHECK(query.coordinateText == "row: 12, col: -3");
+
+    // An overlay point on pixel (row 11, col -2) is drawn on that pixel: the image's second row, third column.
+    const ScaleTranslate<float, 2> view(toVector<float>(10, 10), toVector<float>(5, 7));
+    const SDL_FPoint firstPixel {float(node->originCol), float(node->originRow)};
+    const SDL_FPoint at = imageToScreen(SDL_FPoint {100, 200}, view, SDL_FPoint {-2, 11}, firstPixel);
+    CHECK(at.x == 100 + 5 + 2.5f * 10);
+    CHECK(at.y == 200 + 7 + 1.5f * 10);
   }
 
   TEST_CASE("Appended plot series are capped")

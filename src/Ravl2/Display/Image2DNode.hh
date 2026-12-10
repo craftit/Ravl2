@@ -74,7 +74,7 @@ namespace Ravl2::DebugDisplay
 
       return {
         .valid = true,
-        .coordinateText = std::format("x: {}, y: {}", x, y),
+        .coordinateText = this->coordinateText(x, y),
         .valueText = formatValue(value),
         .extraInfo = extra.empty() ? std::nullopt : std::optional(extra)};
     }
