@@ -325,6 +325,8 @@ int main(int argc, char **argv)
   int maxHoles = -1;
   int stableDelta = 5;
   double maxVariation = 0.25;
+  double minAreaRatio = 1.15;
+  bool stableOnly = false;
 
   app.add_option("-i,--input", filePath, "Input video file");
   app.add_option("--algorithm", algorithmName, "Extractor: matas, linear, or er");
@@ -340,6 +342,8 @@ int main(int argc, char **argv)
   app.add_option("--mode", modeName, "Output mode: boundary, mask, or callback");
   app.add_flag("--inv", invert, "Invert luma before segmentation");
   app.add_flag("--reject-border", rejectBorder, "Reject regions that touch the image boundary");
+  app.add_option("--min-area-ratio", minAreaRatio, "Minimum area ratio between a region's thresholds");
+  app.add_flag("--stable-only", stableOnly, "Report only levels where the margin is a local maximum");
   CLI11_PARSE(app, argc, argv);
 
   if(minSize <= 0 || minMargin < 0 || limit < 0 || repeat == 0) {
@@ -424,6 +428,8 @@ int main(int argc, char **argv)
     const auto benchmarkStart = Clock::now();
     const auto run = [&](auto &segment) {
       segment.setRejectBorderRegions(rejectBorder);
+      segment.setMinAreaRatio(minAreaRatio);
+      segment.setStableLevelsOnly(stableOnly);
       for(size_t pass = 0; pass < repeat; ++pass) {
         for(const auto &frame : frames) {
           FrameResult result = segment.process(frame, mode);

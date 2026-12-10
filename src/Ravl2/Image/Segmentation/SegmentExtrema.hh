@@ -95,6 +95,37 @@ namespace Ravl2
       return mRejectBorderRegions;
     }
 
+    //! @brief How far apart in area a region's thresholds must be (default 1.15).
+    //! Within one region, a threshold whose area (at the start of its margin) is less than this times the last
+    //! kept one's replaces it if it is more stable, and is dropped otherwise. Larger values report fewer, more
+    //! different sizes of each region: 1.25 matches OpenCV's minDiversity of 0.2.
+    void setMinAreaRatio(double ratio)
+    {
+      mMinAreaRatio = ratio;
+    }
+
+    //! The minimum area ratio between a region's thresholds.
+    [[nodiscard]] double minAreaRatio() const
+    {
+      return mMinAreaRatio;
+    }
+
+    //! @brief Report only the most stable levels of each region (default off).
+    //! Off, every level whose margin is over the minimum is a candidate, so a region that stays stable while it
+    //! grows is reported every minAreaRatio() of area. On, only levels where the margin is a local maximum (the
+    //! middle of a flat top) are, as in Nistér and Stewénius's and OpenCV's MSER.
+    //! (Twins come from one region record: when two regions merge, the larger keeps its record and goes on.)
+    void setStableLevelsOnly(bool only)
+    {
+      mStableLevelsOnly = only;
+    }
+
+    //! Whether only the most stable levels are reported.
+    [[nodiscard]] bool stableLevelsOnly() const
+    {
+      return mStableLevelsOnly;
+    }
+
 
   protected:
     //! Extrema threshold information.
@@ -262,12 +293,15 @@ namespace Ravl2
     bool mMaxSizeIsImageArea = true;// Set mMaxSize to the area of each image.
     bool mRejectBorderRegions = false;
     int mMinMargin = 0;
+    double mMinAreaRatio = 1.15;
+    bool mStableLevelsOnly = false;
     const int mLimitMaxValue = 0;// Maximum image value that will be encountered.
 
   private:
     std::vector<ExtremaThreshold> mThreshBuf;//!< Working space for thresholds().
     std::vector<uint32_t> mCumHist;          //!< Working space for thresholds().
     std::vector<int32_t> mCumPerimeter;      //!< Working space for thresholds().
+    std::vector<std::pair<int, int>> mLevelMargins;//!< Working space for thresholds(): (level, margin).
 
     std::vector<HistStackC> histStack;
   };

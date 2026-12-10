@@ -27,6 +27,8 @@ may have relied on or worked around: check code that uses them.
 
 ### Changed
 
+- **SegmentExtrema (all three classes) no longer reports a region twice:** thresholds with no pixels between their
+  levels gave the same pixels, and both were reported (3% of thresholds on the benchmark clip). The more stable is kept.
 - Subsampled chroma (4:2:2, 4:2:0) is put where JPEG and video put it: converting to it averages the pixels each
   sample stands for (it took the top-left one), and converting from it interpolates (it copied each sample to all
   its pixels). Full range families (RAVL2's YUV, JPEG) are centred on each pair of pixels, limited range (video) in
@@ -417,6 +419,9 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- SegmentExtrema options to report fewer near-twin sizes of a region (off by default): `setMinAreaRatio()` (how far
+  apart in area a region's thresholds must be; 1.15 as before) and `setStableLevelsOnly()` (only levels where the
+  margin is a local maximum). See `Image/Segmentation/SegmentExtrema.md`.
 - `OptimiseBobyqa` can have a scale for each variable (`variableScale`, also in its configuration), for variables in
   different units such as metres and radians. Without one it works as before.
 - `warp` works in `double` (`warp<mode, double>(...)` with `double` transforms), which didn't compile.

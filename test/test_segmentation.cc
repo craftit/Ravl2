@@ -233,6 +233,56 @@ namespace Ravl2
     CHECK_NOTHROW((void)segmentSingle.apply(single));
   }
 
+  TEST_CASE("SegmentExtrema threshold thinning options")
+  {
+    // Smoothed noise: many regions, each stable over several levels.
+    std::mt19937 rng(7);
+    std::uniform_int_distribution<int> noise(0, 255);
+    Array<int, 2> raw({64, 64});
+    for(auto &v : raw)
+      v = noise(rng);
+    Array<uint8_t, 2> img({64, 64});
+    for(int r = 0; r < 64; ++r)
+      for(int c = 0; c < 64; ++c) {
+        int sum = 0;
+        int n = 0;
+        for(int dr = -3; dr <= 3; ++dr)
+          for(int dc = -3; dc <= 3; ++dc)
+            if(raw.range().contains(toIndex(r + dr, c + dc))) {
+              sum += raw[r + dr][c + dc];
+              ++n;
+            }
+        img[r][c] = uint8_t(std::clamp((sum / n - 128) * 4 + 128, 0, 255));
+      }
+    auto thresholds = [&img](SegmentExtrema<uint8_t> &segment) {
+      std::vector<std::tuple<int, int, int, uint32_t>> found;// (seed row, seed col, threshold, area)
+      segment.apply(img, [&found](const Index<2> &seed, int thresh, uint32_t area) { found.emplace_back(seed[0], seed[1], thresh, area); });
+      return found;
+    };
+    SegmentExtrema<uint8_t> segment(10, 5);
+    const auto all = thresholds(segment);
+    REQUIRE(all.size() > 20);
+    // No region is reported twice: thresholds with no pixels between them give the same pixels.
+    for(size_t i = 0; i < all.size(); ++i)
+      for(size_t j = i + 1; j < all.size(); ++j) {
+        const auto &[r1, c1, t1, a1] = all[i];
+        const auto &[r2, c2, t2, a2] = all[j];
+        CHECK_FALSE((r1 == r2 && c1 == c2 && a1 == a2));
+      }
+
+    CHECK(segment.minAreaRatio() == 1.15);
+    segment.setMinAreaRatio(1.5);
+    const auto diverse = thresholds(segment);
+    CHECK(diverse.size() < all.size());
+
+    segment.setMinAreaRatio(1.15);
+    segment.setStableLevelsOnly(true);
+    CHECK(segment.stableLevelsOnly());
+    const auto stable = thresholds(segment);
+    CHECK(!stable.empty());
+    CHECK(stable.size() < all.size());
+  }
+
   TEST_CASE("SegmentExtremaLinear matches nested regions and flood-fill areas")
   {
     Array<uint8_t, 2> nested({32, 32}, 220);

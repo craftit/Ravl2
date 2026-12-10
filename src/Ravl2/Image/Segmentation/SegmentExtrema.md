@@ -31,6 +31,23 @@ The client code that uses them is outside this repository; matching IO is suffic
 ROIs must be non-overlapping (`std::invalid_argument` otherwise); ROI-edge contact counts as border contact, and
 outputs are confined to the ROI (fenced copy when border rejection is off).
 
+## Thinning thresholds
+
+A region that stays stable while it grows is reported again every 15% of area, so many regions have nested near
+twins with near-copy descriptors (EnkiVision measured 40-80% on D455 frames). Two options, off by default, apply to
+all three classes through `SegmentExtremaCore`:
+
+- `setMinAreaRatio(r)` (default 1.15): how far apart in area one region's thresholds must be. 1.25 matches OpenCV's
+  minDiversity of 0.2.
+- `setStableLevelsOnly(true)`: candidates are only the levels where the margin is a local maximum (the middle of
+  a flat top), instead of every level over the minimum margin.
+
+On the clip (Matas, callback): 251588 thresholds by default, 198639 with a ratio of 1.25, 237099 with stable levels
+only, 194692 with both. The benchmark takes `--min-area-ratio` and `--stable-only`.
+
+Twins can't come from different region records: when two regions merge, the larger keeps its record and goes on,
+so a parent is at least twice the area of the child that merged into it. A parent/child check found none.
+
 ## Benchmark
 
 `examples/benchmarkExtrema.cc` (target `benchmarkExtrema`, built when `Ravl2Video` is available). It preloads the
@@ -51,15 +68,17 @@ Any change intended to be output-preserving must reproduce these.
 
 | Algorithm / mode | Rejection off | Rejection on |
 |---|---|---|
-| Matas callback | `6277540767703492383` | `8432561831500291725` |
-| Matas boundary | `11162639860117908659` | `10815101456019115060` |
-| Linear callback | `8401939234831636663` | — |
-| Linear boundary | `4154206081264738590` | `11414942050924515550` |
+| Matas callback | `13342902109910498972` | `14850043834330138474` |
+| Matas boundary | `2587214462386979622` | `14816294769011968448` |
+| Linear callback | `6512863698279527365` | — |
+| Linear boundary | `5006836938112627283` | `11528881856751801780` |
 | ER (MSER) | same as Matas | same as Matas |
 | ER stable callback | `9173906401237470793` | — |
 | ER stable boundary | — | `17814903078825658107` |
 
-Notes: the rejection-on values changed intentionally in `78b3358` (border cutoff in `thresholds()`). The older
+Notes: all but ER stable changed when thresholds giving the same pixels (no pixels between the levels) were
+merged into one (3% of thresholds on the clip; the counts were 259243 with rejection off and 237944 on, now 251588
+and 230883). The rejection-on values changed intentionally in `78b3358` (border cutoff in `thresholds()`). The older
 linear rejection-on value `5227713891345708311` predates that fix.
 
 ### Performance (2026-12-05, Release, one run each, ±2–5% noise)

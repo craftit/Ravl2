@@ -443,6 +443,36 @@ namespace Ravl2
       nthresh = 0;
       ONDEBUG(SPDLOG_INFO("Min={} Max={} Init={} MaxSize={}", minValue, maxValue, i, mMaxSize));
       size_t lastThresh = 0;
+      if(mStableLevelsOnly) {
+        // The margin at every level, then the local maxima (the middle of a flat top) over the minimum.
+        mLevelMargins.clear();
+        for(up = i + 1; up < maxValue && i < maxValue && i < touchLimit; i++) {
+          auto area_i = chist[size_t(i)];
+          if(area_i > mMaxSize)
+            break;
+          auto half_perimeter_i = intRound<double, decltype(area_i)>(2.1 * std::sqrt(double(area_i))) + area_i;
+          while(up <= maxValue && chist[size_t(up)] < half_perimeter_i)
+            up++;
+          mLevelMargins.emplace_back(i, up - i);
+        }
+        const auto &levels = mLevelMargins;
+        for(size_t a = 0; a < levels.size();) {
+          size_t b = a;
+          while(b + 1 < levels.size() && levels[b + 1].second == levels[a].second)
+            ++b;
+          const int margin = levels[a].second;
+          const bool leftLower = a == 0 || levels[a - 1].second < margin;
+          const bool rightLower = b + 1 == levels.size() || levels[b + 1].second < margin;
+          const int pos = levels[(a + b) / 2].first;
+          if(leftLower && rightLower && margin > mMinMargin && chist[size_t(pos + margin / 2)] <= mMaxSize) {
+            ExtremaThreshold &et = thresh[nthresh++];
+            et.mPos = pos;
+            et.mMargin = margin;
+            et.mThresh = pos + margin / 2;
+          }
+          a = b + 1;
+        }
+      } else
       for(up = i + 1; up < maxValue && i < maxValue && i < touchLimit; i++) {
         auto area_i = chist[size_t(i)];
         if(area_i > mMaxSize) {
@@ -487,7 +517,7 @@ namespace Ravl2
       unsigned lastInd = 0;
       for(unsigned j = 0; j < nthresh; j++) {
         auto size = chist[size_t(thresh[j].mPos)];
-        if((lastSize * 1.15) > size) {// Is size only slightly different ?
+        if((lastSize * mMinAreaRatio) > size) {// Is size only slightly different ?
           if(thresh[j].mMargin > thresh[lastInd].mMargin) {
             newthresh.back() = thresh[j];// Move threshold if margin is bigger.
             newthresh.back().mArea = chist[size_t(thresh[j].mThresh)];
@@ -505,6 +535,19 @@ namespace Ravl2
         lastInd = j;
       }
 
+      // Thresholds with no pixels between them give the same region: keep the most stable.
+      for(size_t j = 1; j < newthresh.size();) {
+        auto same = std::find_if(newthresh.begin(), newthresh.begin() + std::ptrdiff_t(j),
+                                 [area = newthresh[j].mArea](const ExtremaThreshold &t) { return t.mArea == area; });
+        if(same == newthresh.begin() + std::ptrdiff_t(j)) {
+          ++j;
+          continue;
+        }
+        if(newthresh[j].mMargin > same->mMargin)
+          *same = newthresh[j];
+        newthresh.erase(newthresh.begin() + std::ptrdiff_t(j));
+      }
+
       if(!newthresh.empty()) {
         if(mRejectBorderRegions) {
           newthresh.erase(std::remove_if(newthresh.begin(), newthresh.end(), [touchLevel = regionCounts.mTouchLevel](const ExtremaThreshold &threshold) {
@@ -518,6 +561,6 @@ namespace Ravl2
       }
       ONDEBUG(SPDLOG_INFO("thresholds={} Kept={}", nthresh, it->nThresh));
     }// for(SArray1dIterC<ExtremaRegion> it(...
-    //cerr << "SegmentExtremaBase::thresholds() Interesting regions=" << regions <<" \n";
   }
+
 }// namespace Ravl2
