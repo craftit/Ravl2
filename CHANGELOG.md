@@ -27,6 +27,11 @@ may have relied on or worked around: check code that uses them.
 
 ### Changed
 
+- Subsampled chroma (4:2:2, 4:2:0) is put where JPEG and video put it: converting to it averages the pixels each
+  sample stands for (it took the top-left one), and converting from it interpolates (it copied each sample to all
+  its pixels). Full range families (RAVL2's YUV, JPEG) are centred on each pair of pixels, limited range (video) in
+  line with the left one; `convertYCbCrFamily` moves the samples when that changes. Colours change slightly, mostly
+  at edges. 4:2:0 to RGB is about twice as slow in RAVL2 (1080p: 38 ms); RGB to 4:2:0 is faster.
 - **`fit(Projection, to, from)` with four points returns false if three of them are in line**, in either set, and leaves
   the projection unchanged. It used to return true with a meaningless one: check the result if you ignored it. It is now
   worked out in closed form, in double: more accurate with `float`, faster, and right when the origin maps to infinity.

@@ -10,6 +10,8 @@
 #include <utility>
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <vector>
 #include <limits>
 #include <type_traits>
 #include <spdlog/spdlog.h>
@@ -266,9 +268,121 @@ namespace Ravl2
       return Channel;
     }
 
+    //! @brief Where the plane's samples are in the image: sample p along dimension dim is at master position
+    //! p * scale + sampleOffset(dim). A subsampled sample is centred on the pixels it stands for, except that a video
+    //! family's chroma is in line with the left pixel of each pair (see chromaCositedLeft()).
+    [[nodiscard]] static constexpr float sampleOffset(unsigned dim) noexcept
+    {
+      const int s = scale_type::scale(dim);
+      if(s == 1)
+        return 0.0f;
+      constexpr auto family = ycbcrFamilyOf(Channel);
+      if constexpr(Dims >= 2 && family.has_value()) {
+        if(dim == Dims - 1 && chromaCositedLeft(*family))
+          return 0.0f;
+      }
+      return float(s - 1) / 2.0f;
+    }
+
   private:
     array_type m_data;
   };
+
+  namespace detail
+  {
+    //! A sample index along one dimension and its weight.
+    struct SampleTap {
+      int index = 0;
+      float weight = 0.0f;
+    };
+
+    //! @brief The two samples to interpolate a plane at master position x along one dimension, linearly.
+    //! The plane's samples are at index * scale + offset; beyond the first or last sample (first, last), the end one.
+    //! The second tap may have weight 0.
+    [[nodiscard]] inline std::array<SampleTap, 2> interpolationTaps(float x, int scale, float offset, int first, int last) noexcept
+    {
+      const float u = (x - offset) / float(scale);
+      const float fl = std::floor(u);
+      const int q = int(fl);
+      const float f = u - fl;
+      if(q < first)
+        return {SampleTap {first, 1.0f}, SampleTap {first, 0.0f}};
+      if(q >= last)
+        return {SampleTap {last, 1.0f}, SampleTap {last, 0.0f}};
+      return {SampleTap {q, 1.0f - f}, SampleTap {q + 1, f}};
+    }
+
+    //! @brief The source samples, with their weights, that make destination sample p along one dimension.
+    //! Where the destination is subsampled, its sample is filtered from the image pixels it stands for: a centred
+    //! one averages its block, a left co-sited one weights the pixels around it 1, 2, 1 (for a scale of 2). Pixels
+    //! outside the image [lo, hi] are left out. Each pixel's value is interpolated from the source samples, so any
+    //! source scale and position works. Same scale and position: the sample itself.
+    [[nodiscard]] inline std::vector<SampleTap> resampleTaps(int p, int dstScale, float dstOffset, int srcScale, float srcOffset,
+                                                             int srcFirst, int srcLast, int lo, int hi)
+    {
+      std::vector<SampleTap> taps;
+      if(dstScale == srcScale && dstOffset == srcOffset) {
+        taps.push_back({std::clamp(p, srcFirst, srcLast), 1.0f});
+        return taps;
+      }
+      const int start = p * dstScale;
+      const bool centred = dstScale == 1 || dstOffset != 0.0f;
+      const int from = std::max(centred ? start : start - (dstScale - 1), lo);
+      const int to = std::min(start + dstScale - 1, hi);
+      auto pixelWeight = [&](int x) { return centred ? 1.0f : float(dstScale - std::abs(x - start)); };
+      float total = 0.0f;
+      for(int x = from; x <= to; ++x)
+        total += pixelWeight(x);
+      auto add = [&taps](const SampleTap &t, float w) {
+        if(t.weight == 0.0f)
+          return;
+        for(auto &have : taps) {
+          if(have.index == t.index) {
+            have.weight += w * t.weight;
+            return;
+          }
+        }
+        taps.push_back({t.index, w * t.weight});
+      };
+      if(total == 0.0f) {// No pixel of the image (a sample past its end): the nearest.
+        for(const auto &t : interpolationTaps(float(std::clamp(start, lo, hi)), srcScale, srcOffset, srcFirst, srcLast))
+          add(t, 1.0f);
+        return taps;
+      }
+      for(int x = from; x <= to; ++x)
+        for(const auto &t : interpolationTaps(float(x), srcScale, srcOffset, srcFirst, srcLast))
+          add(t, pixelWeight(x) / total);
+      return taps;
+    }
+
+    //! @brief Fill a 2D plane by resampling: each destination sample is the weighted sum of value(row, col) over
+    //! source samples (see resampleTaps()), passed to store() for the destination's type.
+    template <typename DstPlaneT, typename ValueFnT, typename StoreFnT>
+    void resamplePlane2D(DstPlaneT &dst, const IndexRange<2> &master, const std::array<int, 2> &srcScale,
+                         const std::array<float, 2> &srcOffset, const IndexRange<2> &srcRange, ValueFnT &&value, StoreFnT &&store)
+    {
+      auto &d = dst.data();
+      if(d.range().empty() || master.empty() || srcRange.empty())
+        return;
+      std::array<std::vector<std::vector<SampleTap>>, 2> taps;
+      for(unsigned k = 0; k < 2; ++k) {
+        for(int p : d.range(k))
+          taps[k].push_back(resampleTaps(p, DstPlaneT::getScale(k), DstPlaneT::sampleOffset(k), srcScale[k], srcOffset[k],
+                                         srcRange.min(k), srcRange.max(k), master.min(k), master.max(k)));
+      }
+      for(int r : d.range(0)) {
+        const auto &rowTaps = taps[0][std::size_t(r - d.range(0).min())];
+        for(int c : d.range(1)) {
+          const auto &colTaps = taps[1][std::size_t(c - d.range(1).min())];
+          float sum = 0.0f;
+          for(const auto &rt : rowTaps)
+            for(const auto &ct : colTaps)
+              sum += rt.weight * ct.weight * value(rt.index, ct.index);
+          d[r][c] = store(sum);
+        }
+      }
+    }
+  }// namespace detail
 
   //! Collection of image planes with potentially different types and scaling factors
   //! @tparam Dims The number of dimensions for the planar image
@@ -376,7 +490,7 @@ namespace Ravl2
       return sampleTypedPackedPixel<ComponentT>(masterIndex, std::make_index_sequence<sizeof...(PlaneTypes)> {});
     }
 
-    //! Create a packed pixel of type PixelT at the given master coordinate
+    //! Create a packed pixel of type PixelT at the given master coordinate, interpolating subsampled planes
     //! @tparam PixelT The packed pixel type to create
     //! @tparam CompT The component type to use for the pixel
     //! @param masterIndex The master coordinate to sample from
@@ -386,13 +500,23 @@ namespace Ravl2
     {
       // Create the pixel with default values
       PixelT<CompT, Channels...> result;
+      // Subsampled planes are interpolated: copying a sample to all the pixels it covers puts it half a pixel off.
       if constexpr(std::is_floating_point_v<CompT>) {
-        // Make sure we go via floating point for better interpolation.
-        assign(result, cast<CompT>(masterIndex));
+        assign(result, interpolated<CompT>(masterIndex));
       } else {
-        assign(result, at(masterIndex));
+        using PlaneValueT = typename std::tuple_element_t<0, std::tuple<PlaneTypes...>>::value_type;
+        assign(result, interpolated<PlaneValueT>(masterIndex));
       }
       return result;
+    }
+
+    //! @brief The pixel at an image position, each subsampled plane interpolated from where its samples are
+    //! (see PixelPlane::sampleOffset()), as CompT components. Full resolution planes give their own values.
+    //! (at() and cast() give the sample covering the position instead.)
+    template <typename CompT>
+    [[nodiscard]] auto interpolated(const Index<Dims> &masterIndex) const
+    {
+      return interpolatedImpl<CompT>(masterIndex, std::make_index_sequence<sizeof...(PlaneTypes)> {});
     }
 
     // Helper to get a plane's channel type by runtime index
@@ -573,6 +697,58 @@ namespace Ravl2
       return packed;
     }
 
+    //! One channel of interpolated().
+    template <typename CompT, std::size_t I>
+    [[nodiscard]] CompT interpolatedChannel(const Index<Dims> &masterIndex) const
+    {
+      using PlaneT = std::tuple_element_t<I, std::tuple<PlaneTypes...>>;
+      using PlaneValueT = typename PlaneT::value_type;
+      constexpr ImageChannel channel = PlaneT::getChannelType();
+      const auto &plane = std::get<I>(m_planes);
+      constexpr bool fullResolution = [] {
+        for(unsigned d = 0; d < Dims; ++d)
+          if(PlaneT::getScale(d) != 1)
+            return false;
+        return true;
+      }();
+      if constexpr(fullResolution || Dims != 2) {
+        if(!plane.containsMaster(masterIndex))
+          return PixelTypeTraits<CompT, channel>::defaultValue;
+        return get<channel, CompT>(plane.atMaster(masterIndex));
+      } else {
+        const auto &data = plane.data();
+        if(data.range().empty())
+          return PixelTypeTraits<CompT, channel>::defaultValue;
+        const auto rows = detail::interpolationTaps(float(masterIndex[0]), PlaneT::getScale(0), PlaneT::sampleOffset(0), data.range(0).min(), data.range(0).max());
+        const auto cols = detail::interpolationTaps(float(masterIndex[1]), PlaneT::getScale(1), PlaneT::sampleOffset(1), data.range(1).min(), data.range(1).max());
+        float sum = 0.0f;
+        for(const auto &rt : rows)
+          for(const auto &ct : cols)
+            if(rt.weight * ct.weight != 0.0f) {
+              if constexpr(std::is_floating_point_v<CompT>)
+                sum += rt.weight * ct.weight * float(get<channel, CompT>(data[rt.index][ct.index]));
+              else
+                sum += rt.weight * ct.weight * float(data[rt.index][ct.index]);
+            }
+        if constexpr(std::is_floating_point_v<CompT>) {
+          return CompT(sum);
+        } else if constexpr(std::is_integral_v<PlaneValueT>) {
+          const auto v = PlaneValueT(std::clamp(std::floor(sum + 0.5f), float(std::numeric_limits<PlaneValueT>::lowest()), float(std::numeric_limits<PlaneValueT>::max())));
+          return get<channel, CompT>(v);
+        } else {
+          return get<channel, CompT>(PlaneValueT(sum));
+        }
+      }
+    }
+
+    template <typename CompT, std::size_t... Is>
+    [[nodiscard]] auto interpolatedImpl(const Index<Dims> &masterIndex, std::index_sequence<Is...>) const
+    {
+      Pixel<CompT, planeChannelType<Is>()...> packed;
+      ((packed.template set<planeChannelType<Is>()>(interpolatedChannel<CompT, Is>(masterIndex))), ...);
+      return packed;
+    }
+
     std::tuple<PlaneTypes...> m_planes;
    };
 
@@ -617,9 +793,10 @@ namespace Ravl2
       return result;
     }
 
-    //! Planar to packed, row by row: each plane's row and column positions are worked out once, not per pixel
-    //! through bounds-checked lookups (a 1080p 4:2:0 frame took ~2 s that way in a debug build). Each pixel is
-    //! assembled from the planes and assigned, so any channel conversion (YCbCr to RGB, ...) applies.
+    //! Planar to packed, row by row: each plane's row and column taps are worked out once, not per pixel through
+    //! bounds-checked lookups (a 1080p 4:2:0 frame took ~2 s that way in a debug build). Subsampled planes are
+    //! interpolated from where their samples are (PixelPlane::sampleOffset()). Each pixel is assembled from the planes
+    //! and assigned, so any channel conversion (YCbCr to RGB, ...) applies.
     template <typename PackedPixelT, typename... PlaneTypes>
     Array<PackedPixelT, 2> convertToPackedRows(const PlanarImage<2, PlaneTypes...> &planarImage)
     {
@@ -632,28 +809,56 @@ namespace Ravl2
         return result;
       const int c0 = range.min(1);
       const int n = range.size(1);
+      struct ColumnTaps {
+        int a = 0;
+        int b = 0;
+        float f = 0.0f;
+      };
       return [&]<std::size_t... Ps>(std::index_sequence<Ps...>) {
-        // Column offset into each plane's row, per master column.
-        std::array<std::vector<int>, numPlanes> colMaps;
-        auto makeColMap = [&](const auto &plane) {
+        // Per master column, the two samples of each plane's row to interpolate (offsets into the row) and weight.
+        std::array<std::vector<ColumnTaps>, numPlanes> colTaps;
+        auto makeColTaps = [&](const auto &plane) {
           using PlaneT = std::remove_cvref_t<decltype(plane)>;
-          std::vector<int> map(static_cast<std::size_t>(n));
-          const int planeMin = plane.data().range(1).min();
-          for(int i = 0; i < n; ++i)
-            map[std::size_t(i)] = PlaneT::scale_type::masterToPlane(Index<2>(range.min(0), c0 + i))[1] - planeMin;
-          return map;
+          std::vector<ColumnTaps> taps(static_cast<std::size_t>(n));
+          const auto &cr = plane.data().range(1);
+          for(int i = 0; i < n; ++i) {
+            const auto t = interpolationTaps(float(c0 + i), PlaneT::getScale(1), PlaneT::sampleOffset(1), cr.min(), cr.max());
+            taps[std::size_t(i)] = {t[0].index - cr.min(), t[1].index - cr.min(), t[1].weight};
+          }
+          return taps;
         };
-        ((colMaps[Ps] = makeColMap(planarImage.template plane<Ps>())), ...);
+        ((colTaps[Ps] = makeColTaps(planarImage.template plane<Ps>())), ...);
         for(int r : range[0]) {
-          auto rowOf = [&](const auto &plane) {
-            using PlaneT = std::remove_cvref_t<decltype(plane)>;
-            const int pr = PlaneT::scale_type::masterToPlane(Index<2>(r, c0))[0];
-            return &plane.data()[pr][plane.data().range(1).min()];
+          std::array<const SrcCompT *, numPlanes> rowsA {};
+          std::array<const SrcCompT *, numPlanes> rowsB {};
+          std::array<float, numPlanes> rowF {};
+          auto rowsOf = [&]<std::size_t P>() {
+            using PlaneT = std::tuple_element_t<P, std::tuple<PlaneTypes...>>;
+            const auto &data = planarImage.template plane<P>().data();
+            const auto t = interpolationTaps(float(r), PlaneT::getScale(0), PlaneT::sampleOffset(0), data.range(0).min(), data.range(0).max());
+            rowsA[P] = &data[t[0].index][data.range(1).min()];
+            rowsB[P] = &data[t[1].index][data.range(1).min()];
+            rowF[P] = t[1].weight;
           };
-          const std::array<const SrcCompT *, numPlanes> rows {rowOf(planarImage.template plane<Ps>())...};
+          (rowsOf.template operator()<Ps>(), ...);
+          auto sample = [&]<std::size_t P>(int i) -> SrcCompT {
+            using PlaneT = std::tuple_element_t<P, std::tuple<PlaneTypes...>>;
+            const auto &ct = colTaps[P][std::size_t(i)];
+            if constexpr(PlaneT::getScale(0) == 1 && PlaneT::getScale(1) == 1) {
+              return rowsA[P][ct.a];
+            } else {
+              const float top = float(rowsA[P][ct.a]) + ct.f * (float(rowsA[P][ct.b]) - float(rowsA[P][ct.a]));
+              const float bottom = float(rowsB[P][ct.a]) + ct.f * (float(rowsB[P][ct.b]) - float(rowsB[P][ct.a]));
+              const float v = top + rowF[P] * (bottom - top);
+              if constexpr(std::is_integral_v<SrcCompT>)
+                return SrcCompT(std::clamp(std::floor(v + 0.5f), 0.0f, float(std::numeric_limits<SrcCompT>::max())));
+              else
+                return SrcCompT(v);
+            }
+          };
           PackedPixelT *out = &result[r][c0];
           for(int i = 0; i < n; ++i) {
-            const SrcPixelT src(rows[Ps][colMaps[Ps][std::size_t(i)]]...);
+            const SrcPixelT src(sample.template operator()<Ps>(i)...);
             assign(out[i], src);
           }
         }
@@ -699,9 +904,18 @@ namespace Ravl2
     inline constexpr bool TupleHasChannelV = TupleHasChannel<Channel, TupleT>::value;
 
     template <ImageChannel Channel, typename DestPlaneT, typename SrcPlaneT>
-    void copyPlaneDataMatchingChannel(DestPlaneT &destPlane, const SrcPlaneT &srcPlane)
+    void copyPlaneDataMatchingChannel(DestPlaneT &destPlane, const SrcPlaneT &srcPlane, const auto &masterRange)
     {
       using DestValueT = typename DestPlaneT::value_type;
+      if constexpr(std::is_same_v<std::remove_cvref_t<decltype(masterRange)>, IndexRange<2>>) {
+        // Resampled where the scales or sample positions differ (4:4:4 to 4:2:0, ...), not copied from the nearest.
+        const auto &src = srcPlane.data();
+        resamplePlane2D(destPlane, masterRange, {SrcPlaneT::getScale(0), SrcPlaneT::getScale(1)},
+                        {SrcPlaneT::sampleOffset(0), SrcPlaneT::sampleOffset(1)}, src.range(),
+                        [&src](int r, int c) { return float(get<Channel, float>(src[r][c])); },
+                        [](float v) { return get<Channel, DestValueT>(v); });
+        return;
+      }
       bool missingCoverage = false;
       for(auto it = destPlane.data().begin(); it != destPlane.data().end(); ++it) {
         const auto &planeIndex = it.index();
@@ -724,6 +938,18 @@ namespace Ravl2
     {
       using DestValueT = typename DestPlaneT::value_type;
       using SrcValueT = typename PlanarImageTraits<SrcPlanarT>::value_type;
+      if constexpr(PlanarImageTraits<SrcPlanarT>::dimensions == 2) {
+        // The channel at every image pixel, from the source interpolated there, then resampled to the plane.
+        const auto &master = srcPlanar.range();
+        Array<float, 2> values(master);
+        for(int r : master[0])
+          for(int c : master[1])
+            values[r][c] = get<Channel, float>(srcPlanar.template interpolated<float>(Index<2>(r, c)));
+        resamplePlane2D(destPlane, master, {1, 1}, {0.0f, 0.0f}, master,
+                        [&values](int r, int c) { return values[r][c]; },
+                        [](float v) { return get<Channel, DestValueT>(v); });
+        return;
+      }
       bool missingCoverage = false;
       for(auto it = destPlane.data().begin(); it != destPlane.data().end(); ++it) {
         const auto &planeIndex = it.index();
@@ -759,7 +985,7 @@ namespace Ravl2
       using SrcPlaneTuple = typename PlanarImageTraits<SrcPlanarT>::plane_tuple;
       if constexpr(TupleHasChannelV<channel, SrcPlaneTuple>) {
         const auto &srcPlane = src.template planeByChannel<channel>();
-        copyPlaneDataMatchingChannel<channel>(destPlane, srcPlane);
+        copyPlaneDataMatchingChannel<channel>(destPlane, srcPlane, src.range());
       } else {
         SPDLOG_DEBUG("Planar conversion falling back to colour conversion for channel {}", toString(channel));
         copyPlaneDataFromPacked<channel>(destPlane, src);
@@ -899,6 +1125,12 @@ namespace Ravl2
   template <typename CompT, YCbCrFamily dstFamily, YCbCrFamily srcFamily, typename DstPlanarT, typename SrcPlanarT>
   void convertYCbCrFamily(DstPlanarT &dst, const SrcPlanarT &src)
   {
+    using ChromaPlaneT = std::remove_cvref_t<decltype(src.template plane<1>())>;
+    if constexpr(ChromaPlaneT::getScale(1) != 1 && chromaCositedLeft(srcFamily) != chromaCositedLeft(dstFamily)) {
+      // The chroma samples move (centred <-> left co-sited): resample, through the general conversion.
+      convert(dst, src);
+      return;
+    }
     using S = detail::YCbCrCoding<CompT, srcFamily>;
     using D = detail::YCbCrCoding<CompT, dstFamily>;
     // Normalised source to normalised destination; the first column is (1, 0, 0) (grey stays grey).

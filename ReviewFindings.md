@@ -243,9 +243,14 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
     turntable measurements); the test now compares with `rs2_project_point_to_pixel()`.
 - [x] **Display overlays and images not starting at (0, 0):** *(Fixed: images keep their origin; overlays and the pixel
   readout use it. 16- and 32-bit images were also copied from (0, 0).)* Overlays were off by the image's origin.
-- [ ] **Chroma positions:** 4:2:0 conversions don't take account of where a video's chroma samples are (usually
-  in line with the left of each pair of luma pixels, where JPEG's are between them), so colour, not brightness, can be
-  half a pixel off.
+- [x] **Chroma positions:** *(Fixed: `PixelPlane::sampleOffset()` says where samples are, centred for the full range
+  families (JPEG) and in line with the left pixel for the limited ones (video), `chromaCositedLeft()`. Converting to
+  4:2:x filters each sample from its pixels (block average, or 1, 2, 1 for video); converting from it interpolates;
+  `convertYCbCrFamily` resamples when the position changes. 1080p 4:2:0 to RGB went from 17 to 38 ms, RGB to 4:2:0
+  from 58 to 25 ms.)* Conversions took colour from one pixel of each block and copied it back to all of them.
+- [ ] **Chroma positions in files:** the reader doesn't read FFmpeg's `chroma_location` (it assumes the family's), and
+  the writer passes full range RAVL2 4:2:0 (centred) to limited range output (left) without moving the samples, or
+  tagging where they are. Half a pixel of colour, only for files that differ from the usual.
 - [x] **RealSense options on a D455** (`RealSense/SensorAttributes.hh`): checked on frood up to `7747716` (librealsense
   2.59.1, firmware 5.17.3.10). **Don't try presets 6 or 7:** the USB controller failed soon after they were set through
   librealsense (see `Video/CaptureDevices.md`).

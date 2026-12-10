@@ -546,41 +546,96 @@ namespace Ravl2
       auto packed = convertToPacked<PixelYUV8>(yuv420);
       CHECK(packed.range() == yuv420.range());
 
-      // Validate every pixel
+      // Validate every pixel. Chroma (BT.601, as JPEG) is centred on its 2x2 block, at plane position
+      // (master - 0.5) / 2, and interpolated linearly between samples (the end sample beyond the ends).
+      auto chromaPos = [](int master, int last) { return std::clamp((master - 0.5) / 2.0, 0.0, double(last)); };
       for(int y = 0; y <= masterRange.max(1); ++y) {
         for(int x = 0; x <= masterRange.max(0); ++x) {
           auto px = packed[{x,y}];
           uint8_t expY = static_cast<uint8_t>(10 * y + x);
-          uint8_t expU = static_cast<uint8_t>(50 + (x/2) + 10*(y/2));
-          uint8_t expV = static_cast<uint8_t>(100 + 2*(y/2) + (x/2));
+          uint8_t expU = static_cast<uint8_t>(std::floor(50 + chromaPos(x, 4) + 10 * chromaPos(y, 3) + 0.5));
+          uint8_t expV = static_cast<uint8_t>(std::floor(100 + 2 * chromaPos(y, 3) + chromaPos(x, 4) + 0.5));
           CHECK(px.get<ImageChannel::Luminance>() == expY);
           CHECK(px.get<ImageChannel::ChrominanceU>() == expU);
           CHECK(px.get<ImageChannel::ChrominanceV>() == expV);
         }
       }
 
-      // Verify 2x2 luma blocks share chroma (within bounds) except partial edges still consistent
-      for(int y = 0; y <= masterRange.max(1); y += 2) {
-        for(int x = 0; x <= masterRange.max(0); x += 2) {
-          auto uRef = packed[{x,y}].get<ImageChannel::ChrominanceU>();
-          auto vRef = packed[{x,y}].get<ImageChannel::ChrominanceV>();
-          for(int dy = 0; dy < 2; ++dy) {
-            for(int dx = 0; dx < 2; ++dx) {
-              int xx = x + dx;
-              int yy = y + dy;
-              if(xx > masterRange.max(0) || yy > masterRange.max(1)) continue; // partial block
-              auto p = packed[{xx,yy}];
-              CHECK(p.get<ImageChannel::ChrominanceU>() == uRef);
-              CHECK(p.get<ImageChannel::ChrominanceV>() == vRef);
-            }
-          }
-        }
-      }
-
-      // Edge case: last column & last row still map correctly
-      auto edgePx = packed[{masterRange.max(0), masterRange.max(1)}];
-      CHECK(edgePx.get<ImageChannel::ChrominanceU>() == static_cast<uint8_t>(50 + (masterRange.max(0)/2) + 10*(masterRange.max(1)/2)));
-      CHECK(edgePx.get<ImageChannel::ChrominanceV>() == static_cast<uint8_t>(100 + 2*(masterRange.max(1)/2) + (masterRange.max(0)/2)));
     }
+  }
+}
+
+TEST_CASE("Chroma subsampling sites samples as JPEG and video do")
+{
+  using namespace Ravl2;
+  SECTION("To 4:2:0 averages each block (centred, BT.601 as JPEG)")
+  {
+    // Red on the left column of each 2x2 block, blue on the right: chroma is the average of the two.
+    RGBPlanarImage<uint8_t> rgb(IndexRange<2>({{0, 3}, {0, 3}}));
+    for(int r = 0; r <= 3; ++r)
+      for(int c = 0; c <= 3; ++c) {
+        rgb.plane<0>()[{r, c}] = (c % 2 == 0) ? 255 : 0;
+        rgb.plane<1>()[{r, c}] = 0;
+        rgb.plane<2>()[{r, c}] = (c % 2 == 0) ? 0 : 255;
+      }
+    YUV420Image<uint8_t> yuv;
+    convert(yuv, rgb);
+    const float u = (get<ImageChannel::ChrominanceU, float>(PixelRGB8(255, 0, 0)) + get<ImageChannel::ChrominanceU, float>(PixelRGB8(0, 0, 255))) / 2;
+    const float v = (get<ImageChannel::ChrominanceV, float>(PixelRGB8(255, 0, 0)) + get<ImageChannel::ChrominanceV, float>(PixelRGB8(0, 0, 255))) / 2;
+    for(int r = 0; r <= 1; ++r)
+      for(int c = 0; c <= 1; ++c) {
+        CHECK(int(yuv.plane<1>()[{r, c}]) == int(get<ImageChannel::ChrominanceU, uint8_t>(u)));
+        CHECK(int(yuv.plane<2>()[{r, c}]) == int(get<ImageChannel::ChrominanceV, uint8_t>(v)));
+      }
+  }
+
+  SECTION("Video chroma is in line with the left pixel of each pair")
+  {
+    using Image = YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>;
+    using Pixel = PixelYCbCr709L_8;
+    Image img(IndexRange<2>({{0, 3}, {0, 5}}));
+    img.plane<0>().fill(100);
+    for(int r : img.plane<1>().range()[0])
+      for(int c : img.plane<1>().range()[1]) {
+        img.plane<1>()[{r, c}] = uint8_t(100 + 20 * c);
+        img.plane<2>()[{r, c}] = uint8_t(150);
+      }
+    // To pixels: the samples at even columns, half way between them at odd ones, the last beyond the end.
+    const auto packed = convertToPacked<Pixel>(img);
+    const int expected[6] = {100, 110, 120, 130, 140, 140};
+    for(int r = 0; r <= 3; ++r)
+      for(int c = 0; c <= 5; ++c)
+        CHECK(int(packed[r][c].get<YCbCrTraits<YCbCrFamily::BT709Limited>::cb>()) == expected[c]);
+
+    // From pixels: a sample weights its own column 2 and its neighbours 1 each. A line down column 3, between
+    // the samples at columns 2 and 4, is split between them (averaging blocks would put it all in sample 1).
+    YCbCr444Image<uint8_t, YCbCrFamily::BT709Limited> full(IndexRange<2>({{0, 1}, {0, 7}}));
+    full.plane<0>().fill(100);
+    full.plane<2>().fill(128);
+    for(int c = 0; c <= 7; ++c)
+      for(int r = 0; r <= 1; ++r)
+        full.plane<1>()[{r, c}] = uint8_t(c == 3 ? 208 : 128);
+    Image sub;
+    convert(sub, full);
+    CHECK(int(sub.plane<1>()[{0, 0}]) == 128);
+    CHECK(int(sub.plane<1>()[{0, 1}]) == 148);// 128 + 80 / 4
+    CHECK(int(sub.plane<1>()[{0, 2}]) == 148);
+    CHECK(int(sub.plane<1>()[{0, 3}]) == 128);
+  }
+
+  SECTION("Changing family moves the chroma samples")
+  {
+    // Constant colour stays constant; a centred (JPEG) image becomes a left co-sited (video) one.
+    YUV420Image<uint8_t> jpeg(IndexRange<2>({{0, 3}, {0, 7}}));
+    jpeg.plane<0>().fill(120);
+    jpeg.plane<1>().fill(90);
+    jpeg.plane<2>().fill(160);
+    YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited> video;
+    convertYCbCrFamily<uint8_t, YCbCrFamily::BT601Limited, YCbCrFamily::BT601>(video, jpeg);
+    const auto u = video.plane<1>()[{0, 0}];
+    for(int r : video.plane<1>().range()[0])
+      for(int c : video.plane<1>().range()[1])
+        CHECK(video.plane<1>()[{r, c}] == u);
+    CHECK(std::abs(int(u) - (128 + (90 - 128) * 224 / 255)) <= 1);
   }
 }

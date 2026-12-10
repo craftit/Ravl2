@@ -129,6 +129,15 @@ namespace Ravl2
     static constexpr bool limited = true;
   };
 
+  //! @brief Where a family's horizontally subsampled chroma (4:2:2, 4:2:0) sits.
+  //! True for the limited range (video) families: each chroma sample is in line with the left pixel of its pair, as
+  //! MPEG-2, H.264 and HEVC put it. False for the full range ones: centred between the pair, as JPEG puts it.
+  //! Vertically, 4:2:0 chroma is centred between its two rows in both. (A file can say otherwise; most don't.)
+  [[nodiscard]] constexpr bool chromaCositedLeft(YCbCrFamily family)
+  {
+    return family == YCbCrFamily::BT601Limited || family == YCbCrFamily::BT709Limited;
+  }
+
   //! The YCbCr family a channel belongs to, if any.
   [[nodiscard]] constexpr std::optional<YCbCrFamily> ycbcrFamilyOf(ImageChannel channel)
   {

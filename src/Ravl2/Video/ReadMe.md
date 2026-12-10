@@ -107,6 +107,9 @@ usually limited range (16-235), and HD video uses the BT.709 matrix, so each com
 - Asking for another family (e.g. `YUV420Image<uint8_t>`) converts plane by plane (`convertYCbCrFamily`): a
   range change is a multiply-add per sample, a matrix change a little more.
 - The writer writes frames in the output's matrix and range without a colour pass (see `colourMatrix` below).
+- Subsampled chroma is taken as video puts it for the limited range families (in line with the left pixel of each
+  pair, `chromaCositedLeft()`), and as JPEG does for the full range ones (centred). RAVL2's conversions resample
+  between the two and interpolate to RGB. A file's own `chroma_location` tag isn't read yet.
 
 ## Writing compressed media
 
