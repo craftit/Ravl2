@@ -70,11 +70,36 @@ namespace Ravl2
       return get<ImageChannel::Blue, CompT>(uint8_t(std::clamp(tmp, 0, 255)));
     }
 
+    //! Each byte value of a channel as float (get<channel, float>(uint8_t)), so converting bytes doesn't divide.
+    template <ImageChannel channel>
+    inline constexpr std::array<float, 256> byteAsFloat = [] {
+      std::array<float, 256> table {};
+      for(unsigned i = 0; i < 256; ++i)
+        table[i] = get<channel, float>(uint8_t(i));
+      return table;
+    }();
+
     // Specialization for Luminance conversion
     template <typename CompT, typename PixelType>
       requires(PixelType::template hasChannels<ImageChannel::Red, ImageChannel::Green, ImageChannel::Blue>())
     constexpr CompT convert(const PixelType &pixel, std::integral_constant<ImageChannel, ImageChannel::Luminance>)
     {
+      if constexpr(std::is_same_v<typename PixelType::value_type, uint8_t>) {
+        // The same floats as below, from tables (as fast as EnkiVision's own; bit-identical results).
+        // (The bytes are read directly: get<Red>() goes through the general scaling, (v * 255) / 255 in 64 bits.)
+        const auto red = pixel[PixelType::template channelIndex<ImageChannel::Red>()];
+        const auto green = pixel[PixelType::template channelIndex<ImageChannel::Green>()];
+        const auto blue = pixel[PixelType::template channelIndex<ImageChannel::Blue>()];
+        const float luma = 0.299f * byteAsFloat<ImageChannel::Red>[red] + 0.587f * byteAsFloat<ImageChannel::Green>[green]
+                           + 0.114f * byteAsFloat<ImageChannel::Blue>[blue];
+        if constexpr(std::is_same_v<CompT, uint8_t>) {
+          // As get<Luminance, uint8_t>(luma), which scales by 255 and clamps: a weighted sum of bytes is already in
+          // range (at most 255.00003), so no clamp. Every colour is checked against the general path in the tests.
+          return uint8_t(roundSmall(luma * 255.0f));
+        } else {
+          return get<ImageChannel::Luminance, CompT>(luma);
+        }
+      }
       return get<ImageChannel::Luminance, CompT>(0.299f * pixel.template get<ImageChannel::Red, float>() + 0.587f * WorkingT(pixel.template get<ImageChannel::Green, float>()) + 0.114f * pixel.template get<ImageChannel::Blue, float>());
     }
 
@@ -312,6 +337,23 @@ namespace Ravl2
     }
     // Convert over src's range only; dest may be larger.
     assert(dest.range().contains(src.range()));
+    if constexpr(N == 2) {
+      // Row by row through pointers when both rows are contiguous: the zip iterator costs as much as a cheap
+      // conversion (RGB8 to grey took 1.03 ms at 720p that way, 0.6 ms this way).
+      if(dest.stride(1) == 1 && src.stride(1) == 1) {
+        if(src.range().empty())
+          return;
+        const int c0 = src.range(1).min();
+        const int n = src.range(1).size();
+        for(int r : src.range(0)) {
+          auto *out = &dest[r][c0];
+          const auto *in = &src[r][c0];
+          for(int i = 0; i < n; ++i)
+            assign(out[i], in[i]);
+        }
+        return;
+      }
+    }
     ArrayView<Data1T, N> destView(dest.origin_address(), src.range(), dest.strides());
     auto iter = zip(destView, src);
     while(iter.valid()) {

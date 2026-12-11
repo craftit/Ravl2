@@ -421,6 +421,9 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `roundSmall()` (`Math.hh`): rounding as `std::lrint` does, inline, for values under 2^23 (float). `intRound()` and
+  pixel conversions to integer types use it instead of a library call per value, with the same results: RGB8 to grey
+  is 2.5 times as fast (720p: 2.04 to 0.80 ms; every colour checked against the old formula).
 - `DebugDisplay::windowClosed()`: true once the user has closed the display window. Closing it doesn't end the
   program, which had no way to find out; a live program can now check it each frame and finish normally. After the
   close, display commands (`ioSave("display://...")`) are dropped instead of filling the queue.

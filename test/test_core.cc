@@ -32,6 +32,26 @@ namespace Ravl2
     CHECK(floorAndFraction(-3).whole == -3);
     CHECK(floorAndFraction(-3).fraction == 0.0);
 
+    // intRound is std::lrint (ties to even), inline: ties, the edges of the inline range, beyond it, and random.
+    for(float x : {0.0f, -0.0f, 0.5f, 1.5f, 2.5f, -0.5f, -1.5f, -2.5f, 0.49999997f, 254.5f, 255.5f, 8388607.5f, -8388607.5f,
+                   8388608.0f, -8388608.0f, 16777217.0f, 4194303.5f, 1e9f, -1e9f}) {
+      CAPTURE(x);
+      CHECK(intRound<float, long>(x) == std::lrint(x));
+      CHECK(intRound<double, long>(double(x)) == std::lrint(double(x)));
+    }
+    {
+      std::mt19937 rng(11);
+      std::uniform_real_distribution<float> small(-300.0f, 300.0f);
+      std::uniform_real_distribution<double> wide(-1e7, 1e7);
+      for(int i = 0; i < 100000; ++i) {
+        const float x = small(rng);
+        const double y = wide(rng);
+        if(intRound(x) != int(std::lrint(x)) || intRound(y) != int(std::lrint(y))) {
+          FAIL("intRound differs from lrint at " << x << " or " << y);
+        }
+      }
+    }
+
     // Check the intFloor
     CHECK_EQ(Ravl2::intFloor(1.0),1);
     CHECK_EQ(Ravl2::intFloor(0.1),0);

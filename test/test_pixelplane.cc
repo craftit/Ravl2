@@ -639,3 +639,28 @@ TEST_CASE("Chroma subsampling sites samples as JPEG and video do")
     CHECK(std::abs(int(u) - (128 + (90 - 128) * 224 / 255)) <= 1);
   }
 }
+
+TEST_CASE("RGB8 to grey is bit-identical to the float formula with lrint")
+{
+  using namespace Ravl2;
+  // Every colour, against the conversion as it was written out: channels to float by / 255, weighted, then back
+  // to a byte with lrint. (Clients' results depend on these exact grey values.)
+  Array<PixelRGB8, 2> colours({256, 256});
+  Array<uint8_t, 2> grey;
+  int mismatches = 0;
+  for(int blue = 0; blue < 256; ++blue) {
+    for(int r = 0; r < 256; ++r)
+      for(int g = 0; g < 256; ++g)
+        colours[r][g] = PixelRGB8(uint8_t(r), uint8_t(g), uint8_t(blue));
+    convert(grey, colours);
+    for(int r = 0; r < 256; ++r)
+      for(int g = 0; g < 256; ++g) {
+        const float y = 0.299f * ((float(r) - 0.0f) * 1.0f / 255.0f + 0.0f) + 0.587f * ((float(g) - 0.0f) * 1.0f / 255.0f + 0.0f)
+                        + 0.114f * ((float(blue) - 0.0f) * 1.0f / 255.0f + 0.0f);
+        const auto expected = uint8_t(std::lrint(std::clamp((y - 0.0f) * 255.0f / 1.0f + 0.0f, 0.0f, 255.0f)));
+        if(grey[r][g] != expected)
+          ++mismatches;
+      }
+  }
+  CHECK(mismatches == 0);
+}

@@ -288,7 +288,13 @@ namespace Ravl2
       }
       if constexpr(std::is_floating_point_v<PixelValueTypeT> && std::is_integral_v<CompT>) {
         // If we're converting to an integer type then we need to clamp the value.
-        return intRound< decltype(raw),CompT>(std::clamp( raw, PixelValueTypeT(PixelTypeTraits<CompT, channel>::min), PixelValueTypeT(PixelTypeTraits<CompT, channel>::max)));
+        // Clamped to the integer type's range first. For types up to 16 bits that's well inside roundSmall()'s, so
+        // it rounds inline (as lrint, which was a library call per pixel); wider ones go through intRound().
+        const auto clamped = std::clamp( raw, PixelValueTypeT(PixelTypeTraits<CompT, channel>::min), PixelValueTypeT(PixelTypeTraits<CompT, channel>::max));
+        if constexpr(sizeof(CompT) <= 2)
+          return CompT(roundSmall(clamped));
+        else
+          return intRound< decltype(raw),CompT>(clamped);
       }
       // If we're converting to an integer type then we need to clamp the value.
       return CompT(std::clamp(raw, decltype(raw)(PixelTypeTraits<CompT, channel>::min), decltype(raw)(PixelTypeTraits<CompT, channel>::max)));

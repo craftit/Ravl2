@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <type_traits>
 
@@ -22,13 +23,37 @@ namespace Ravl2
   constexpr RealT sign(RealT a, RealT b)
   { return (b >= 0) ? std::abs(a) : - std::abs(a); }
 
-  //! Returns the value x rounded to the nearest integer.
+  namespace detail
+  {
+    //! 2^(mantissa bits): adding it to a smaller value rounds that value to a whole number.
+    template <typename RealT>
+    inline constexpr RealT roundingMagic = RealT(1ULL << (std::numeric_limits<RealT>::digits - 1));
+  }
+
+  //! @brief x rounded to the nearest whole number, for |x| < 2^23 (float) or 2^52 (double); exactly as std::lrint.
+  //! Adding and taking away 2^23 (with x's sign) rounds in the current rounding mode (to nearest, ties to even, by
+  //! default), as lrint does, but inline, so loops vectorise. Use intRound() when x may be larger or NaN.
+  template <typename RealT>
+    requires std::is_floating_point_v<RealT>
+  [[nodiscard]] constexpr RealT roundSmall(RealT x) noexcept
+  {
+#if defined(__FAST_MATH__)
+    return std::nearbyint(x);// (x + m) - m may be folded to x
+#else
+    const RealT m = std::copysign(detail::roundingMagic<RealT>, x);
+    return (x + m) - m;
+#endif
+  }
+
+  //! Returns the value x rounded to the nearest integer, exactly as std::lrint (ties to even by default).
+  //! Values in range are rounded inline (roundSmall()); larger ones, already whole numbers, and NaN go to lrint.
   template <typename RealT, typename IntT = int>
    requires std::is_floating_point<RealT>::value
   constexpr IntT intRound(RealT x)
   {
+    if(std::abs(x) < detail::roundingMagic<RealT>)
+      return IntT(roundSmall(x));
     return IntT(std::lrint(x));
-    //return static_cast<IntT>((RealT(x) >= 0) ? (x + RealT(0.5)) : (x - RealT(0.5)));
   }
 
   //! Returns the greatest integral  value  less  than  or equal  to  'x'.
