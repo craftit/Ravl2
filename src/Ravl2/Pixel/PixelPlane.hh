@@ -370,14 +370,36 @@ namespace Ravl2
           taps[k].push_back(resampleTaps(p, DstPlaneT::getScale(k), DstPlaneT::sampleOffset(k), srcScale[k], srcOffset[k],
                                          srcRange.min(k), srcRange.max(k), master.min(k), master.max(k)));
       }
+      // Separable: the source rows a destination row needs, weighted into one row of source columns, then the
+      // columns. Where every tap is a sample itself (same scale and position), a copy.
+      auto isCopy = [](const std::vector<std::vector<SampleTap>> &t) {
+        return std::all_of(t.begin(), t.end(), [](const auto &one) { return one.size() == 1 && one[0].weight == 1.0f; });
+      };
+      const bool copyCols = isCopy(taps[1]);
+      const int sc0 = srcRange.min(1);
+      std::vector<float> row(std::size_t(srcRange.size(1)));
       for(int r : d.range(0)) {
         const auto &rowTaps = taps[0][std::size_t(r - d.range(0).min())];
-        for(int c : d.range(1)) {
-          const auto &colTaps = taps[1][std::size_t(c - d.range(1).min())];
-          float sum = 0.0f;
+        if(rowTaps.size() == 1 && rowTaps[0].weight == 1.0f) {
+          const int sr = rowTaps[0].index;
+          for(int c = sc0; c <= srcRange.max(1); ++c)
+            row[std::size_t(c - sc0)] = value(sr, c);
+        } else {
+          std::fill(row.begin(), row.end(), 0.0f);
           for(const auto &rt : rowTaps)
-            for(const auto &ct : colTaps)
-              sum += rt.weight * ct.weight * value(rt.index, ct.index);
+            for(int c = sc0; c <= srcRange.max(1); ++c)
+              row[std::size_t(c - sc0)] += rt.weight * value(rt.index, c);
+        }
+        std::size_t k = 0;
+        for(int c : d.range(1)) {
+          const auto &colTaps = taps[1][k++];
+          if(copyCols) {
+            d[r][c] = store(row[std::size_t(colTaps[0].index - sc0)]);
+            continue;
+          }
+          float sum = 0.0f;
+          for(const auto &ct : colTaps)
+            sum += ct.weight * row[std::size_t(ct.index - sc0)];
           d[r][c] = store(sum);
         }
       }
@@ -967,15 +989,37 @@ namespace Ravl2
       using DestValueT = typename DestPlaneT::value_type;
       using SrcValueT = typename PlanarImageTraits<SrcPlanarT>::value_type;
       if constexpr(PlanarImageTraits<SrcPlanarT>::dimensions == 2) {
-        // The channel at every image pixel, from the source interpolated there, then resampled to the plane.
+        // Each source plane resampled to this plane's samples (resampleTaps(): the samples themselves where they
+        // are in the same places, a block average from full resolution, ...), then converted sample by sample.
+        // (Interpolating every pixel first and averaging back down blurred chroma that didn't move: 1/8, 3/4, 1/8.)
         const auto &master = srcPlanar.range();
-        Array<float, 2> values(master);
-        for(int r : master[0])
-          for(int c : master[1])
-            values[r][c] = get<Channel, float>(srcPlanar.template interpolated<float>(Index<2>(r, c)));
-        resamplePlane2D(destPlane, master, {1, 1}, {0.0f, 0.0f}, master,
-                        [&values](int r, int c) { return values[r][c]; },
-                        [](float v) { return get<Channel, DestValueT>(v); });
+        const auto &dstRange = destPlane.data().range();
+        if(dstRange.empty() || master.empty())
+          return;
+        using SrcTuple = typename PlanarImageTraits<SrcPlanarT>::plane_tuple;
+        constexpr std::size_t numSrc = std::tuple_size_v<SrcTuple>;
+        std::array<Array<float, 2>, numSrc> resampled;
+        [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+          auto one = [&]<std::size_t I>() {
+            using SrcPlaneT = std::tuple_element_t<I, SrcTuple>;
+            constexpr ImageChannel srcChannel = SrcPlaneT::getChannelType();
+            const auto &src = srcPlanar.template plane<I>().data();
+            // (At the destination's sample positions: the channel decides where its samples are.)
+            PixelPlane<float, 2, Channel, DestPlaneT::getScale(0), DestPlaneT::getScale(1)> values(master, true);
+            resamplePlane2D(values, master, {SrcPlaneT::getScale(0), SrcPlaneT::getScale(1)},
+                            {SrcPlaneT::sampleOffset(0), SrcPlaneT::sampleOffset(1)}, src.range(),
+                            [&src](int r, int c) { return float(get<srcChannel, float>(src[r][c])); },
+                            [](float v) { return v; });
+            resampled[I] = values.data();
+          };
+          (one.template operator()<Is>(), ...);
+          for(int r : dstRange[0])
+            for(int c : dstRange[1]) {
+              Pixel<float, std::tuple_element_t<Is, SrcTuple>::getChannelType()...> pixel;
+              ((pixel.template set<std::tuple_element_t<Is, SrcTuple>::getChannelType()>(resampled[Is][r][c])), ...);
+              destPlane.data()[r][c] = get<Channel, DestValueT>(pixel);
+            }
+        }(std::make_index_sequence<numSrc>{});
         return;
       }
       bool missingCoverage = false;
@@ -1147,6 +1191,89 @@ namespace Ravl2
 
   namespace detail
   {
+    //! @brief RGB to YCbCr planes of a family, a row at a time. rgbRow(r, red, green, blue) fills normalised (0..1)
+    //! R'G'B' for image row r, columns master.min(1).. Luma from each pixel; chroma at each chroma sample from the
+    //! pixels it stands for (resampleTaps(): a block average where samples are centred, 1-2-1 where co-sited).
+    template <YCbCrFamily family, typename DstPlanarT, typename RgbRowT>
+    void rgbToYCbCrRows(DstPlanarT &dst, const IndexRange<2> &master, RgbRowT &&rgbRow)
+    {
+      using CompT = typename std::remove_cvref_t<decltype(dst.template plane<0>())>::value_type;
+      using ChromaT = std::remove_cvref_t<decltype(dst.template plane<1>())>;
+      static_assert(std::is_same_v<CompT, typename ChromaT::value_type>, "rgbToYCbCrRows: one component type");
+      using D = YCbCrCoding<CompT, family>;
+      constexpr auto m = rgbToYcbcrMatrix<family>();
+      dst = DstPlanarT(master);
+      if(master.empty())
+        return;
+      auto code = [](float v) {
+        if constexpr(std::is_integral_v<CompT>) {
+          int i = int(roundSmall(v));
+          i = i < 0 ? 0 : i;
+          i = i > int(std::numeric_limits<CompT>::max()) ? int(std::numeric_limits<CompT>::max()) : i;
+          return CompT(i);
+        } else {
+          return CompT(v);
+        }
+      };
+      const int c0 = master.min(1);
+      const auto n = std::size_t(master.size(1));
+      std::vector<float> red(n), green(n), blue(n), cbRow(n), crRow(n);
+      auto &lumaData = dst.template plane<0>().data();
+      auto &cbData = dst.template plane<1>().data();
+      auto &crData = dst.template plane<2>().data();
+      const auto &cRange = cbData.range();
+      std::vector<std::vector<SampleTap>> colTaps;
+      for(int j : cRange[1])
+        colTaps.push_back(resampleTaps(j, ChromaT::getScale(1), ChromaT::sampleOffset(1), 1, 0.0f, master.min(1), master.max(1),
+                                       master.min(1), master.max(1)));
+      // Image rows in chroma row order: each chroma row's taps (vertical siting is always centred, so each image
+      // row belongs to one chroma row).
+      for(int i : cRange[0]) {
+        const auto rowTaps = resampleTaps(i, ChromaT::getScale(0), ChromaT::sampleOffset(0), 1, 0.0f, master.min(0),
+                                          master.max(0), master.min(0), master.max(0));
+        std::fill(cbRow.begin(), cbRow.end(), 0.0f);
+        std::fill(crRow.begin(), crRow.end(), 0.0f);
+        for(const auto &rt : rowTaps) {
+          rgbRow(rt.index, red.data(), green.data(), blue.data());
+          CompT *luma = &lumaData[rt.index][c0];
+          const float w = rt.weight;
+          for(std::size_t k = 0; k < n; ++k) {
+            const float r = red[k], g = green[k], b = blue[k];
+            luma[k] = code(D::yOffset + D::yScale * (m[0] * r + m[1] * g + m[2] * b));
+            cbRow[k] += w * (m[3] * r + m[4] * g + m[5] * b);
+            crRow[k] += w * (m[6] * r + m[7] * g + m[8] * b);
+          }
+        }
+        std::size_t k = 0;
+        for(int j : cRange[1]) {
+          float cb = 0.0f, cr = 0.0f;
+          for(const auto &ct : colTaps[k]) {
+            cb += ct.weight * cbRow[std::size_t(ct.index - c0)];
+            cr += ct.weight * crRow[std::size_t(ct.index - c0)];
+          }
+          ++k;
+          cbData[i][j] = code(D::chromaZero + D::cScale * cb);
+          crData[i][j] = code(D::chromaZero + D::cScale * cr);
+        }
+      }
+    }
+
+    //! True if the planar image has full-resolution red, green and blue planes, and no others.
+    template <typename... PlaneTypes>
+    constexpr bool isFullResolutionRgb()
+    {
+      if constexpr(sizeof...(PlaneTypes) != 3) {
+        return false;
+      } else {
+        bool red = false, green = false, blue = false, full = true;
+        ((red |= PlaneTypes::getChannelType() == ImageChannel::Red), ...);
+        ((green |= PlaneTypes::getChannelType() == ImageChannel::Green), ...);
+        ((blue |= PlaneTypes::getChannelType() == ImageChannel::Blue), ...);
+        ((full &= PlaneTypes::getScale(0) == 1 && PlaneTypes::getScale(1) == 1), ...);
+        return red && green && blue && full;
+      }
+    }
+
     //! @brief YCbCr planes to packed RGB, a row at a time: chroma interpolated between rows at chroma resolution,
     //! then to each pixel, then a colour loop the compiler vectorises. (Per pixel through Pixel conversions it
     //! took 14 ms for a 720p JPEG-style 4:2:0 image, 27 ms for video's.)
@@ -1199,11 +1326,16 @@ namespace Ravl2
           ys[i] = (float(luma[i]) - C::yOffset) / C::yScale;
         PackedPixelT *out = &result[r][c0];
         auto code = [](float v) {
-          const float scaled = std::min(std::max(v * outMax, 0.0f), outMax);
-          if constexpr(std::is_integral_v<OutT>)
-            return OutT(roundSmall(scaled));
-          else
-            return OutT(scaled);
+          if constexpr(std::is_integral_v<OutT>) {
+            // Rounded, then clamped as an integer: the same result as clamping first, but conditional moves rather
+            // than branches, which mispredict on real images (9.5 ms instead of 3.3 at 720p).
+            int i = int(roundSmall(v * outMax));
+            i = i < 0 ? 0 : i;
+            i = i > int(outMax) ? int(outMax) : i;
+            return OutT(i);
+          } else {
+            return OutT(std::min(std::max(v, 0.0f), 1.0f));
+          }
         };
         for(std::size_t i = 0; i < n; ++i) {
           const float y = ys[i];
@@ -1385,7 +1517,25 @@ namespace Ravl2
   template <typename SrcPixelT, unsigned Dims, typename... PlaneTypes>
   void convert(PlanarImage<Dims, PlaneTypes...> &dest, const Array<SrcPixelT,Dims> &src)
   {
-    dest = convertToPlanar(src);
+    constexpr auto family = detail::planarYCbCrFamily<PlaneTypes...>();
+    if constexpr(Dims == 2 && family.has_value()
+                 && SrcPixelT::template hasChannels<ImageChannel::Red, ImageChannel::Green, ImageChannel::Blue>()) {
+      // RGB to a YCbCr family directly (4:2:0 from RGB8: chroma averaged where its samples are).
+      const int c0 = src.range(1).min();
+      detail::rgbToYCbCrRows<*family>(dest, src.range(), [&src, c0](int r, float *red, float *green, float *blue) {
+        const SrcPixelT *row = &src[r][c0];
+        const auto n = std::size_t(src.range(1).size());
+        for(std::size_t i = 0; i < n; ++i) {
+          red[i] = ColorConversion::channelAsFloat<ImageChannel::Red>(row[i]);
+          green[i] = ColorConversion::channelAsFloat<ImageChannel::Green>(row[i]);
+          blue[i] = ColorConversion::channelAsFloat<ImageChannel::Blue>(row[i]);
+        }
+      });
+    } else if constexpr(std::is_same_v<decltype(convertToPlanar(src)), PlanarImage<Dims, PlaneTypes...>>) {
+      dest = convertToPlanar(src);
+    } else {
+      convert(dest, convertToPlanar(src));
+    }
   }
 
   //! Convert between planar images with potentially different component types.
@@ -1393,6 +1543,41 @@ namespace Ravl2
   template <unsigned Dims, typename... DestPlaneTypes, typename... SrcPlaneTypes>
   void convert(PlanarImage<Dims, DestPlaneTypes...> &dest, const PlanarImage<Dims, SrcPlaneTypes...> &src)
   {
+    constexpr auto dstFamily = detail::planarYCbCrFamily<DestPlaneTypes...>();
+    constexpr auto srcFamily = detail::planarYCbCrFamily<SrcPlaneTypes...>();
+    using DstCompT = typename std::tuple_element_t<0, std::tuple<DestPlaneTypes...>>::value_type;
+    using SrcCompT = typename std::tuple_element_t<0, std::tuple<SrcPlaneTypes...>>::value_type;
+    if constexpr(Dims == 2 && dstFamily.has_value() && srcFamily.has_value() && std::is_same_v<DstCompT, SrcCompT>
+                 && std::is_integral_v<DstCompT>) {
+      using DstChromaT = std::tuple_element_t<1, std::tuple<DestPlaneTypes...>>;
+      using SrcChromaT = std::tuple_element_t<1, std::tuple<SrcPlaneTypes...>>;
+      if constexpr(DstChromaT::getScale(0) == SrcChromaT::getScale(0) && DstChromaT::getScale(1) == SrcChromaT::getScale(1)) {
+        // Between YCbCr families with the same subsampling: plane by plane.
+        convertYCbCrFamily<DstCompT, *dstFamily, *srcFamily>(dest, src);
+        return;
+      }
+    }
+    if constexpr(Dims == 2 && dstFamily.has_value() && detail::isFullResolutionRgb<SrcPlaneTypes...>()) {
+      const int c0 = src.range().min(1);
+      const auto &rp = src.template planeByChannel<ImageChannel::Red>().data();
+      const auto &gp = src.template planeByChannel<ImageChannel::Green>().data();
+      const auto &bp = src.template planeByChannel<ImageChannel::Blue>().data();
+      detail::rgbToYCbCrRows<*dstFamily>(dest, src.range(), [&, c0](int r, float *red, float *green, float *blue) {
+        const auto n = std::size_t(src.range().size(1));
+        auto load = [n]<ImageChannel ch>(const auto *in, float *out) {
+          for(std::size_t i = 0; i < n; ++i) {
+            if constexpr(std::is_same_v<std::remove_cvref_t<decltype(in[0])>, uint8_t>)
+              out[i] = ColorConversion::byteAsFloat<ch>[in[i]];
+            else
+              out[i] = get<ch, float>(in[i]);
+          }
+        };
+        load.template operator()<ImageChannel::Red>(&rp[r][c0], red);
+        load.template operator()<ImageChannel::Green>(&gp[r][c0], green);
+        load.template operator()<ImageChannel::Blue>(&bp[r][c0], blue);
+      });
+      return;
+    }
     dest = PlanarImage<Dims, DestPlaneTypes...>(src.range());
     [&]<std::size_t... Is>(std::index_sequence<Is...>) {
       (detail::convertSinglePlane<Is>(dest, src), ...);

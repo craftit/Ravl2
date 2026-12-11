@@ -271,6 +271,11 @@ namespace Ravl2
   template <ImageChannel channel, typename CompT, typename PixelValueTypeT>
   constexpr CompT get(PixelValueTypeT pixel)
   {
+    // The same type in the same channel: the same scale and offset, so the value itself. (Integers otherwise went
+    // through (v * range) / range in 64 bits: reordering RGB8 channels took ten times a copy.)
+    if constexpr(std::is_same_v<CompT, PixelValueTypeT>) {
+      return pixel;
+    }
     // If the channel is normalized then we need to scale the value to the correct range.
     if constexpr(PixelTypeTraits<CompT, channel>::isNormalized) {
 // turn off warning about promotion to double.
@@ -290,7 +295,8 @@ namespace Ravl2
         // If we're converting to an integer type then we need to clamp the value.
         // Clamped to the integer type's range first. For types up to 16 bits that's well inside roundSmall()'s, so
         // it rounds inline (as lrint, which was a library call per pixel); wider ones go through intRound().
-        const auto clamped = std::clamp( raw, PixelValueTypeT(PixelTypeTraits<CompT, channel>::min), PixelValueTypeT(PixelTypeTraits<CompT, channel>::max));
+        // (Not std::clamp, which passed NaN through to an undefined conversion: this gives min.)
+        const auto clamped = std::min(PixelValueTypeT(PixelTypeTraits<CompT, channel>::max), std::max(PixelValueTypeT(PixelTypeTraits<CompT, channel>::min), raw));
         if constexpr(sizeof(CompT) <= 2)
           return CompT(roundSmall(clamped));
         else

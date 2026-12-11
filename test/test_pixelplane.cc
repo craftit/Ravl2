@@ -641,19 +641,22 @@ TEST_CASE("Chroma subsampling sites samples as JPEG and video do")
   }
 }
 
-TEST_CASE("RGB8 to grey is bit-identical to the float formula with lrint")
+TEST_CASE("RGB8 to grey and YUV8 are bit-identical to the float formulas with lrint")
 {
   using namespace Ravl2;
   // Every colour, against the conversion as it was written out: channels to float by / 255, weighted, then back
   // to a byte with lrint. (Clients' results depend on these exact grey values.)
   Array<PixelRGB8, 2> colours({256, 256});
   Array<uint8_t, 2> grey;
+  Array<PixelYUV8, 2> yuv;
   int mismatches = 0;
+  int yuvMismatches = 0;
   for(int blue = 0; blue < 256; ++blue) {
     for(int r = 0; r < 256; ++r)
       for(int g = 0; g < 256; ++g)
         colours[r][g] = PixelRGB8(uint8_t(r), uint8_t(g), uint8_t(blue));
     convert(grey, colours);
+    convert(yuv, colours);
     for(int r = 0; r < 256; ++r)
       for(int g = 0; g < 256; ++g) {
         const float y = 0.299f * ((float(r) - 0.0f) * 1.0f / 255.0f + 0.0f) + 0.587f * ((float(g) - 0.0f) * 1.0f / 255.0f + 0.0f)
@@ -661,9 +664,19 @@ TEST_CASE("RGB8 to grey is bit-identical to the float formula with lrint")
         const auto expected = uint8_t(std::lrint(std::clamp((y - 0.0f) * 255.0f / 1.0f + 0.0f, 0.0f, 255.0f)));
         if(grey[r][g] != expected)
           ++mismatches;
+        // And YUV8's chroma, as written before the byte tables.
+        const float rf = (float(r) - 0.0f) * 1.0f / 255.0f + 0.0f;
+        const float gf = (float(g) - 0.0f) * 1.0f / 255.0f + 0.0f;
+        const float bf = (float(blue) - 0.0f) * 1.0f / 255.0f + 0.0f;
+        const auto u = get<ImageChannel::ChrominanceU, uint8_t>(-0.168736f * rf - 0.331264f * gf + 0.5f * bf);
+        const auto v = get<ImageChannel::ChrominanceV, uint8_t>(0.5f * rf - 0.418688f * gf - 0.081312f * bf);
+        if(yuv[r][g].get<ImageChannel::Luminance>() != expected || yuv[r][g].get<ImageChannel::ChrominanceU>() != u
+           || yuv[r][g].get<ImageChannel::ChrominanceV>() != v)
+          ++yuvMismatches;
       }
   }
   CHECK(mismatches == 0);
+  CHECK(yuvMismatches == 0);
 }
 
 namespace
@@ -750,4 +763,77 @@ TEST_CASE("convertYCbCrFamily moves chroma samples between video and JPEG positi
     for(int c : fastRange[1])
       lumaWorst = std::max(lumaWorst, std::abs(int(fast.plane<0>().data()[r][c]) - int(general.plane<0>().data()[r][c])));
   CHECK(lumaWorst <= 1);
+}
+
+TEST_CASE("RGB to 4:2:0 averages chroma over the pixels each sample stands for")
+{
+  using namespace Ravl2;
+  // Odd origin and size: blocks cut by every edge.
+  const IndexRange<2> range({{-3, 26}, {5, 44}});
+  std::mt19937 rng(7);
+  Array<PixelRGB8, 2> packed(range);
+  RGBPlanarImage<uint8_t> planar(range);
+  for(int r : range[0])
+    for(int c : range[1]) {
+      packed[r][c] = PixelRGB8(uint8_t(rng()), uint8_t(rng()), uint8_t(rng()));
+      planar.plane<0>().data()[r][c] = packed[r][c][0];
+      planar.plane<1>().data()[r][c] = packed[r][c][1];
+      planar.plane<2>().data()[r][c] = packed[r][c][2];
+    }
+  YUV420Image<uint8_t> fromPlanar;
+  convert(fromPlanar, planar);
+  YUV420Image<uint8_t> fromPacked;
+  convert(fromPacked, packed);
+  REQUIRE(fromPlanar.range() == range);
+
+  int lumaWorst = 0;
+  for(int r : range[0])
+    for(int c : range[1]) {
+      const int expected = get<ImageChannel::Luminance, uint8_t>(packed[r][c]);
+      lumaWorst = std::max(lumaWorst, std::abs(int(fromPlanar.plane<0>().data()[r][c]) - expected));
+      CHECK(fromPacked.plane<0>().data()[r][c] == fromPlanar.plane<0>().data()[r][c]);
+    }
+  CHECK(lumaWorst <= 1);
+
+  // JPEG style chroma is centred: the mean of the block's pixels that are in the image.
+  const auto &cb = fromPlanar.plane<1>().data();
+  int chromaWorst = 0;
+  for(int i : cb.range(0))
+    for(int j : cb.range(1)) {
+      float sum = 0.0f;
+      int count = 0;
+      for(int r = 2 * i; r <= 2 * i + 1; ++r)
+        for(int c = 2 * j; c <= 2 * j + 1; ++c)
+          if(range.contains(toIndex(r, c))) {
+            sum += get<ImageChannel::ChrominanceU, float>(packed[r][c]);
+            ++count;
+          }
+      const int expected = get<ImageChannel::ChrominanceU, uint8_t>(sum / float(count));
+      chromaWorst = std::max(chromaWorst, std::abs(int(cb[i][j]) - expected));
+      CHECK(fromPacked.plane<1>().data()[i][j] == cb[i][j]);
+    }
+  CHECK(chromaWorst <= 1);
+
+  // Video's chroma is left co-sited: weighted 1, 2, 1 along rows. A flat colour comes out flat either way.
+  Array<PixelRGB8, 2> flat(range, PixelRGB8(200, 40, 90));
+  YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited> video;
+  convert(video, flat);
+  const auto back = convertToPacked<PixelRGB8>(video);
+  for(int r : range[0])
+    for(int c : range[1])
+      for(unsigned k = 0; k < 3; ++k)
+        CHECK(std::abs(int(back[r][c][k]) - int(flat[r][c][k])) <= 2);
+}
+
+TEST_CASE("Converting between YCbCr families with convert matches convertYCbCrFamily")
+{
+  using namespace Ravl2;
+  const auto video = randomYCbCr420<YCbCrFamily::BT709Limited>(IndexRange<2>({{1, 22}, {-7, 30}}), 8);
+  YUV420Image<uint8_t> viaConvert;
+  convert(viaConvert, video);
+  YUV420Image<uint8_t> direct;
+  convertYCbCrFamily<uint8_t, YCbCrFamily::BT601, YCbCrFamily::BT709Limited>(direct, video);
+  for(int r : direct.plane<1>().data().range(0))
+    for(int c : direct.plane<1>().data().range(1))
+      CHECK(viaConvert.plane<1>().data()[r][c] == direct.plane<1>().data()[r][c]);
 }

@@ -248,10 +248,6 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
   4:2:x filters each sample from its pixels (block average, or 1, 2, 1 for video); converting from it interpolates;
   `convertYCbCrFamily` resamples when the position changes. 1080p 4:2:0 to RGB went from 17 to 38 ms, RGB to 4:2:0
   from 58 to 25 ms.)* Conversions took colour from one pixel of each block and copied it back to all of them.
-- [ ] **General planar conversion blurs chroma:** between subsampled images of different channels (not two YCbCr
-  families, which `convertYCbCrFamily` and packed RGB handle directly), `convert()` interpolates every pixel and then
-  filters back down, so where samples don't move it blurs them (1/8, 3/4, 1/8). Resample directly, as
-  `resampleTaps()` does for matching channels.
 - [ ] **Chroma positions in files:** the reader doesn't read FFmpeg's `chroma_location` (it assumes the family's), and
   the writer passes full range RAVL2 4:2:0 (centred) to limited range output (left) without moving the samples, or
   tagging where they are. Half a pixel of colour, only for files that differ from the usual.

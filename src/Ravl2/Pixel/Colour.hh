@@ -79,6 +79,16 @@ namespace Ravl2
       return table;
     }();
 
+    //! A channel of a pixel as float: get<channel, float>(), from byteAsFloat for bytes (the same value, no divide).
+    template <ImageChannel channel, typename PixelType>
+    [[nodiscard]] constexpr float channelAsFloat(const PixelType &pixel)
+    {
+      if constexpr(std::is_same_v<typename PixelType::value_type, uint8_t>)
+        return byteAsFloat<channel>[pixel[PixelType::template channelIndex<channel>()]];
+      else
+        return pixel.template get<channel, float>();
+    }
+
     // Specialization for Luminance conversion
     template <typename CompT, typename PixelType>
       requires(PixelType::template hasChannels<ImageChannel::Red, ImageChannel::Green, ImageChannel::Blue>())
@@ -117,7 +127,7 @@ namespace Ravl2
     constexpr CompT convert(const PixelType &pixel, std::integral_constant<ImageChannel, ImageChannel::ChrominanceU>)
     {
       // Cb = (B' - Y') / 1.772 (BT.601)
-      return get<ImageChannel::ChrominanceU, CompT>(-0.168736f * pixel.template get<ImageChannel::Red, float>() - 0.331264f * pixel.template get<ImageChannel::Green, float>() + 0.5f * pixel.template get<ImageChannel::Blue, float>());
+      return get<ImageChannel::ChrominanceU, CompT>(-0.168736f * channelAsFloat<ImageChannel::Red>(pixel) - 0.331264f * channelAsFloat<ImageChannel::Green>(pixel) + 0.5f * channelAsFloat<ImageChannel::Blue>(pixel));
     }
 
     // Specialization for ChrominanceV conversion
@@ -126,7 +136,7 @@ namespace Ravl2
     constexpr CompT convert(const PixelType &pixel, std::integral_constant<ImageChannel, ImageChannel::ChrominanceV>)
     {
       // Cr = (R' - Y') / 1.402 (BT.601)
-      return get<ImageChannel::ChrominanceV, CompT>(0.5f * pixel.template get<ImageChannel::Red, float>() - 0.418688f * pixel.template get<ImageChannel::Green, float>() - 0.081312f * pixel.template get<ImageChannel::Blue, float>());
+      return get<ImageChannel::ChrominanceV, CompT>(0.5f * channelAsFloat<ImageChannel::Red>(pixel) - 0.418688f * channelAsFloat<ImageChannel::Green>(pixel) - 0.081312f * channelAsFloat<ImageChannel::Blue>(pixel));
     }
 
     // Specialization for recovering Red from YUV
@@ -254,7 +264,7 @@ namespace Ravl2
     [[nodiscard]] constexpr std::array<float, 3> toNormalisedRgb(const PixelType &pixel)
     {
       if constexpr(hasRGB<PixelType>) {
-        return {pixel.template get<ImageChannel::Red, float>(), pixel.template get<ImageChannel::Green, float>(), pixel.template get<ImageChannel::Blue, float>()};
+        return {channelAsFloat<ImageChannel::Red>(pixel), channelAsFloat<ImageChannel::Green>(pixel), channelAsFloat<ImageChannel::Blue>(pixel)};
       } else {
         return ycbcrToRgb<*pixelYCbCrFamily<PixelType>()>(pixel);
       }

@@ -27,8 +27,14 @@ may have relied on or worked around: check code that uses them.
 
 ### Changed
 
-- **YCbCr planar to packed RGB is a row-based float conversion for every family:** 720p 4:2:0 video (BT.709 limited) to
-  RGB8 went from 23 to 8 ms, JPEG-style from 7.4 to 7 ms on a loaded machine (3.3 ms unloaded). Chroma is used as
+- **Faster colour conversions (720p, dragon):** RGB (planar or packed) to a YCbCr planar family (`YUV420Image`,
+  `YCbCr420Image<C, family>`, 4:2:2, 4:4:4) is a direct row loop: 9 to 1.8 ms. `convert()` between two YCbCr planar
+  families with the same subsampling goes through `convertYCbCrFamily` (3.5 ms). Video and JPEG-style 4:2:0 to RGB8:
+  3.1 ms (7 and 23 ms before). Same-type channel reorders (RGB8 to BGR8, RGBA8) copy the bytes (0.7 to 0.4 ms);
+  RGB8 to YUV8 3 ms (7.5). Grey and YUV8 from RGB8 are bit-identical to before; the others can differ by one level.
+- `convert(planar, packed)` converts colour: from packed RGB to a YCbCr family directly, otherwise through the
+  packed image's own planar form. (It only compiled when the planes matched the pixel's channels.)
+- **YCbCr planar to packed RGB is a row-based float conversion for every family** (times above). Chroma is used as
   interpolated, not rounded to a code first, and RAVL2's own YUV goes through the same float formula as the other
   families instead of integer tables: values can differ by one level.
 - `PinholeCamera0::fromFrameOrigin` takes `horizontalSize` from edge to edge of the image, as `fromFrame` does: its focal
@@ -255,6 +261,10 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- The general planar `convert()` blurred chroma between subsampled images (it interpolated every pixel and averaged
+  back down: 1/8, 3/4, 1/8 where samples didn't move). Each source plane is now resampled straight to the
+  destination's samples.
+- Float to integer channel values: NaN gave an undefined conversion; it now gives the channel's minimum.
 - `convertYCbCrFamily` between video and JPEG-style families (e.g. reading video as `YUV420Image<uint8_t>`) took 60-90 ms
   a 720p frame after the chroma positions change, through the general per-pixel conversion; it moves the samples at
   chroma resolution again (3.7 ms). Luma through a matrix change now uses chroma interpolated at each pixel.
