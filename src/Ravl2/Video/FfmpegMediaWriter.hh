@@ -89,6 +89,9 @@ namespace Ravl2::Video
     [[nodiscard]] bool writeGrey(const Array<CompT, 2> &image, std::optional<MediaTime> timestamp);
     template <YCbCrFamily family>
     [[nodiscard]] bool writePlanar420(const YCbCr420Image<uint8_t, family> &image, std::optional<MediaTime> timestamp);
+    //! RGB to 4:2:0 output, converted in RAVL2; std::nullopt if the output isn't 4:2:0 (or the size is odd).
+    template <typename PixelT>
+    [[nodiscard]] std::optional<bool> writeRgbAs420(const Array<PixelT, 2> &image, std::optional<MediaTime> timestamp);
 
     std::unique_ptr<Impl> mImpl;
   };

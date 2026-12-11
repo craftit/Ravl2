@@ -316,13 +316,22 @@ namespace Ravl2
     //! Where the destination is subsampled, its sample is filtered from the image pixels it stands for: a centred
     //! one averages its block, a left co-sited one weights the pixels around it 1, 2, 1 (for a scale of 2). Pixels
     //! outside the image [lo, hi] are left out. Each pixel's value is interpolated from the source samples, so any
-    //! source scale and position works. Same scale and position: the sample itself.
+    //! source scale and position works. Same scale and position: the sample itself; same scale, another position:
+    //! the source interpolated there.
     [[nodiscard]] inline std::vector<SampleTap> resampleTaps(int p, int dstScale, float dstOffset, int srcScale, float srcOffset,
                                                              int srcFirst, int srcLast, int lo, int hi)
     {
       std::vector<SampleTap> taps;
       if(dstScale == srcScale && dstOffset == srcOffset) {
         taps.push_back({std::clamp(p, srcFirst, srcLast), 1.0f});
+        return taps;
+      }
+      if(dstScale == srcScale) {
+        // The same subsampling, the samples somewhere else (JPEG's and video's positions): the source interpolated
+        // at the new position. (Filtering pixels interpolated from it blurred it a second time.)
+        for(const auto &t : interpolationTaps(float(p * dstScale) + dstOffset, srcScale, srcOffset, srcFirst, srcLast))
+          if(t.weight != 0.0f)
+            taps.push_back(t);
         return taps;
       }
       const int start = p * dstScale;
@@ -1349,6 +1358,76 @@ namespace Ravl2
       return result;
     }
   }// namespace detail
+
+  namespace detail
+  {
+    //! moveOrigin() and moveChromaSamples(): every plane's samples interpolated at their positions in the image
+    //! moved by 'shift', from where they are ('actual', as moveChromaSamples(), or where the type puts them).
+    template <typename PlanarT>
+    PlanarT relocatedPlanes(const PlanarT &image, const Index<2> &shift, const std::optional<std::array<float, 2>> &actual)
+    {
+    const auto range = image.range();
+    PlanarT result(range + shift);
+    if(range.empty())
+      return result;
+    [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+      auto one = [&]<std::size_t I>() {
+        using PlaneT = std::remove_cvref_t<decltype(image.template plane<I>())>;
+        const auto &src = image.template plane<I>().data();
+        auto &dst = result.template plane<I>().data();
+        std::array<std::vector<std::array<detail::SampleTap, 2>>, 2> taps;
+        for(unsigned d = 0; d < 2; ++d)
+          for(int p : dst.range(d)) {
+            // Where sample p is in the new image, in the old one's coordinates, and where the old samples are.
+            const float at = float(p * PlaneT::getScale(d)) + PlaneT::sampleOffset(d) - float(shift[d]);
+            const float from = actual.has_value() ? (*actual)[d] * float(PlaneT::getScale(d) - 1) : PlaneT::sampleOffset(d);
+            taps[d].push_back(detail::interpolationTaps(at, PlaneT::getScale(d), from, src.range(d).min(), src.range(d).max()));
+          }
+        std::size_t i = 0;
+        for(int r : dst.range(0)) {
+          const auto &rt = taps[0][i++];
+          std::size_t j = 0;
+          for(int c : dst.range(1)) {
+            const auto &ct = taps[1][j++];
+            float sum = 0.0f;
+            for(const auto &a : rt)
+              for(const auto &b : ct)
+                if(a.weight * b.weight != 0.0f)
+                  sum += a.weight * b.weight * float(src[a.index][b.index]);
+            using ValueT = typename PlaneT::value_type;
+            if constexpr(std::is_integral_v<ValueT>)
+              dst[r][c] = ValueT(std::clamp(std::floor(sum + 0.5f), float(std::numeric_limits<ValueT>::lowest()), float(std::numeric_limits<ValueT>::max())));
+            else
+              dst[r][c] = ValueT(sum);
+          }
+        }
+      };
+      (one.template operator()<Is>(), ...);
+    }(std::make_index_sequence<PlanarT::planeCount()>{});
+    return result;
+  }
+  }// namespace detail
+
+  //! @brief The same image with its range starting at 'origin': every plane's samples where the type puts them
+  //! for the new range. Moved by an amount the subsampling divides (an even one for 4:2:0), the samples are copied;
+  //! otherwise subsampled planes are interpolated at their new positions (the chroma grid moves with the origin).
+  //! For writers whose frames start at (0, 0), and the like.
+  template <typename PlanarT>
+  PlanarT moveOrigin(const PlanarT &image, const Index<2> &origin)
+  {
+    return detail::relocatedPlanes(image, origin - image.range().min(), std::nullopt);
+  }
+
+  //! @brief An image whose subsampled planes' samples are somewhere other than where its type puts them (a video
+  //! file tagged with another chroma location), with the samples interpolated to where the type puts them.
+  //! 'actual' says where they are, along each dimension, as a fraction of the space between the first pixel a
+  //! sample covers and the last: 0 for co-sited (left, top), 0.5 for centred, 1 for the last (bottom).
+  template <typename PlanarT>
+  PlanarT moveChromaSamples(const PlanarT &image, const std::array<float, 2> &actual)
+  {
+    return detail::relocatedPlanes(image, Index<2>(0, 0), actual);
+  }
+
 
   //! @brief Convert a planar YCbCr image between families (matrix and/or range), plane by plane.
   //! Much faster than the general per-pixel conversion: a range change is one multiply-add per sample, and a

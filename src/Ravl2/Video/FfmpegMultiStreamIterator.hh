@@ -215,6 +215,7 @@ namespace Ravl2::Video
       bool limitedRange = false;
       int colorspace = -1;
       bool targetLimitedRange = false;
+      int chromaLocation = 0;
       bool operator==(const ScalerKey &) const = default;
     };
     struct Scaler {

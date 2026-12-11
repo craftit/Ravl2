@@ -69,6 +69,20 @@ namespace Ravl2::Video
     //! The source is full range unless 'sourceFullRange' is false (a limited range YCbCr family), in
     //! 'sourceBt709' if YCbCr; YUV output is limited range (full for yuvj*) in the stream's matrix. (The range
     //! used to be left to swscale, so RAVL2 YUV was written as if already limited range.)
+    //! True for YUV formats whose chroma is subsampled.
+    bool hasSubsampledChroma(AVPixelFormat format)
+    {
+      const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(format);
+      return outputIsYuv(format) && (desc->log2_chroma_w > 0 || desc->log2_chroma_h > 0);
+    }
+
+    //! The output's chroma position: its range's convention (limited: left co-sited, as video is; full: centred,
+    //! as JPEG is), which the stream is tagged with.
+    SwsChromaPosition outputChromaPosition(AVPixelFormat output)
+    {
+      return hasSubsampledChroma(output) ? chromaPosition(AVCHROMA_LOC_UNSPECIFIED, outputIsLimitedRange(output)) : SwsChromaPosition {};
+    }
+
     template <typename ImplT>
     SwsContext *videoConverter(ImplT &impl, int width, int height, AVPixelFormat source, bool sourceFullRange = true,
                                bool sourceBt709 = false)
@@ -78,8 +92,10 @@ namespace Ravl2::Video
       if(!impl.videoScaler || impl.videoScalerSource != source || impl.videoScalerSourceKey != sourceKey) {
         const int *sourceCoefficients = sws_getCoefficients(sourceBt709 ? SWS_CS_ITU709 : SWS_CS_DEFAULT);
         const int *outputCoefficients = sws_getCoefficients(impl.outputBt709 ? SWS_CS_ITU709 : SWS_CS_DEFAULT);
+        // A subsampled YUV source is a RAVL2 YCbCr family, whose range says where its chroma is.
+        const SwsChromaPosition sourceChroma = hasSubsampledChroma(source) ? chromaPosition(AVCHROMA_LOC_UNSPECIFIED, !sourceFullRange) : SwsChromaPosition {};
         impl.videoScaler = makeSwsConverter(width, height, source, output, sourceFullRange, !outputIsLimitedRange(output),
-                                            sourceCoefficients, outputCoefficients);
+                                            sourceCoefficients, outputCoefficients, sourceChroma, outputChromaPosition(output));
         impl.videoScalerSource = impl.videoScaler ? source : AV_PIX_FMT_NONE;
         impl.videoScalerSourceKey = sourceKey;
       }
@@ -500,6 +516,8 @@ namespace Ravl2::Video
         // output matrix, as videoConverter() produces, tagged so players don't guess.
         impl.videoCodec->color_range = outputIsLimitedRange(impl.videoCodec->pix_fmt) ? AVCOL_RANGE_MPEG : AVCOL_RANGE_JPEG;
         impl.videoCodec->colorspace = impl.outputBt709 ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
+        if(hasSubsampledChroma(impl.videoCodec->pix_fmt))
+          impl.videoCodec->chroma_sample_location = outputIsLimitedRange(impl.videoCodec->pix_fmt) ? AVCHROMA_LOC_LEFT : AVCHROMA_LOC_CENTER;
         if(impl.outputBt709) {
           impl.videoCodec->color_primaries = AVCOL_PRI_BT709;
           impl.videoCodec->color_trc = AVCOL_TRC_BT709;
@@ -960,8 +978,39 @@ namespace Ravl2::Video
     return mImpl && initializeAudioEncoder(*mImpl, channels, sampleRate);
   }
 
+  template <typename PixelT>
+  std::optional<bool> FfmpegMediaWriter::writeRgbAs420(const Array<PixelT, 2> &image, std::optional<MediaTime> timestamp)
+  {
+    // To 4:2:0 output, converted in RAVL2 (chroma averaged where the output's samples are: swscale averages pairs
+    // of pixels, centred, whatever the output's position), then written as YCbCr.
+    // Otherwise std::nullopt: written through swscale.
+    if(!mImpl || mImpl->closed)
+      return false;
+    const auto range = image.range();
+    const int height = range.size(0);
+    const int width = range.size(1);
+    if((width & 1) != 0 || (height & 1) != 0)
+      return std::nullopt;
+    if(!initializeVideo(*mImpl, width, height))
+      return false;
+    const AVPixelFormat output = mImpl->videoCodec->pix_fmt;
+    if(output != AV_PIX_FMT_YUV420P && output != AV_PIX_FMT_YUVJ420P)
+      return std::nullopt;
+    const bool limited = outputIsLimitedRange(output);
+    auto via = [&]<YCbCrFamily to>() {
+      YCbCr420Image<uint8_t, to> converted;
+      convert(converted, image);
+      return writePlanar420<to>(converted, timestamp);
+    };
+    if(mImpl->outputBt709)
+      return limited ? via.template operator()<YCbCrFamily::BT709Limited>() : via.template operator()<YCbCrFamily::BT709>();
+    return limited ? via.template operator()<YCbCrFamily::BT601Limited>() : via.template operator()<YCbCrFamily::BT601>();
+  }
+
   bool FfmpegMediaWriter::writeVideo(const Array<PixelRGB8, 2> &image, std::optional<MediaTime> timestamp)
   {
+    if(const auto written = writeRgbAs420(image, timestamp))
+      return *written;
     int width = 0;
     int height = 0;
     auto pixels = packedPixels(image, width, height);
@@ -970,6 +1019,8 @@ namespace Ravl2::Video
 
   bool FfmpegMediaWriter::writeVideo(const Array<PixelBGR8, 2> &image, std::optional<MediaTime> timestamp)
   {
+    if(const auto written = writeRgbAs420(image, timestamp))
+      return *written;
     int width = 0;
     int height = 0;
     auto pixels = packedPixels(image, width, height);
@@ -1069,7 +1120,33 @@ namespace Ravl2::Video
     }
     if(!initializeVideo(*mImpl, width, height, bt709))
       return false;
-    if(mImpl->outputBt709 != bt709) {
+    if(fullRange.min(0) != 0 || fullRange.min(1) != 0) {
+      // Frames start at (0, 0): an image starting elsewhere is moved there, its chroma resampled onto the frame's
+      // grid if it starts on an odd row or column (copying the samples put colour a pixel off).
+      return writePlanar420<family>(moveOrigin(image, Index<2>(0, 0)), timestamp);
+    }
+    const AVPixelFormat output = mImpl->videoCodec->pix_fmt;
+    if(output == AV_PIX_FMT_YUV420P || output == AV_PIX_FMT_YUVJ420P) {
+      // 4:2:0 output: converted to its family here (matrix, range and chroma positions), so swscale only copies.
+      // (swscale moves chroma with a sharpening filter, and not at all from RGB.)
+      const bool limited = outputIsLimitedRange(output);
+      const bool out709 = mImpl->outputBt709;
+      const YCbCrFamily target = out709 ? (limited ? YCbCrFamily::BT709Limited : YCbCrFamily::BT709)
+                                        : (limited ? YCbCrFamily::BT601Limited : YCbCrFamily::BT601);
+      if(target != family) {
+        auto via = [&]<YCbCrFamily to>() {
+          YCbCr420Image<uint8_t, to> converted;
+          convertYCbCrFamily<uint8_t, to, family>(converted, image);
+          return writePlanar420<to>(converted, timestamp);
+        };
+        switch(target) {
+          case YCbCrFamily::BT601: return via.template operator()<YCbCrFamily::BT601>();
+          case YCbCrFamily::BT709: return via.template operator()<YCbCrFamily::BT709>();
+          case YCbCrFamily::BT601Limited: return via.template operator()<YCbCrFamily::BT601Limited>();
+          case YCbCrFamily::BT709Limited: return via.template operator()<YCbCrFamily::BT709Limited>();
+        }
+      }
+    } else if(mImpl->outputBt709 != bt709) {
       // swscale can't change a YCbCr image's matrix: convert to the output's in RAVL2, keeping the range.
       constexpr YCbCrFamily other = bt709 ? (sourceFullRange ? YCbCrFamily::BT601 : YCbCrFamily::BT601Limited)
                                           : (sourceFullRange ? YCbCrFamily::BT709 : YCbCrFamily::BT709Limited);

@@ -204,6 +204,27 @@ namespace Ravl2::Video
       return desc != nullptr && (desc->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL)) == 0 && desc->nb_components >= 3;
     }
 
+    //! Where an FFmpeg chroma location puts samples (rows, columns), as moveChromaSamples() takes it.
+    std::optional<std::array<float, 2>> chromaFraction(AVChromaLocation location)
+    {
+      switch (location) {
+        case AVCHROMA_LOC_LEFT: return std::array<float, 2> {0.5f, 0.0f};
+        case AVCHROMA_LOC_CENTER: return std::array<float, 2> {0.5f, 0.5f};
+        case AVCHROMA_LOC_TOPLEFT: return std::array<float, 2> {0.0f, 0.0f};
+        case AVCHROMA_LOC_TOP: return std::array<float, 2> {0.0f, 0.5f};
+        case AVCHROMA_LOC_BOTTOMLEFT: return std::array<float, 2> {1.0f, 0.0f};
+        case AVCHROMA_LOC_BOTTOM: return std::array<float, 2> {1.0f, 0.5f};
+        default: return std::nullopt;
+      }
+    }
+
+    //! True for YUV formats whose chroma is subsampled (4:2:0, 4:2:2, NV12, P010, YUYV, ...).
+    bool hasSubsampledChroma(AVPixelFormat format)
+    {
+      const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(format);
+      return isYuvFormat(format) && (desc->log2_chroma_w > 0 || desc->log2_chroma_h > 0);
+    }
+
     //! True if a YUV frame uses the limited (16-235) range: tagged MPEG, or untagged and not a JPEG (yuvj) format,
     //! since untagged video is limited range by convention.
     bool isLimitedRange(const AVFrame *frame)
@@ -1370,6 +1391,12 @@ namespace Ravl2::Video
           const bool wantLimited = isPlanarYCbCr(plan.layout) && isLimitedFamily(plan.family);
           AVFrame *source = frame;
           AVFramePtr converted;
+          // Where the chroma samples are: the frame's tag, else the stream's (Matroska stores it there), else the
+          // range's convention (video's left co-sited, JPEG's centred).
+          if (frame->chroma_location == AVCHROMA_LOC_UNSPECIFIED)
+            frame->chroma_location = codecContext->chroma_sample_location;
+          if (frame->chroma_location == AVCHROMA_LOC_UNSPECIFIED && hasSubsampledChroma(static_cast<AVPixelFormat>(frame->format)))
+            frame->chroma_location = isLimitedRange(frame) ? AVCHROMA_LOC_LEFT : AVCHROMA_LOC_CENTER;
           const bool rangeDiffers = isYuvFormat(want) && isLimitedRange(frame) != wantLimited;
           if (isPlanarYCbCr(plan.layout)) {
             // swscale can change a YCbCr image's range but not its matrix; a frame tagged differently from the
@@ -1472,12 +1499,18 @@ namespace Ravl2::Video
     // range and matrix come from the frame (swscale otherwise guesses the range from the format name and uses
     // BT.601 for everything). The ranges must be set when the converter is made (see makeSwsConverter).
     auto &scaler = m_scalers[localIndex];
-    const ScalerKey key {frame->width, frame->height, int(sourceFormat), targetFormat, limited, int(frame->colorspace), targetLimitedRange};
+    const ScalerKey key {frame->width, frame->height, int(sourceFormat), targetFormat, limited, int(frame->colorspace), targetLimitedRange,
+                         int(frame->chroma_location)};
     if (!scaler.context || scaler.key != key)
     {
       const int *coefficients = swsCoefficients(frame);
+      // Where the chroma samples are, so RGB is converted from the right places. YUV to YUV keeps them where they
+      // are (swscale moves them only on some paths: not when only the range changes, say); createVideoFrame()
+      // moves them to the delivered type's positions.
+      const SwsChromaPosition sourceChroma = hasSubsampledChroma(sourceFormat) ? chromaPosition(frame->chroma_location, limited) : SwsChromaPosition {};
+      const SwsChromaPosition targetChroma = hasSubsampledChroma(target) ? sourceChroma : SwsChromaPosition {};
       scaler.context = makeSwsConverter(frame->width, frame->height, sourceFormat, target, !limited, !targetLimitedRange,
-                                        coefficients, coefficients);
+                                        coefficients, coefficients, sourceChroma, targetChroma);
       if (!scaler.context)
       {
         SPDLOG_ERROR("No conversion from pixel format '{}' to '{}'", av_get_pix_fmt_name(sourceFormat), av_get_pix_fmt_name(target));
@@ -1494,6 +1527,7 @@ namespace Ravl2::Video
     if (av_frame_get_buffer(converted.get(), 32) < 0 || av_frame_copy_props(converted.get(), frame) < 0)
       return nullptr;
     converted->color_range = targetLimitedRange ? AVCOL_RANGE_MPEG : AVCOL_RANGE_JPEG;
+    converted->chroma_location = hasSubsampledChroma(target) ? frame->chroma_location : AVCHROMA_LOC_UNSPECIFIED;
     const int rows = sws_scale(scaler.context.get(), frame->data, frame->linesize, 0, frame->height,
                                converted->data, converted->linesize);
     if (rows != frame->height)
@@ -1570,6 +1604,22 @@ namespace Ravl2::Video
     {
       SPDLOG_ERROR("Failed to create image from frame");
       return nullptr;
+    }
+
+    if constexpr (requires { frameData.template plane<1>(); })
+    {
+      // Chroma samples tagged somewhere other than where the delivered type has them (limited range video tagged
+      // centred, as MPEG-1 and some cameras are; 4K HEVC's top-left; ...): moved there.
+      if (const auto actual = chromaFraction(frameToUse->chroma_location))
+      {
+        using ChromaT = std::remove_cvref_t<decltype(frameData.template plane<1>())>;
+        bool differs = false;
+        for (unsigned d = 0; d < 2; ++d)
+          if (ChromaT::getScale(d) > 1 && (*actual)[d] * float(ChromaT::getScale(d) - 1) != ChromaT::sampleOffset(d))
+            differs = true;
+        if (differs)
+          frameData = moveChromaSamples(frameData, *actual);
+      }
     }
 
     // Set keyframe flag

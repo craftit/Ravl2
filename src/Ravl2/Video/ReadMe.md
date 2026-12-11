@@ -109,7 +109,14 @@ usually limited range (16-235), and HD video uses the BT.709 matrix, so each com
 - The writer writes frames in the output's matrix and range without a colour pass (see `colourMatrix` below).
 - Subsampled chroma is taken as video puts it for the limited range families (in line with the left pixel of each
   pair, `chromaCositedLeft()`), and as JPEG does for the full range ones (centred). RAVL2's conversions resample
-  between the two and interpolate to RGB. A file's own `chroma_location` tag isn't read yet.
+  between the two and interpolate to RGB.
+- The reader reads where a file's chroma is (the frame's or stream's `chroma_location`; untagged, its range's
+  convention). Samples tagged somewhere else (centred limited range video, as MPEG-1 and some cameras write; 4K
+  HEVC's top-left) are interpolated to where the delivered family has them (`moveChromaSamples()`), and RGB is
+  converted from where they are (swscale otherwise takes them as centred).
+- The writer converts 4:2:0 output itself, RGB included, to the output's family with its positions (limited: left;
+  `yuvj420p`: centred), and tags the stream with them. An image starting on an odd row or column is moved to the
+  frame's (0, 0) first, its chroma interpolated onto the frame's grid (`moveOrigin()`).
 
 ## Writing compressed media
 

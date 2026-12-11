@@ -27,6 +27,18 @@ may have relied on or worked around: check code that uses them.
 
 ### Changed
 
+- **Video colour edges move half a pixel right when read as RGB:** swscale took every file's chroma as centred, but
+  video's (limited range) is in line with the left pixel of each pair, so colour edges came out half a pixel left.
+  It is now told where the chroma is: the file's `chroma_location`, or its range's convention.
+- **Video read as YCbCr** whose file tags chroma somewhere other than the delivered family's position (centred
+  limited range video, 4K HEVC's top-left, ...) has the samples interpolated to the family's position.
+- **The video writer converts 4:2:0 output in RAVL2** (RGB and every YCbCr family) to the output's matrix, range and
+  chroma positions, and tags the positions (`chroma_location`). swscale averaged pairs of RGB pixels (centred) for
+  limited range output, which is read as left co-sited, and copied RAVL2's centred 4:2:0 samples unmoved.
+- Converting between chroma positions at the same subsampling (JPEG-style to video's and back) interpolates the
+  samples at their new positions; it used to filter pixels interpolated from them, blurring a second time.
+- New: `moveOrigin()` (a planar image at another origin, chroma interpolated onto the new grid where needed) and
+  `moveChromaSamples()`.
 - **Faster colour conversions (720p, dragon):** RGB (planar or packed) to a YCbCr planar family (`YUV420Image`,
   `YCbCr420Image<C, family>`, 4:2:2, 4:4:4) is a direct row loop: 9 to 1.8 ms. `convert()` between two YCbCr planar
   families with the same subsampling goes through `convertYCbCrFamily` (3.5 ms). Video and JPEG-style 4:2:0 to RGB8:

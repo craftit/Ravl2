@@ -248,9 +248,11 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
   4:2:x filters each sample from its pixels (block average, or 1, 2, 1 for video); converting from it interpolates;
   `convertYCbCrFamily` resamples when the position changes. 1080p 4:2:0 to RGB went from 17 to 38 ms, RGB to 4:2:0
   from 58 to 25 ms.)* Conversions took colour from one pixel of each block and copied it back to all of them.
-- [ ] **Chroma positions in files:** the reader doesn't read FFmpeg's `chroma_location` (it assumes the family's), and
+- [x] **Chroma positions in files:** the reader doesn't read FFmpeg's `chroma_location` (it assumes the family's), and
   the writer passes full range RAVL2 4:2:0 (centred) to limited range output (left) without moving the samples, or
-  tagging where they are. Half a pixel of colour, only for files that differ from the usual.
+  tagging where they are. Half a pixel of colour, only for files that differ from the usual. *(Done: the reader
+  reads the tag and moves the samples; the writer converts 4:2:0 in RAVL2 and tags it. Also found: swscale took
+  all chroma as centred, so ordinary video read as RGB had colour half a pixel left; it's now told where it is.)*
 - [x] **RealSense options on a D455** (`RealSense/SensorAttributes.hh`): checked on frood up to `7747716` (librealsense
   2.59.1, firmware 5.17.3.10). **Don't try presets 6 or 7:** the USB controller failed soon after they were set through
   librealsense (see `Video/CaptureDevices.md`).

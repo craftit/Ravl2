@@ -250,13 +250,93 @@ namespace Ravl2
     auto frame = std::dynamic_pointer_cast<Video::FrameData<YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited>>>(iterator.value()->currentFrame());
     REQUIRE(frame);
     const auto &outU = frame->data().plane<1>().data();
-    // Output chroma j covers image columns 1+2j, 2+2j: sample j of the input, so the split is between j = 4 and 5,
-    // on every row. (Limited range: 60 -> 68, 200 -> 191.)
+    // The input's chroma samples are centred (JPEG style): 60 up to image column 9.5, 200 after (sample 4 at 8.5,
+    // sample 5 at 10.5). Moved to the frame's grid (frame column x is image column x + 1), centred samples j are at
+    // image column 2j + 1.5: j = 4 halfway (130). Then video's positions, left co-sited at frame column 2j, each a
+    // quarter of the way back: j = 4 is 112, j = 5 is 182. The same on every row. (Two interpolations, a little
+    // softer than one would be; only for images starting on an odd column. Limited range: 60 -> 68, 112 -> 114,
+    // 182 -> 176.)
     for(int r : outU.range(0)) {
-      CHECK(std::abs(int(outU(r, 4)) - 68) <= 2);
-      CHECK(std::abs(int(outU(r, 5)) - 191) <= 2);
+      CHECK(std::abs(int(outU(r, 3)) - 68) <= 2);
+      CHECK(std::abs(int(outU(r, 4)) - 114) <= 2);
+      CHECK(std::abs(int(outU(r, 5)) - 176) <= 2);
     }
     std::filesystem::remove(path);
+  }
+
+  TEST_CASE("Video read as RGB puts chroma where the file has it as RAVL2 conversion does")
+  {
+    // A sharp chroma edge in limited range (video) 4:2:0, whose chroma is left co-sited. swscale took chroma as
+    // centred unless told, so RGB from the reader put colour edges half a pixel left of RAVL2's conversion.
+    YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited> image(IndexRange<2>({{0, 15}, {0, 31}}));
+    fill(image.plane<0>().data(), uint8_t(126));
+    auto &u = image.plane<1>().data();
+    for(int r : u.range(0))
+      for(int c : u.range(1))
+        u(r, c) = c < 7 ? 40 : 216;
+    fill(image.plane<2>().data(), uint8_t(128));
+    const auto path = (std::filesystem::temp_directory_path() / "ravl2_chroma_position.mkv").string();
+    {
+      auto writer = Video::FfmpegMediaWriter::open(path, nlohmann::json {{"fps", 25}, {"codec", "ffv1"}, {"pixelFormat", "yuv420p"}});
+      REQUIRE(writer.isSuccess());
+      REQUIRE(writer.value()->writeVideo(image));
+      REQUIRE(writer.value()->close());
+    }
+    Video::FfmpegMediaContainer::FileOptions rgbOptions;
+    rgbOptions.deliverRgb = true;
+    auto rgbContainer = Video::FfmpegMediaContainer::openFile(path, rgbOptions).value();
+    auto rgbIterator = rgbContainer->createIterator(std::size_t(0));
+    REQUIRE(rgbIterator.isSuccess());
+    auto rgbFrame = std::dynamic_pointer_cast<Video::FrameData<Array<PixelRGB8, 2>>>(rgbIterator.value()->currentFrame());
+    REQUIRE(rgbFrame);
+    const auto expected = convertToPacked<PixelRGB8>(image);
+    // Blue across the edge (pixels 12 to 15: chroma sample 6 at 12, 7 at 14).
+    int worst = 0;
+    for(int r = 2; r < 14; ++r)
+      for(int c = 10; c < 18; ++c)
+        worst = std::max(worst, std::abs(int(rgbFrame->data()[r][c][2]) - int(expected[r][c][2])));
+    CAPTURE(int(rgbFrame->data()[8][13][2]), int(expected[8][13][2]));
+    CHECK(worst <= 12);
+    std::filesystem::remove(path);
+  }
+
+  TEST_CASE("Video tagged with another chroma location is delivered with the samples moved")
+  {
+    // data/chroma_center_limited.mkv: 32x16 limited range FFV1 tagged chroma_location=center, a blue box from
+    // column 14 (chroma sample 7) on, made with
+    //   ffmpeg -f lavfi -i color=c=0x7e7e7e:s=32x16:d=0.04 -vf "drawbox=x=14:y=0:w=18:h=16:color=0x2a5cff@1:t=fill,
+    //     format=yuv420p" -c:v ffv1 -color_range tv -colorspace smpte170m -chroma_sample_location center out.mkv
+    // Delivered as BT.601 limited, whose chroma is left co-sited, sample j at column 2j: centred samples were at
+    // 2j + 0.5, so sample 7 is a quarter of the way from the old 6 (U 128) to the old 7 (U 207).
+    const std::string path = std::string(RAVL_SOURCE_DIR) + "/../data/chroma_center_limited.mkv";
+    auto container = Video::FfmpegMediaContainer::openFile(path).value();
+    auto iterator = container->createIterator(std::size_t(0));
+    REQUIRE(iterator.isSuccess());
+    auto frame = std::dynamic_pointer_cast<Video::FrameData<YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited>>>(iterator.value()->currentFrame());
+    REQUIRE(frame);
+    const auto &u = frame->data().plane<1>().data();
+    for(int r : u.range(0)) {
+      CHECK(int(u(r, 6)) == 128);
+      CHECK(std::abs(int(u(r, 7)) - 187) <= 1);
+      CHECK(int(u(r, 8)) == 207);
+    }
+
+    // As RGB (swscale, told where the samples are) it matches RAVL2's conversion of the delivered image: the edge
+    // in the same place, though swscale repeats centred chroma across its two pixels where RAVL2 interpolates.
+    Video::FfmpegMediaContainer::FileOptions rgbOptions;
+    rgbOptions.deliverRgb = true;
+    auto rgbContainer = Video::FfmpegMediaContainer::openFile(path, rgbOptions).value();
+    auto rgbIterator = rgbContainer->createIterator(std::size_t(0));
+    REQUIRE(rgbIterator.isSuccess());
+    auto rgbFrame = std::dynamic_pointer_cast<Video::FrameData<Array<PixelRGB8, 2>>>(rgbIterator.value()->currentFrame());
+    REQUIRE(rgbFrame);
+    const auto expected = convertToPacked<PixelRGB8>(frame->data());
+    int worst = 0;
+    for(int r = 2; r < 14; ++r)
+      for(int c = 10; c < 20; ++c)
+        for(unsigned k = 0; k < 3; ++k)
+          worst = std::max(worst, std::abs(int(rgbFrame->data()[r][c][k]) - int(expected[r][c][k])));
+    CHECK(worst <= 30);
   }
 
 }// namespace Ravl2
