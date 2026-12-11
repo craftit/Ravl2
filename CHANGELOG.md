@@ -27,6 +27,10 @@ may have relied on or worked around: check code that uses them.
 
 ### Changed
 
+- **YCbCr planar to packed RGB is a row-based float conversion for every family:** 720p 4:2:0 video (BT.709 limited) to
+  RGB8 went from 23 to 8 ms, JPEG-style from 7.4 to 7 ms on a loaded machine (3.3 ms unloaded). Chroma is used as
+  interpolated, not rounded to a code first, and RAVL2's own YUV goes through the same float formula as the other
+  families instead of integer tables: values can differ by one level.
 - `PinholeCamera0::fromFrameOrigin` takes `horizontalSize` from edge to edge of the image, as `fromFrame` does: its focal
   length was (width - 1) * distance / horizontalSize, now width * distance / horizontalSize (0.16% longer at 640 pixels).
 - **SegmentExtrema (all three classes) no longer reports a region twice:** thresholds with no pixels between their
@@ -251,6 +255,9 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- `convertYCbCrFamily` between video and JPEG-style families (e.g. reading video as `YUV420Image<uint8_t>`) took 60-90 ms
+  a 720p frame after the chroma positions change, through the general per-pixel conversion; it moves the samples at
+  chroma resolution again (3.7 ms). Luma through a matrix change now uses chroma interpolated at each pixel.
 - Display shows images that don't start at (0, 0) in their own coordinates: overlays were off by the image's origin, the
   pixel readout counted from 0 (it now says "row, col" in the image's coordinates), and `int16_t`/`int32_t` images
   were copied from (0, 0), the wrong pixels or outside the image.

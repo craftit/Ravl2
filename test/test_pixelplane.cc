@@ -8,6 +8,7 @@
 #include "Ravl2/Pixel/Pixel.hh"
 #include "Ravl2/Pixel/Colour.hh"
 #include "Ravl2/Pixel/PixelPlane.hh"
+#include <random>
 
 namespace Ravl2
 {
@@ -663,4 +664,90 @@ TEST_CASE("RGB8 to grey is bit-identical to the float formula with lrint")
       }
   }
   CHECK(mismatches == 0);
+}
+
+namespace
+{
+  template <Ravl2::YCbCrFamily family>
+  Ravl2::YCbCr420Image<uint8_t, family> randomYCbCr420(const Ravl2::IndexRange<2> &range, unsigned seed)
+  {
+    std::mt19937 rng(seed);
+    Ravl2::YCbCr420Image<uint8_t, family> img(range);
+    for(auto &p : img.template plane<0>().data())
+      p = uint8_t(16 + rng() % 220);
+    for(auto &p : img.template plane<1>().data())
+      p = uint8_t(16 + rng() % 225);
+    for(auto &p : img.template plane<2>().data())
+      p = uint8_t(16 + rng() % 225);
+    return img;
+  }
+
+  //! The largest difference, by channel, between two RGB8 images.
+  int maxDifference(const Ravl2::Array<Ravl2::PixelRGB8, 2> &a, const Ravl2::Array<Ravl2::PixelRGB8, 2> &b)
+  {
+    int worst = 0;
+    for(int r : a.range(0))
+      for(int c : a.range(1))
+        for(unsigned k = 0; k < 3; ++k)
+          worst = std::max(worst, std::abs(int(a[r][c][k]) - int(b[r][c][k])));
+    return worst;
+  }
+}// namespace
+
+TEST_CASE("4:2:0 to RGB8 by rows matches the per-pixel conversion")
+{
+  using namespace Ravl2;
+  // Odd origin and size: partial chroma samples at every edge.
+  const IndexRange<2> range({{-3, 26}, {5, 44}});
+  auto check = [&range]<YCbCrFamily family>() {
+    const auto img = randomYCbCr420<family>(range, 3);
+    const auto fast = convertToPacked<PixelRGB8>(img);
+    REQUIRE(fast.range() == range);
+    Array<PixelRGB8, 2> slow(range);
+    for(int r : range[0])
+      for(int c : range[1])
+        assign(slow[r][c], img.template interpolated<float>(toIndex(r, c)));
+    CHECK(maxDifference(fast, slow) <= 1);
+  };
+  check.template operator()<YCbCrFamily::BT601>();
+  check.template operator()<YCbCrFamily::BT709Limited>();
+  check.template operator()<YCbCrFamily::BT601Limited>();
+}
+
+TEST_CASE("convertYCbCrFamily moves chroma samples between video and JPEG positions")
+{
+  using namespace Ravl2;
+  // BT.601 limited (video: left co-sited) to BT.601 full (JPEG: centred): the same matrix, so each new chroma
+  // sample is the old ones interpolated at its position, range-scaled. Rows don't move.
+  const IndexRange<2> range({{0, 21}, {0, 37}});
+  const auto video = randomYCbCr420<YCbCrFamily::BT601Limited>(range, 5);
+  YUV420Image<uint8_t> jpeg;
+  convertYCbCrFamily<uint8_t, YCbCrFamily::BT601, YCbCrFamily::BT601Limited>(jpeg, video);
+  const auto &src = video.plane<1>().data();
+  const auto &dst = jpeg.plane<1>().data();
+  REQUIRE(dst.range() == src.range());
+  int worst = 0;
+  for(int r : dst.range(0))
+    for(int c : dst.range(1)) {
+      // Centred sample c is at 2c + 0.5: a quarter of the way from video sample c (at 2c) to c + 1 (at 2c + 2).
+      // Past the last sample, the last one.
+      const int next = std::min(c + 1, dst.range(1).max());
+      const float code = 0.75f * float(src[r][c]) + 0.25f * float(src[r][next]);
+      const float expected = 128.0f + (code - 128.0f) * 255.0f / 224.0f;
+      worst = std::max(worst, int(std::abs(float(dst[r][c]) - expected) + 0.5f));
+    }
+  CHECK(worst <= 1);
+
+  // And luma through a matrix change agrees with the general conversion (both interpolate chroma at each pixel).
+  const auto hd = randomYCbCr420<YCbCrFamily::BT709Limited>(IndexRange<2>({{1, 22}, {-7, 30}}), 6);
+  YUV420Image<uint8_t> fast;
+  convertYCbCrFamily<uint8_t, YCbCrFamily::BT601, YCbCrFamily::BT709Limited>(fast, hd);
+  YUV420Image<uint8_t> general;
+  convert(general, hd);
+  int lumaWorst = 0;
+  const auto fastRange = fast.range();// (range() returns a value: don't loop over a part of a temporary)
+  for(int r : fastRange[0])
+    for(int c : fastRange[1])
+      lumaWorst = std::max(lumaWorst, std::abs(int(fast.plane<0>().data()[r][c]) - int(general.plane<0>().data()[r][c])));
+  CHECK(lumaWorst <= 1);
 }

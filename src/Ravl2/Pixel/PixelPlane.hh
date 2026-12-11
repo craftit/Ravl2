@@ -793,6 +793,29 @@ namespace Ravl2
       return result;
     }
 
+    //! The YCbCr family of a planar image whose planes are a family's luma, cb and cr in that order, if it is one.
+    template <typename... PlaneTypes>
+    constexpr std::optional<YCbCrFamily> planarYCbCrFamily()
+    {
+      if constexpr(sizeof...(PlaneTypes) != 3) {
+        return std::nullopt;
+      } else {
+        constexpr std::array<ImageChannel, 3> channels {PlaneTypes::getChannelType()...};
+        constexpr auto family = ycbcrFamilyOf(channels[0]);
+        if constexpr(!family.has_value()) {
+          return std::nullopt;
+        } else {
+          using T = YCbCrTraits<*family>;
+          if(channels[0] == T::luma && channels[1] == T::cb && channels[2] == T::cr)
+            return family;
+          return std::nullopt;
+        }
+      }
+    }
+
+    template <typename PackedPixelT, YCbCrFamily family, typename PlanarT>
+    Array<PackedPixelT, 2> ycbcrToRgbRows(const PlanarT &planarImage);
+
     //! Planar to packed, row by row: each plane's row and column taps are worked out once, not per pixel through
     //! bounds-checked lookups (a 1080p 4:2:0 frame took ~2 s that way in a debug build). Subsampled planes are
     //! interpolated from where their samples are (PixelPlane::sampleOffset()). Each pixel is assembled from the planes
@@ -803,6 +826,11 @@ namespace Ravl2
       using SrcCompT = typename std::tuple_element_t<0, std::tuple<PlaneTypes...>>::value_type;
       using SrcPixelT = Pixel<SrcCompT, PlaneTypes::getChannelType()...>;
       constexpr std::size_t numPlanes = sizeof...(PlaneTypes);
+      constexpr auto family = planarYCbCrFamily<PlaneTypes...>();
+      if constexpr(family.has_value() && std::is_integral_v<SrcCompT>
+                   && PackedPixelT::template hasChannels<ImageChannel::Red, ImageChannel::Green, ImageChannel::Blue>()) {
+        return ycbcrToRgbRows<PackedPixelT, *family>(planarImage);
+      }
       const auto range = planarImage.range();
       Array<PackedPixelT, 2> result(range);
       if(range.empty())
@@ -1117,65 +1145,173 @@ namespace Ravl2
     }
   }// namespace detail
 
+  namespace detail
+  {
+    //! @brief YCbCr planes to packed RGB, a row at a time: chroma interpolated between rows at chroma resolution,
+    //! then to each pixel, then a colour loop the compiler vectorises. (Per pixel through Pixel conversions it
+    //! took 14 ms for a 720p JPEG-style 4:2:0 image, 27 ms for video's.)
+    template <typename PackedPixelT, YCbCrFamily family, typename PlanarT>
+    Array<PackedPixelT, 2> ycbcrToRgbRows(const PlanarT &planarImage)
+    {
+      using CompT = typename std::remove_cvref_t<decltype(planarImage.template plane<0>())>::value_type;
+      using ChromaT = std::remove_cvref_t<decltype(planarImage.template plane<1>())>;
+      using OutT = typename PackedPixelT::value_type;
+      using C = YCbCrCoding<CompT, family>;
+      constexpr auto m = ycbcrToRgbMatrix<family>();
+      static constexpr float outMax = std::is_integral_v<OutT> ? float(std::numeric_limits<OutT>::max()) : 1.0f;
+      const auto range = planarImage.range();
+      Array<PackedPixelT, 2> result(range);
+      if(range.empty())
+        return result;
+      const auto &lumaPlane = planarImage.template plane<0>().data();
+      const auto &cbPlane = planarImage.template plane<1>().data();
+      const auto &crPlane = planarImage.template plane<2>().data();
+      const int c0 = range.min(1);
+      const auto n = std::size_t(range.size(1));
+      const int cMin = cbPlane.range(1).min();
+      const int cMax = cbPlane.range(1).max();
+      const auto cCount = std::size_t(cbPlane.range(1).size());
+      std::vector<std::array<SampleTap, 2>> colTaps(n);
+      for(std::size_t i = 0; i < n; ++i)
+        colTaps[i] = interpolationTaps(float(c0 + int(i)), ChromaT::getScale(1), ChromaT::sampleOffset(1), cMin, cMax);
+      std::vector<float> rowCb(cCount), rowCr(cCount), cbs(n), crs(n), ys(n);
+      for(int r : range[0]) {
+        // Chroma of this row, normalised, at chroma resolution.
+        const auto rt = interpolationTaps(float(r), ChromaT::getScale(0), ChromaT::sampleOffset(0), cbPlane.range(0).min(), cbPlane.range(0).max());
+        const CompT *cbA = &cbPlane[rt[0].index][cMin];
+        const CompT *cbB = &cbPlane[rt[1].index][cMin];
+        const CompT *crA = &crPlane[rt[0].index][cMin];
+        const CompT *crB = &crPlane[rt[1].index][cMin];
+        for(std::size_t j = 0; j < cCount; ++j) {
+          rowCb[j] = (rt[0].weight * float(cbA[j]) + rt[1].weight * float(cbB[j]) - C::chromaZero) / C::cScale;
+          rowCr[j] = (rt[0].weight * float(crA[j]) + rt[1].weight * float(crB[j]) - C::chromaZero) / C::cScale;
+        }
+        // ... at each pixel.
+        for(std::size_t i = 0; i < n; ++i) {
+          const auto &t = colTaps[i];
+          const auto a = std::size_t(t[0].index - cMin);
+          const auto b = std::size_t(t[1].index - cMin);
+          cbs[i] = t[0].weight * rowCb[a] + t[1].weight * rowCb[b];
+          crs[i] = t[0].weight * rowCr[a] + t[1].weight * rowCr[b];
+        }
+        const CompT *luma = &lumaPlane[r][c0];
+        for(std::size_t i = 0; i < n; ++i)
+          ys[i] = (float(luma[i]) - C::yOffset) / C::yScale;
+        PackedPixelT *out = &result[r][c0];
+        auto code = [](float v) {
+          const float scaled = std::min(std::max(v * outMax, 0.0f), outMax);
+          if constexpr(std::is_integral_v<OutT>)
+            return OutT(roundSmall(scaled));
+          else
+            return OutT(scaled);
+        };
+        for(std::size_t i = 0; i < n; ++i) {
+          const float y = ys[i];
+          out[i].template set<ImageChannel::Red>(code(y + m[2] * crs[i]));
+          out[i].template set<ImageChannel::Green>(code(y + m[4] * cbs[i] + m[5] * crs[i]));
+          out[i].template set<ImageChannel::Blue>(code(y + m[7] * cbs[i]));
+          if constexpr(PackedPixelT::template hasChannel<ImageChannel::Alpha>())
+            out[i].template set<ImageChannel::Alpha>(PixelTypeTraits<OutT, ImageChannel::Alpha>::defaultValue);
+        }
+      }
+      return result;
+    }
+  }// namespace detail
+
   //! @brief Convert a planar YCbCr image between families (matrix and/or range), plane by plane.
   //! Much faster than the general per-pixel conversion: a range change is one multiply-add per sample, and a
   //! matrix change converts chroma at chroma resolution (new chroma depends only on the old chroma) and luma
-  //! from each pixel's luma and its chroma sample.
+  //! from each pixel's luma and its chroma interpolated there. Between families whose chroma samples are in
+  //! different places (JPEG's and video's), the samples are moved as the general conversion would.
   //! Both images must have the same subsampling and component type.
   template <typename CompT, YCbCrFamily dstFamily, YCbCrFamily srcFamily, typename DstPlanarT, typename SrcPlanarT>
   void convertYCbCrFamily(DstPlanarT &dst, const SrcPlanarT &src)
   {
-    using ChromaPlaneT = std::remove_cvref_t<decltype(src.template plane<1>())>;
-    if constexpr(ChromaPlaneT::getScale(1) != 1 && chromaCositedLeft(srcFamily) != chromaCositedLeft(dstFamily)) {
-      // The chroma samples move (centred <-> left co-sited): resample, through the general conversion.
-      convert(dst, src);
-      return;
-    }
     using S = detail::YCbCrCoding<CompT, srcFamily>;
     using D = detail::YCbCrCoding<CompT, dstFamily>;
+    using SrcChromaT = std::remove_cvref_t<decltype(src.template plane<1>())>;
+    using DstChromaT = std::remove_cvref_t<decltype(dst.template plane<1>())>;
+    static_assert(SrcChromaT::getScale(0) == DstChromaT::getScale(0) && SrcChromaT::getScale(1) == DstChromaT::getScale(1),
+                  "convertYCbCrFamily: both images must have the same subsampling");
     // Normalised source to normalised destination; the first column is (1, 0, 0) (grey stays grey).
     constexpr auto m = detail::multiply(detail::rgbToYcbcrMatrix<dstFamily>(), detail::ycbcrToRgbMatrix<srcFamily>());
-    dst = DstPlanarT(src.range());
+    const auto master = src.range();
+    dst = DstPlanarT(master);
+    if(master.empty())
+      return;
     const auto &srcY = src.template plane<0>().data();
     const auto &srcCb = src.template plane<1>().data();
     const auto &srcCr = src.template plane<2>().data();
     auto &dstY = dst.template plane<0>().data();
     auto &dstCb = dst.template plane<1>().data();
     auto &dstCr = dst.template plane<2>().data();
-    using ChromaScale = typename std::remove_cvref_t<decltype(src.template plane<1>())>::scale_type;
-    // Chroma (row pointers: per-element Array access is slow in debug builds).
     const int cMin = srcCb.range(1).min();
+    const int cMax = srcCb.range(1).max();
     const int cCount = srcCb.range(1).size();
+    // Where the chroma samples are can differ (JPEG's centred, video's in line with the left pixel): each
+    // destination sample from the source's, as the general conversion filters them (0.75/0.25 one way,
+    // 0.3125/0.625/0.0625 the other). Rows are in the same place in every family.
+    std::vector<std::vector<detail::SampleTap>> colTaps;
+    colTaps.reserve(std::size_t(cCount));
+    for(int j = cMin; j <= cMax; ++j)
+      colTaps.push_back(detail::resampleTaps(j, DstChromaT::getScale(1), DstChromaT::sampleOffset(1), SrcChromaT::getScale(1),
+                                             SrcChromaT::sampleOffset(1), cMin, cMax, master.min(1), master.max(1)));
+    std::vector<float> rowCb(static_cast<std::size_t>(cCount));
+    std::vector<float> rowCr(static_cast<std::size_t>(cCount));
     for(int r : srcCb.range(0)) {
       const CompT *sCb = &srcCb[r][cMin];
       const CompT *sCr = &srcCr[r][cMin];
       CompT *dCb = &dstCb[r][cMin];
       CompT *dCr = &dstCr[r][cMin];
       for(int i = 0; i < cCount; ++i) {
-        const float cb = (float(sCb[i]) - S::chromaZero) / S::cScale;
-        const float cr = (float(sCr[i]) - S::chromaZero) / S::cScale;
+        float cbCode = 0.0f;
+        float crCode = 0.0f;
+        for(const auto &t : colTaps[std::size_t(i)]) {
+          cbCode += t.weight * float(sCb[t.index - cMin]);
+          crCode += t.weight * float(sCr[t.index - cMin]);
+        }
+        const float cb = (cbCode - S::chromaZero) / S::cScale;
+        const float cr = (crCode - S::chromaZero) / S::cScale;
         dCb[i] = detail::clampCode<CompT>(D::chromaZero + D::cScale * (m[4] * cb + m[5] * cr));
         dCr[i] = detail::clampCode<CompT>(D::chromaZero + D::cScale * (m[7] * cb + m[8] * cr));
       }
     }
-    // Luma.
+    // Luma: a matrix change mixes in the chroma at each pixel, interpolated from where the source's samples are.
     const bool sameMatrix = m[1] == 0.0f && m[2] == 0.0f;
     const int yMin = srcY.range(1).min();
     const int yCount = srcY.range(1).size();
+    std::vector<std::array<detail::SampleTap, 2>> pixelTaps;
+    if(!sameMatrix) {
+      pixelTaps.reserve(std::size_t(yCount));
+      for(int i = 0; i < yCount; ++i)
+        pixelTaps.push_back(detail::interpolationTaps(float(yMin + i), SrcChromaT::getScale(1), SrcChromaT::sampleOffset(1), cMin, cMax));
+    }
+    const auto &cRows = srcCb.range(0);
     for(int r : srcY.range(0)) {
       const CompT *sY = &srcY[r][yMin];
       CompT *dY = &dstY[r][yMin];
-      const int chromaRow = ChromaScale::masterToPlane(Index<2>(r, yMin))[0];
-      const CompT *sCb = &srcCb[chromaRow][cMin];
-      const CompT *sCr = &srcCr[chromaRow][cMin];
+      if(sameMatrix) {
+        for(int i = 0; i < yCount; ++i)
+          dY[i] = detail::clampCode<CompT>(D::yOffset + D::yScale * ((float(sY[i]) - S::yOffset) / S::yScale));
+        continue;
+      }
+      // This row's chroma, interpolated between chroma rows.
+      const auto rt = detail::interpolationTaps(float(r), SrcChromaT::getScale(0), SrcChromaT::sampleOffset(0), cRows.min(), cRows.max());
+      const CompT *cbA = &srcCb[rt[0].index][cMin];
+      const CompT *cbB = &srcCb[rt[1].index][cMin];
+      const CompT *crA = &srcCr[rt[0].index][cMin];
+      const CompT *crB = &srcCr[rt[1].index][cMin];
+      for(int j = 0; j < cCount; ++j) {
+        rowCb[std::size_t(j)] = rt[0].weight * float(cbA[j]) + rt[1].weight * float(cbB[j]);
+        rowCr[std::size_t(j)] = rt[0].weight * float(crA[j]) + rt[1].weight * float(crB[j]);
+      }
       for(int i = 0; i < yCount; ++i) {
-        float y = (float(sY[i]) - S::yOffset) / S::yScale;
-        if(!sameMatrix) {
-          const int cc = ChromaScale::masterToPlane(Index<2>(r, yMin + i))[1] - cMin;
-          const float cb = (float(sCb[cc]) - S::chromaZero) / S::cScale;
-          const float cr = (float(sCr[cc]) - S::chromaZero) / S::cScale;
-          y += m[1] * cb + m[2] * cr;
-        }
+        const auto &ct = pixelTaps[std::size_t(i)];
+        const auto a = std::size_t(ct[0].index - cMin);
+        const auto b = std::size_t(ct[1].index - cMin);
+        const float cb = (ct[0].weight * rowCb[a] + ct[1].weight * rowCb[b] - S::chromaZero) / S::cScale;
+        const float cr = (ct[0].weight * rowCr[a] + ct[1].weight * rowCr[b] - S::chromaZero) / S::cScale;
+        const float y = (float(sY[i]) - S::yOffset) / S::yScale + m[1] * cb + m[2] * cr;
         dY[i] = detail::clampCode<CompT>(D::yOffset + D::yScale * y);
       }
     }
