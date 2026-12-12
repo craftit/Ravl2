@@ -192,6 +192,11 @@ get a chance, and `openInputStream` returns a stream that isn't `valid()`.
      An iPhone used as a Continuity Camera is listed only for an app bundle whose Info.plist sets
      `NSCameraUseContinuityCameraDeviceType`; a plain command-line program sees the Mac's own and USB cameras.
      Listing cameras makes macOS power the camera briefly (FFmpeg's listing does the same), without streaming.
+     While Video Effects > Reactions is on (Control Centre, with the camera in use), macOS runs its gesture,
+     face and object models inside every program reading a camera: about 11–13% of a core at 640x480 15 fps on
+     a MacBook, against well under 1% for RAVL2's own reading. RAVL2 logs this once; turn Reactions off for the
+     program (an app bundle can default it off with `NSCameraReactionEffectGesturesEnabledDefault`). It may
+     also add latency.
    - MJPEG cameras read as RGB (or BGR, RGBA, BGRA) are decoded straight to RGB with libjpeg-turbo when RAVL2
      is built with libjpeg: about 2 ms a 1280x720 frame, against 5.4 ms for FFmpeg's decoder and the conversion
      from 4:2:2. Other readers get the decoded 4:2:2 as before.

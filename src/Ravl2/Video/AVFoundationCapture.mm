@@ -649,6 +649,17 @@ namespace Ravl2::Video
       if(!impl.session.isRunning)
         SPDLOG_WARN("Camera '{}': capture session didn't start", impl.name);
 
+      // macOS runs Reactions' gesture and face models inside every program using a camera while Video Effects >
+      // Reactions is on: about 11% of a core at 640x480 15 fps on a MacBook, many times what reading costs. Say
+      // so once; a program can't turn it off (an app bundle can default it off with
+      // NSCameraReactionEffectGesturesEnabledDefault).
+      if(@available(macOS 14.0, *)) {
+        static std::atomic<bool> told {false};
+        if(AVCaptureDevice.reactionEffectGesturesEnabled && !told.exchange(true))
+          SPDLOG_INFO("macOS Reactions (gestures) are on for this program and cost CPU on every camera frame; turn them off in "
+                      "Control Centre > Video Effects while the camera is in use");
+      }
+
       // 4:2:0 in the matrix the camera tags its frames with (the FaceTime camera tags even 640x480 BT.709);
       // untagged, BT.709 from 720 lines up, else BT.601.
       if(!rgbOut) {
