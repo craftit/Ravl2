@@ -15,6 +15,7 @@
 #include "Ravl2/Video/CaptureDevice.hh"
 #include "Ravl2/Video/FfmpegMediaContainer.hh"
 #include "Ravl2/Video/FfmpegMediaWriter.hh"
+#include "Ravl2/Video/FfmpegMultiStreamIterator.hh"
 #include "Ravl2/Video/LatestFrameReader.hh"
 #include "Ravl2/IO/Attributes.hh"
 #include "Ravl2/Video/V4L2Controls.hh"
@@ -322,6 +323,36 @@ namespace Ravl2::Video
       CHECK(reader.next());
     }
     std::filesystem::remove(path);
+  }
+
+  TEST_CASE("A camera running faster than asked is thinned to the rate asked for", "[Video][Capture]")
+  {
+    // macOS cameras can only be run at the top of each rate range (30 for [15 30]), so 15 fps is kept from 30.
+    auto kept = [](double sourceFps, double targetFps, int frames, double jitter = 0) {
+      FrameRateLimiter limiter(std::llround(1e6 / targetFps));
+      int count = 0;
+      for(int i = 0; i < frames; ++i) {
+        const double wobble = (i % 2 == 0 ? jitter : -jitter);
+        if(limiter.keep(std::llround((i / sourceFps + wobble) * 1e6)))
+          ++count;
+      }
+      return count;
+    };
+    CHECK(kept(30, 15, 300) == 150);
+    CHECK(kept(30, 10, 300) == 100);
+    CHECK(kept(30, 20, 300) == 200);
+    CHECK(kept(30, 30, 300) == 300);
+    CHECK(kept(30, 15, 300, 0.004) == 150);// 4 ms of jitter either way
+    CHECK(kept(60, 15, 600) == 150);
+    CHECK(FrameRateLimiter().keep(0));// no period: every frame
+
+    // After a gap the rate starts again from the next frame rather than delivering a burst to catch up.
+    FrameRateLimiter limiter(100000);
+    CHECK(limiter.keep(0));
+    CHECK(limiter.keep(2000000));
+    CHECK_FALSE(limiter.keep(2033333));
+    CHECK_FALSE(limiter.keep(2066667));
+    CHECK(limiter.keep(2100000));
   }
 
   TEST_CASE("Live capture with URL options", "[Video][Capture][Device]")

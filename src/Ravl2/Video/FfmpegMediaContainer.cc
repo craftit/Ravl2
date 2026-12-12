@@ -170,6 +170,39 @@ namespace Ravl2::Video
 
   VideoResult<std::shared_ptr<MediaContainer>> FfmpegMediaContainer::openDevice(const DeviceParameters& params)
   {
+#ifdef __APPLE__
+    // FFmpeg's avfoundation input matches a rate only against the top of each of the camera's ranges, so a camera
+    // offering [15 30] fps refuses 15. Then open at the lowest common rate above the one asked for that the camera
+    // takes, and drop frames down to it.
+    if (params.frameRate > 0)
+    {
+      auto direct = openDeviceAsGiven(params);
+      if (direct.isSuccess())
+        return direct;
+      for (const float faster : {24.0f, 25.0f, 30.0f, 50.0f, 60.0f, 120.0f, 240.0f})
+      {
+        if (faster <= params.frameRate + 0.01f)
+          continue;
+        DeviceParameters retry = params;
+        retry.frameRate = faster;
+        auto opened = openDeviceAsGiven(retry);
+        if (!opened.isSuccess())
+          continue;
+        SPDLOG_INFO("Capture device '{}' can't be set to {:g} fps; running it at {:g} fps and keeping frames at {:g} fps",
+                    params.devicePath, params.frameRate, faster, params.frameRate);
+        std::static_pointer_cast<FfmpegMediaContainer>(opened.value())->m_deliverFrameRate = params.frameRate;
+        return opened;
+      }
+      SPDLOG_ERROR("Capture device '{}' could not be opened at {:g} fps or any common rate above it (supported modes are logged above)",
+                   params.devicePath, params.frameRate);
+      return direct;
+    }
+#endif
+    return openDeviceAsGiven(params);
+  }
+
+  VideoResult<std::shared_ptr<MediaContainer>> FfmpegMediaContainer::openDeviceAsGiven(const DeviceParameters& params)
+  {
     SPDLOG_DEBUG("openDevice called");
 
     // Create a new instance of FfmpegMediaContainer

@@ -273,6 +273,9 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- macOS cameras refused rates below the top of their ranges (`camera://0?fps=15` on a camera offering 15–30 fps):
+  FFmpeg's avfoundation input matches only a range's top rate. The camera now runs at the lowest common rate above
+  the one asked for that it takes, and frames are dropped to the rate asked for (`FrameRateLimiter`).
 - Video without timestamps (raw Annex B H.264 `.h264`, some capture dumps) came out of the reader scrambled: every
   frame was time 0, and the queue that puts decoded frames in presentation order didn't keep equal times in order
   (frame 5 of a test clip was really frame 62). Frames now keep their decoding order when times are equal, and a

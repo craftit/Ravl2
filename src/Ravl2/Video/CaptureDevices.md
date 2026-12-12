@@ -30,7 +30,7 @@ while(true) {
 | Option | Example | Meaning |
 |---|---|---|
 | `size` | `size=1280x720` | Frame size, width x height. |
-| `fps` | `fps=60` | Frame rate. |
+| `fps` | `fps=60` | Frame rate. On macOS, FFmpeg can only set the top rate of each range a camera offers (30 for a camera listing 15–30 fps), so a lower rate is met by running the camera at the lowest common rate above it that it takes and dropping frames. The camera's exposure is then still limited by the faster rate. |
 | `format` | `format=mjpeg` | Capture format, as FFmpeg/V4L2 names it: `mjpeg`, `yuyv422`, `nv12`, `h264`, and so on. `yuyv`, `yuy2`, `mjpg` and `jpeg` are accepted too. |
 | `latest` | `latest=1` | Deliver only the newest frame (see [Buffering](#buffering)). |
 | `timeout` | `timeout=2` | Seconds a read waits for a frame before failing (default 5; `0` waits forever). |

@@ -7,6 +7,7 @@
 #include "Ravl2/Pixel/Pixel.hh"
 #include "Ravl2/Pixel/Colour.hh"
 #include <iostream>
+#include <cmath>
 #include <algorithm>
 #include <thread>
 #include <chrono>
@@ -508,7 +509,11 @@ namespace Ravl2::Video
 
     // Live devices read no frames ahead, from the start (see calculateQueueSize()).
     if (m_ffmpegContainer->isLiveDevice())
+    {
       m_minQueueSize = 1;
+      if (const float rate = m_ffmpegContainer->deliverFrameRate(); rate > 0)
+        m_rateLimiter = FrameRateLimiter(static_cast<int64_t>(std::llround(AV_TIME_BASE / double(rate))));
+    }
 
     // Pre-fill the packet queue before reading the first frame
     auto queueResult = fillPacketQueue();
@@ -1285,6 +1290,17 @@ namespace Ravl2::Video
           SPDLOG_WARN("Error receiving frame from decoder: {}",
                       toString(FfmpegMediaContainer::convertFfmpegError(receiveResult)));
           return false;
+        }
+
+        // A device running faster than asked: drop frames to the rate asked for, before converting them.
+        if (codecContext->codec_type == AVMEDIA_TYPE_VIDEO && ffmpegContainer().deliverFrameRate() > 0)
+        {
+          if (const int64_t pts = decodedTimestamp(frame); pts != AV_NOPTS_VALUE
+              && !m_rateLimiter.keep(av_rescale_q(pts, m_streams[localIndex]->time_base, AVRational {1, AV_TIME_BASE})))
+          {
+            av_frame_unref(frame);
+            continue;
+          }
         }
 
         const StreamItemId id = generateUniqueFrameId(frame, localIndex);

@@ -32,6 +32,35 @@ namespace Ravl2::GoPro
 
 namespace Ravl2::Video
 {
+  //! Keeps frames at a lower rate than they arrive: each frame is kept or dropped by its time, so the kept frames
+  //! average the target rate (30 fps to 20 keeps two frames in three).
+  class FrameRateLimiter
+  {
+  public:
+    //! @param period The time between kept frames, in microseconds; 0 or less keeps every frame.
+    explicit FrameRateLimiter(int64_t period = 0) : mPeriod(period) {}
+
+    //! True if the frame at time (microseconds) is to be kept.
+    [[nodiscard]] bool keep(int64_t time)
+    {
+      if(mPeriod <= 0)
+        return true;
+      const int64_t arrival = mLastSeen ? time - *mLastSeen : 0;// The source's own frame interval
+      mLastSeen = time;
+      // A frame up to 60% of an arrival interval early counts as on time, so jitter doesn't drop a due frame.
+      if(mDue && time < *mDue - (arrival * 6) / 10)
+        return false;
+      // Due from the previous due time, so the average rate is right; after a gap, from this frame.
+      mDue = (mDue && time <= *mDue + mPeriod) ? *mDue + mPeriod : time + mPeriod;
+      return true;
+    }
+
+  private:
+    int64_t mPeriod = 0;
+    std::optional<int64_t> mDue;
+    std::optional<int64_t> mLastSeen;
+  };
+
   //! Implementation of StreamIterator that provides frames for multiple streams in a FFmpeg-based media container
   //!
   //! This iterator maintains temporal ordering across all streams by buffering decoded frames
@@ -261,6 +290,9 @@ namespace Ravl2::Video
     bool m_wasSeekOperation = false;
     //! Timestamp of the last frame made current, so previous() can step back from the end of the stream.
     std::optional<MediaTime> m_lastFrameTime;
+
+    //! Live devices running faster than asked: drops video frames to the rate asked for.
+    FrameRateLimiter m_rateLimiter;
 
     //! Fill the packet queue with decoded frames in presentation order
     //! Reads and decodes packets from all streams until the queue reaches m_minQueueSize.

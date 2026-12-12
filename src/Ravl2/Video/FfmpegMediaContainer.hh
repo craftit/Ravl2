@@ -69,6 +69,10 @@ namespace Ravl2::Video
     //! - macOS: Requires FFmpeg compiled with AVFoundation support (--enable-avfoundation or --enable-indev=avfoundation)
     //! - Windows: Requires FFmpeg compiled with DirectShow support (--enable-dshow or --enable-indev=dshow)
     //!
+    //! On macOS, FFmpeg can set a camera only to the top rate of each range it offers (a camera listing [15 30]
+    //! fps runs at 30, never 15). A lower rate is met by opening at the lowest common rate above it that the camera
+    //! takes and dropping frames to the rate asked for (deliverFrameRate()).
+    //!
     //! @param params Device parameters including path, resolution, frame rate, etc.
     //! @return VideoResult containing the MediaContainer or an error code
     [[nodiscard]] static VideoResult<std::shared_ptr<MediaContainer>> openDevice(const DeviceParameters&params);
@@ -167,6 +171,7 @@ namespace Ravl2::Video
     bool m_isLiveDevice = false;  //!< Opened with openDevice(): no read-ahead, non-blocking reads
     bool m_deliverRgb = false;    //!< FileOptions::deliverRgb
     float m_readTimeout = 5.0f;   //!< Live devices: seconds without a frame before a read fails
+    float m_deliverFrameRate = 0; //!< Live devices: frames are dropped to this rate (0: all are delivered)
     bool m_deviceStalled = false; //!< A read timed out: later reads fail at once rather than wait again
 
   public:
@@ -177,8 +182,12 @@ namespace Ravl2::Video
     [[nodiscard]] bool deliverRgb() const { return m_deliverRgb; }
     //! Live devices: seconds a read waits for a frame before failing (0 = forever).
     [[nodiscard]] float readTimeout() const { return m_readTimeout; }
+    //! Live devices: the video frame rate delivered when the device runs faster than asked; 0 when every frame is.
+    [[nodiscard]] float deliverFrameRate() const { return m_deliverFrameRate; }
 
   private:
+    //! openDevice() with the parameters as given.
+    [[nodiscard]] static VideoResult<std::shared_ptr<MediaContainer>> openDeviceAsGiven(const DeviceParameters &params);
 
     //! Flag indicating if FFmpeg has been initialised
     static bool s_ffmpegInitialized;
