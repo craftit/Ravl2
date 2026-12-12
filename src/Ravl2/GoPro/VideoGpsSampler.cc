@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 
 #include "Ravl2/Video/FfmpegMediaContainer.hh"
 
@@ -21,11 +22,13 @@ namespace Ravl2::GoPro
     std::vector<GpsPoint> out;
     double nextWindowStart = in.front().tSec;
     double nextWindowEnd = nextWindowStart + window;
-    std::optional<std::size_t> bestIdx;
+    // A plain index with a sentinel: GCC 13 warned (-Wmaybe-uninitialized, falsely) about a std::optional here.
+    constexpr std::size_t none = std::numeric_limits<std::size_t>::max();
+    std::size_t bestIdx = none;
     auto flush = [&]() {
-      if(bestIdx) {
-        out.push_back(in[*bestIdx]);
-        bestIdx.reset();
+      if(bestIdx != none) {
+        out.push_back(in[bestIdx]);
+        bestIdx = none;
       }
     };
     for(std::size_t i = 0; i < in.size(); ++i) {
@@ -36,10 +39,10 @@ namespace Ravl2::GoPro
         nextWindowEnd = nextWindowStart + window;
       }
       const double center = nextWindowStart + window * 0.5;
-      if(!bestIdx) {
+      if(bestIdx == none) {
         bestIdx = i;
       } else {
-        double db = std::abs(in[*bestIdx].tSec - center);
+        double db = std::abs(in[bestIdx].tSec - center);
         double di = std::abs(t - center);
         if(di < db)
           bestIdx = i;
