@@ -3,6 +3,7 @@
 //
 
 #include "Ravl2/Video/CaptureDevice.hh"
+#include "Ravl2/Video/AVFoundationCapture.hh"
 
 #include <algorithm>
 #include <cerrno>
@@ -159,6 +160,8 @@ namespace Ravl2::Video
 
   std::vector<CaptureMode> listCaptureModes([[maybe_unused]] const std::string &devicePath)
   {
+    if(useNativeMacCapture())
+      return listMacCaptureModes(devicePath);
     std::vector<CaptureMode> modes;
 #ifdef __linux__
     const int fd = ::open(devicePath.c_str(), O_RDONLY | O_NONBLOCK);
@@ -191,7 +194,7 @@ namespace Ravl2::Video
           sizes.emplace_back(int(size.stepwise.max_width), int(size.stepwise.max_height));
         }
         for(auto [width, height] : sizes) {
-          CaptureMode mode {format, description, width, height, {}};
+          CaptureMode mode {format, description, width, height, {}, {}};
           v4l2_frmivalenum interval {};
           interval.pixel_format = fmtDesc.pixelformat;
           interval.width = unsigned(width);
@@ -229,9 +232,10 @@ namespace Ravl2::Video
       return request.width <= 0 || (m.width == request.width && m.height == request.height);
     };
     auto rateOk = [&](const CaptureMode &m) {
-      if(request.frameRate <= 0 || m.frameRates.empty())
+      if(request.frameRate <= 0 || (m.frameRates.empty() && m.frameRateRanges.empty()))
         return true;
-      return std::any_of(m.frameRates.begin(), m.frameRates.end(), [&](float r) { return sameRate(r, request.frameRate); });
+      return std::any_of(m.frameRates.begin(), m.frameRates.end(), [&](float r) { return sameRate(r, request.frameRate); })
+             || detail::rateRangeFor(m.frameRateRanges, request.frameRate).has_value();
     };
     if(std::any_of(modes.begin(), modes.end(), [&](const CaptureMode &m) { return formatOk(m) && sizeOk(m) && rateOk(m); }))
       return std::nullopt;
@@ -255,12 +259,21 @@ namespace Ravl2::Video
     std::string text;
     for(const auto &mode : modes) {
       text += fmt::format("  {} {}x{}", mode.format, mode.width, mode.height);
-      if(!mode.frameRates.empty()) {
+      if(!mode.frameRates.empty() || !mode.frameRateRanges.empty()) {
         text += " @ ";
-        for(size_t i = 0; i < mode.frameRates.size(); ++i)
-          text += fmt::format("{}{:g}", i == 0 ? "" : ", ", mode.frameRates[i]);
+        bool first = true;
+        for(float rate : mode.frameRates) {
+          text += fmt::format("{}{:g}", first ? "" : ", ", rate);
+          first = false;
+        }
+        for(auto [low, high] : mode.frameRateRanges) {
+          text += low == high ? fmt::format("{}{:g}", first ? "" : ", ", low) : fmt::format("{}{:g}-{:g}", first ? "" : ", ", low, high);
+          first = false;
+        }
         text += " fps";
       }
+      if(!mode.description.empty() && mode.description != mode.format)
+        text += fmt::format(" ({})", mode.description);
       text += "\n";
     }
     return text;
@@ -389,6 +402,9 @@ namespace Ravl2::Video
 
   std::vector<CaptureDeviceIdentity> listCaptureDevices(const std::string &sysRoot, const std::string &devRoot)
   {
+#ifdef __APPLE__
+    return listMacCaptureDevices();// AVFoundation's cameras; there is no sysfs
+#endif
     std::vector<CaptureDeviceIdentity> devices;
     const fs::path classDir = fs::path(sysRoot) / "class" / "video4linux";
     std::error_code ec;
@@ -527,9 +543,19 @@ namespace Ravl2::Video
     CaptureRequest request = parseCaptureUrl(url);
     if(!request.selector.empty())
       request.device.devicePath = resolveCaptureDevice(request.selector, listCaptureDevices());
+#ifdef __APPLE__
+    // macOS: the camera's entry in AVFoundation's list (by index, unique id or name).
+    const auto cameras = listMacCaptureDevices();
+    const std::string &wanted = request.device.devicePath.empty() ? std::string("0") : request.device.devicePath;
+    for(const auto &camera : cameras)
+      if(camera.devicePath == wanted || camera.serial == wanted || camera.name == wanted)
+        return camera;
+    return std::nullopt;
+#else
     if(request.device.devicePath.empty())
       request.device.devicePath = "/dev/video0";
     return captureDeviceIdentity(request.device.devicePath);
+#endif
   }
 
   std::string_view toString(CaptureRole role)

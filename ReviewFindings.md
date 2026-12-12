@@ -131,7 +131,7 @@ the range). The fast DCT classes still need a zero-origin power-of-two square (G
 - [x] **VID-9** `MediaContainer.cc:24-28`, `FfmpegMultiStreamIterator.cc:1089-1108` — audio type registration/dataType mismatch; typed audio iteration throws.
 - [x] **VID-10** `FfmpegMediaWriter.cc:200,773` — sws_scale reads past unpadded buffer. *(verified, valgrind)*
 - [x] **VID-11** `FfmpegMultiStreamIterator.hh` `PacketInfoComparator` — frames with equal times (all 0 in raw H.264) left the presentation heap out of order; no times were synthesised. *(verified, EnkiVision-People report, 2026-12-12)*
-- [x] **VID-12** `FfmpegMediaContainer.cc` `openDevice` — macOS: rates inside a camera's range but below its top refused (FFmpeg avfoundation matches `maxFrameRate` only). Now opened faster and thinned. *(EnkiVision_Mac report, 2026-12-12; not yet run on the Mac.)* A native AVFoundation capture driver, which could set the camera's real frame duration (longer exposures at low rates), is under consideration.
+- [x] **VID-12** `FfmpegMediaContainer.cc` `openDevice` — macOS: rates inside a camera's range but below its top refused (FFmpeg avfoundation matches `maxFrameRate` only). Now opened faster and thinned. *(EnkiVision_Mac report, 2026-12-12; not yet run on the Mac.)* Then a native AVFoundation driver, `AVFoundationCapture`, which sets the camera's frame duration itself; FFmpeg with frame dropping stays as `RAVL2_MACOS_CAPTURE=ffmpeg`. *(Written on dragon, which can't build it: not yet compiled or run on the Mac.)*
 - [x] **GOPRO-1** `GoPro/GpmfParser.cc:151,725-756` — GPS5 uses one SCAL for all fields; SCAL read as uint32 for int16 data.
 
 Video notes: VID-8 and GOPRO-1 were checked by reading only (macOS capture, and no GoPro sample file). Fixing

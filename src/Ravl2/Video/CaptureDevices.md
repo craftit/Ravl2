@@ -30,7 +30,7 @@ while(true) {
 | Option | Example | Meaning |
 |---|---|---|
 | `size` | `size=1280x720` | Frame size, width x height. |
-| `fps` | `fps=60` | Frame rate. On macOS, FFmpeg can only set the top rate of each range a camera offers (30 for a camera listing 15–30 fps), so a lower rate is met by running the camera at the lowest common rate above it that it takes and dropping frames. The camera's exposure is then still limited by the faster rate. |
+| `fps` | `fps=60` | Frame rate. On macOS any rate inside one of the camera's ranges (15 on a camera offering 15–30 fps) sets the camera to it. |
 | `format` | `format=mjpeg` | Capture format, as FFmpeg/V4L2 names it: `mjpeg`, `yuyv422`, `nv12`, `h264`, and so on. `yuyv`, `yuy2`, `mjpg` and `jpeg` are accepted too. |
 | `latest` | `latest=1` | Deliver only the newest frame (see [Buffering](#buffering)). |
 | `timeout` | `timeout=2` | Seconds a read waits for a frame before failing (default 5; `0` waits forever). |
@@ -178,6 +178,14 @@ get a chance, and `openInputStream` returns a stream that isn't `valid()`.
 
 1. **FFmpegCapture** (priority 0) is tried first, for every form. It uses V4L2 on Linux, AVFoundation on macOS
    and DirectShow on Windows. It is the only handler that understands options.
+   - On macOS, without a `format` or with `format=nv12`, it reads the camera through AVFoundation directly
+     (`AVFoundationCapture`): the camera's own 4:2:0 frames, as `YCbCr420Image<uint8_t, family>` (video or full
+     range as the camera gives it; BT.709 from 720 lines up, else BT.601), timed by the camera's presentation
+     time. It sets any rate inside the camera's ranges; FFmpeg's avfoundation input can set only the top of each
+     range. Cameras are listed by `listCaptureDevices()` (the path is the index; `serial` is AVFoundation's
+     unique id; `usb=` works for USB cameras) and their modes by `listCaptureModes()`, with rate ranges. Set
+     `RAVL2_MACOS_CAPTURE=ffmpeg` to use FFmpeg instead; then a rate below the top of a range is met by running the
+     camera faster and dropping frames. Opening asks for camera access if this program hasn't been given it.
 2. **OpenCV** (priority -1) is the fallback, for a bare index only (`camera://1`, no options), when FFmpeg can't
    open the device. It handles grey, BGR and BGRA frames.
 

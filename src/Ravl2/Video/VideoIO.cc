@@ -26,6 +26,7 @@
 #include "Ravl2/IO/Attributes.hh"
 #include "Ravl2/Video/V4L2Controls.hh"
 #include "Ravl2/Video/V4L2RawCapture.hh"
+#include "Ravl2/Video/AVFoundationCapture.hh"
 #include <fmt/format.h>
 #endif
 
@@ -481,6 +482,34 @@ namespace Ravl2::Video
             throw std::invalid_argument(fmt::format("Capture format {} gives {}, which doesn't convert to {}", params.pixelFormat,
                                                     typeName(raw->dataType()), typeName(ctx.mTargetType)));
           plan->mStream->setAttributes(withMode(raw->width(), raw->height(), params.frameRate, params.pixelFormat));
+          return plan;
+        }
+
+        // macOS: AVFoundation directly, for the camera's own 4:2:0 output (FFmpeg can't set rates inside a
+        // camera's range). RAVL2_MACOS_CAPTURE=ffmpeg uses FFmpeg's avfoundation input instead.
+        if (useNativeMacCapture() && (params.pixelFormat.empty() || params.pixelFormat == "nv12"))
+        {
+          auto camera = std::make_shared<AVFoundationCapture>(params);
+          const bool latest = request.latestOnly;
+          auto makeNextFrame = [camera, latest]() -> detail::PositionedFrameSourceT {
+            if (!latest)
+              return [camera](std::streampos &) { return camera->next(); };
+            auto reader = std::make_shared<LatestFrameReader>(LatestFrameReader::FrameSourceT([camera]() { return camera->next(); }));
+            return [reader](std::streampos &) { return reader->next(); };
+          };
+          std::optional<StreamInputPlan> plan;
+          const auto &type = camera->dataType();
+          if (type == typeid(YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>))
+            plan = makePlanFromSource<YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>>(ctx, makeNextFrame);
+          else if (type == typeid(YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited>))
+            plan = makePlanFromSource<YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited>>(ctx, makeNextFrame);
+          else if (type == typeid(YCbCr420Image<uint8_t, YCbCrFamily::BT709>))
+            plan = makePlanFromSource<YCbCr420Image<uint8_t, YCbCrFamily::BT709>>(ctx, makeNextFrame);
+          else
+            plan = makePlanFromSource<YCbCr420Image<uint8_t, YCbCrFamily::BT601>>(ctx, makeNextFrame);
+          if (!plan)
+            throw std::invalid_argument(fmt::format("Camera gives {}, which doesn't convert to {}", typeName(type), typeName(ctx.mTargetType)));
+          plan->mStream->setAttributes(withMode(camera->width(), camera->height(), camera->frameRate(), "nv12"));
           return plan;
         }
 

@@ -202,6 +202,7 @@ namespace Ravl2::Video
     int width = 0;
     int height = 0;
     std::vector<float> frameRates;//!< Supported rates in frames per second; empty if the driver doesn't say
+    std::vector<std::pair<float, float>> frameRateRanges;//!< Continuous rate ranges [min, max] (macOS cameras)
   };
 
   //! FFmpeg name for a V4L2 fourcc: MJPG -> mjpeg, YUYV -> yuyv422, NV12 -> nv12, H264 -> h264, ...;

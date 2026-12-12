@@ -41,7 +41,17 @@ set(VIDEO_SOURCES
     TimedImage.cc TimedImage.hh
     V4L2RawCapture.cc V4L2RawCapture.hh
     V4L2Controls.cc V4L2Controls.hh
+    AVFoundationCapture.cc AVFoundationCapture.hh
 )
+
+# Native macOS camera capture: Objective-C++ with ARC, compiled as C++ so it gets the project's C++ settings.
+# (Objective-C's bridged casts between CoreFoundation and Foundation types can only be written C style.)
+if(APPLE)
+    list(APPEND VIDEO_SOURCES AVFoundationCapture.mm)
+    set_source_files_properties(AVFoundationCapture.mm PROPERTIES
+        LANGUAGE CXX
+        COMPILE_OPTIONS "-x;objective-c++;-fobjc-arc;-Wno-old-style-cast")
+endif()
 
 # Add FFmpeg components if available
 if(WITH_FFMPEG)
@@ -66,6 +76,11 @@ endif()
 
 # Create an alias target with the ravl2:: namespace prefix
 add_library(ravl2::Ravl2Video ALIAS Ravl2Video)
+
+if(APPLE)
+    target_link_libraries(Ravl2Video PRIVATE
+        "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
+endif()
 
 # Link with the core library and any other dependencies
 target_link_libraries(Ravl2Video

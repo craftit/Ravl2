@@ -461,6 +461,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Native macOS camera capture (`AVFoundationCapture`), used by `camera://` on macOS: the camera's own 4:2:0
+  frames, any rate inside its ranges (the camera really runs at 15 fps, so it can expose longer), camera and mode
+  listing with rate ranges (`listCaptureDevices()`, `listCaptureModes()`, `CaptureMode::frameRateRanges`).
+  `RAVL2_MACOS_CAPTURE=ffmpeg` keeps FFmpeg's input.
+  **Breaking** (small): `CaptureMode` has a new member, so brace-initialised `CaptureMode`s need `{}` added.
 - `roundSmall()` (`Math.hh`): rounding as `std::lrint` does, inline, for values under 2^23 (float). `intRound()` and
   pixel conversions to integer types use it instead of a library call per value, with the same results: RGB8 to grey
   is 2.5 times as fast (720p: 2.04 to 0.80 ms; every colour checked against the old formula).

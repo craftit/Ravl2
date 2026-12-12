@@ -3,7 +3,11 @@
 //
 
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -12,6 +16,7 @@
 #include <thread>
 
 #include "Ravl2/IO/InputSequence.hh"
+#include "Ravl2/Video/AVFoundationCapture.hh"
 #include "Ravl2/Video/CaptureDevice.hh"
 #include "Ravl2/Video/FfmpegMediaContainer.hh"
 #include "Ravl2/Video/FfmpegMediaWriter.hh"
@@ -36,11 +41,11 @@ namespace Ravl2::Video
     std::vector<CaptureMode> streamCamModes()
     {
       return {
-        {"mjpeg", "Motion-JPEG", 640, 480, {60, 30}},
-        {"mjpeg", "Motion-JPEG", 1280, 720, {60, 30}},
-        {"mjpeg", "Motion-JPEG", 1920, 1080, {60, 30}},
-        {"yuyv422", "YUYV 4:2:2", 640, 480, {30}},
-        {"yuyv422", "YUYV 4:2:2", 1280, 720, {10}},
+        {"mjpeg", "Motion-JPEG", 640, 480, {60, 30}, {}},
+        {"mjpeg", "Motion-JPEG", 1280, 720, {60, 30}, {}},
+        {"mjpeg", "Motion-JPEG", 1920, 1080, {60, 30}, {}},
+        {"yuyv422", "YUYV 4:2:2", 640, 480, {30}, {}},
+        {"yuyv422", "YUYV 4:2:2", 1280, 720, {10}, {}},
       };
     }
 
@@ -354,6 +359,102 @@ namespace Ravl2::Video
     CHECK_FALSE(limiter.keep(2066667));
     CHECK(limiter.keep(2100000));
   }
+
+  TEST_CASE("macOS capture helpers", "[Video][Capture]")
+  {
+    // USB ids from AVFoundation's model id (decimal there, hex here).
+    CHECK(detail::usbIdsFromModelId("UVC Camera VendorID_1133 ProductID_2195") == std::pair<std::string, std::string>("046d", "0893"));
+    CHECK(detail::usbIdsFromModelId("FaceTime HD Camera") == std::pair<std::string, std::string>("", ""));
+
+    // CoreVideo chroma locations, {rows, columns}.
+    CHECK(detail::chromaFractionFromCoreVideo("Left") == std::array<float, 2> {0.5f, 0.0f});
+    CHECK(detail::chromaFractionFromCoreVideo("Center") == std::array<float, 2> {0.5f, 0.5f});
+    CHECK(detail::chromaFractionFromCoreVideo("TopLeft") == std::array<float, 2> {0.0f, 0.0f});
+    CHECK_FALSE(detail::chromaFractionFromCoreVideo("DV 4:2:0"));
+
+    // Any rate inside a range, with a little slack for 15.000015 and 29.97.
+    const std::vector<std::pair<float, float>> ranges {{15.0f, 30.0f}, {60.0f, 60.0f}};
+    CHECK(detail::rateRangeFor(ranges, 15) == 0u);
+    CHECK(detail::rateRangeFor(ranges, 20) == 0u);
+    CHECK(detail::rateRangeFor(ranges, 29.97f) == 0u);
+    CHECK(detail::rateRangeFor(ranges, 60) == 1u);
+    CHECK_FALSE(detail::rateRangeFor(ranges, 5));
+    CHECK_FALSE(detail::rateRangeFor(ranges, 45));
+
+    // A request inside a range passes the mode check, and ranges are listed as such.
+    DeviceParameters request;
+    request.devicePath = "0";
+    request.width = 640;
+    request.height = 480;
+    request.frameRate = 15;
+    const std::vector<CaptureMode> macModes {{"nv12", "420v 420f", 640, 480, {}, {{15.0f, 30.0f}}}};
+    CHECK_FALSE(checkCaptureRequest(macModes, request));
+    request.frameRate = 5;
+    auto refusal = checkCaptureRequest(macModes, request);
+    REQUIRE(refusal);
+    CHECK(refusal->find("nv12 640x480 @ 15-30 fps (420v 420f)") != std::string::npos);
+
+    // NV12's chroma plane split into Cb and Cr, and rows copied from a padded buffer, into images that don't start at 0.
+    const std::vector<uint8_t> uv {1, 2, 3, 4, 0, 0, 5, 6, 7, 8, 0, 0};// 2x2 Cb,Cr pairs, 6-byte stride
+    Array<uint8_t, 2> cb(IndexRange<2>({{3, 4}, {-2, -1}}));
+    Array<uint8_t, 2> cr(cb.range());
+    detail::splitInterleavedChroma(cb, cr, uv.data(), 6);
+    CHECK(cb[3][-2] == 1);
+    CHECK(cr[3][-2] == 2);
+    CHECK(cb[3][-1] == 3);
+    CHECK(cr[4][-1] == 8);
+    Array<uint8_t, 2> luma(IndexRange<2>({{1, 2}, {5, 6}}));
+    detail::copyRows(luma, uv.data(), 6);
+    CHECK(luma[1][5] == 1);
+    CHECK(luma[1][6] == 2);
+    CHECK(luma[2][5] == 5);
+  }
+
+#ifdef __APPLE__
+  // Turns the Mac's camera on, so it only runs when asked: RAVL2_TEST_CAMERA=1.
+  TEST_CASE("macOS native capture", "[Video][Capture][Device]")
+  {
+    if(std::getenv("RAVL2_TEST_CAMERA") == nullptr)
+      SKIP("Set RAVL2_TEST_CAMERA=1 to use the camera");
+    initIO();
+    const auto cameras = listCaptureDevices();
+    REQUIRE_FALSE(cameras.empty());
+    INFO("Cameras:\n" << describeCaptureDevices(cameras));
+    const auto modes = listCaptureModes("0");
+    REQUIRE_FALSE(modes.empty());
+    INFO("Modes:\n" << describeCaptureModes(modes));
+
+    // The lowest rate the camera's 640x480 (or first) mode offers, which FFmpeg couldn't set.
+    const auto vga = std::find_if(modes.begin(), modes.end(), [](const CaptureMode &m) { return m.width == 640; });
+    const auto &mode = vga != modes.end() ? *vga : modes.front();
+    REQUIRE_FALSE(mode.frameRateRanges.empty());
+    const float lowest = mode.frameRateRanges.front().first;
+    DeviceParameters params;
+    params.devicePath = "0";
+    params.width = mode.width;
+    params.height = mode.height;
+    params.frameRate = lowest;
+    AVFoundationCapture camera(params);
+    CHECK(camera.width() == mode.width);
+    CHECK(std::abs(camera.frameRate() - lowest) < 0.1f);
+    std::vector<MediaTime> times;
+    for(int i = 0; i < 20; ++i) {
+      auto frame = camera.next();
+      REQUIRE(frame);
+      times.push_back(frame->timestamp());
+    }
+    // Frames come at the rate set (the camera may slow further in the dark, never go faster).
+    const double interval = double((times.back() - times[5]).count()) / 14.0 / 1e6;
+    INFO("Mean interval " << interval << " s at " << lowest << " fps");
+    CHECK(interval > 0.9 / double(lowest));
+
+    // Through RavlIO as RGB.
+    auto stream = openRgb(fmt::format("camera://0?size={}x{}&fps={:g}", mode.width, mode.height, lowest));
+    REQUIRE(stream.valid());
+    const auto image = stream.get();
+    CHECK(image.range(1).size() == mode.width);
+  }
+#endif
 
   TEST_CASE("Live capture with URL options", "[Video][Capture][Device]")
   {
