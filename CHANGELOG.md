@@ -273,6 +273,9 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- Linux camera reads waited for each frame by retrying every 0.5 ms: about 2000 wake-ups and device calls a second
+  whatever the frame rate (7.8% of a core reading 640x480 at 5 fps). They now wait on the device's descriptor
+  until a frame is ready, still within the read timeout.
 - Video without timestamps (raw Annex B H.264 `.h264`, some capture dumps) came out of the reader scrambled: every
   frame was time 0, and the queue that puts decoded frames in presentation order didn't keep equal times in order
   (frame 5 of a test clip was really frame 62). Frames now keep their decoding order when times are equal, and a
