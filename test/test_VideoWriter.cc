@@ -435,6 +435,15 @@ namespace Ravl2::Video
       CHECK(levels[i] > levels[i - 1]);
       CHECK(times[i] - times[0] == MediaTime(std::int64_t(i) * 40000));
     }
+
+    // RavlIO opens raw streams by their own extension.
+    initIO();
+    auto stream = openInputStream<TimedImage<Array<PixelRGB8, 2>>>(path, defaultLoadFormatHint(false));
+    REQUIRE(stream.valid());
+    std::size_t count = 0;
+    for([[maybe_unused]] const auto &frame : stream)
+      ++count;
+    CHECK(count == 40);
   }
 
   TEST_CASE("A RavlIO video stream can be read again from the start", "[Video][IO]")

@@ -293,7 +293,7 @@ namespace Ravl2::Video
     // Priority kept modest (-2) so that specialised handlers can override if needed.
     [[maybe_unused]] bool g_regFfmpegVideo = inputFormatMap().add(std::make_shared<InputFormatCall>(
       "FFmpeg",
-      "mp4,mov,m4v,avi,mkv,webm,nut,flv,ts,mpg,mpeg,wav,mp3,m4a,aac,flac,ogg,opus",
+      "mp4,mov,m4v,avi,mkv,webm,nut,flv,ts,mpg,mpeg,h264,264,h265,265,hevc,y4m,wav,mp3,m4a,aac,flac,ogg,opus",
       "file",
       -2,
       [](const ProbeInputContext &ctx) -> std::optional<StreamInputPlan>

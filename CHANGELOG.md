@@ -279,6 +279,8 @@ may have relied on or worked around: check code that uses them.
   frame without a time gets the previous frame's time plus its duration (from the stream, else its frame rate), so
   the times count up. Decoders are also given the stream's time base, which `h264_cuvid` needs for its frame
   durations. Earlier frame-by-frame results from such files were misaligned.
+- RavlIO opens raw video streams by their own extension (`.h264`, `.264`, `.h265`, `.265`, `.hevc`, `.y4m`); they
+  needed renaming or a link to `.mp4` before.
 - The general planar `convert()` blurred chroma between subsampled images (it interpolated every pixel and averaged
   back down: 1/8, 3/4, 1/8 where samples didn't move). Each source plane is now resampled straight to the
   destination's samples.
