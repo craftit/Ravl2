@@ -186,6 +186,9 @@ get a chance, and `openInputStream` returns a stream that isn't `valid()`.
      unique id; `usb=` works for USB cameras) and their modes by `listCaptureModes()`, with rate ranges. Set
      `RAVL2_MACOS_CAPTURE=ffmpeg` to use FFmpeg instead; then a rate below the top of a range is met by running the
      camera faster and dropping frames. Opening asks for camera access if this program hasn't been given it.
+     An iPhone used as a Continuity Camera is listed only for an app bundle whose Info.plist sets
+     `NSCameraUseContinuityCameraDeviceType`; a plain command-line program sees the Mac's own and USB cameras.
+     Listing cameras makes macOS power the camera briefly (FFmpeg's listing does the same), without streaming.
 2. **OpenCV** (priority -1) is the fallback, for a bare index only (`camera://1`, no options), when FFmpeg can't
    open the device. It handles grey, BGR and BGRA frames.
 

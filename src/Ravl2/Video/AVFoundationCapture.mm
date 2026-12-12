@@ -50,7 +50,10 @@ namespace Ravl2::Video
       NSMutableArray<AVCaptureDeviceType> *types = [NSMutableArray arrayWithObject:AVCaptureDeviceTypeBuiltInWideAngleCamera];
       if(@available(macOS 14.0, *)) {
         [types addObject:AVCaptureDeviceTypeExternal];
-        [types addObject:AVCaptureDeviceTypeContinuityCamera];
+        // Continuity Cameras (an iPhone) only for programs whose Info.plist allows them; asking without it logs a
+        // warning on every listing and finds none.
+        if([[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSCameraUseContinuityCameraDeviceType"] != nil)
+          [types addObject:AVCaptureDeviceTypeContinuityCamera];
       } else {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
