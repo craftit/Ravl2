@@ -173,6 +173,7 @@ namespace Ravl2::Video
     float m_readTimeout = 5.0f;   //!< Live devices: seconds without a frame before a read fails
     float m_deliverFrameRate = 0; //!< Live devices: frames are dropped to this rate (0: all are delivered)
     bool m_deviceStalled = false; //!< A read timed out: later reads fail at once rather than wait again
+    int m_deviceFd = -1;          //!< Live V4L2 devices: FFmpeg's descriptor on the device, waited on for frames (-1: unknown)
 
   public:
     //! True for a container opened from a capture device (openDevice()).

@@ -11,6 +11,10 @@
 #include <algorithm>
 #include <thread>
 #include <chrono>
+#include <cerrno>
+#ifdef __linux__
+#include <poll.h>
+#endif
 #include <stdexcept>
 #include <spdlog/spdlog.h>
 extern "C" {
@@ -1899,17 +1903,43 @@ namespace Ravl2::Video
           return VideoResult<void>(VideoErrorCode::ResourceUnavailable);
         // Non-blocking capture device with no frame ready: wait for one, up to its read timeout, so a camera that
         // stops delivering (e.g. after corrupted buffers) ends the stream with an error instead of stalling.
+        // Waiting is on the device's descriptor, so the thread sleeps until a frame is ready; it used to retry
+        // every 0.5 ms, 2000 wake-ups and device calls a second (7.8% of a core reading 5 fps).
         const auto start = std::chrono::steady_clock::now();
         const auto timeout = std::chrono::duration<float>(container.readTimeout());
         while (result == AVERROR(EAGAIN))
         {
-          if (container.readTimeout() > 0 && std::chrono::steady_clock::now() - start > timeout)
+          const auto waited = std::chrono::steady_clock::now() - start;
+          if (container.readTimeout() > 0 && waited > timeout)
           {
             SPDLOG_ERROR("Capture device delivered no frame for {} s; giving up", container.readTimeout());
             container.m_deviceStalled = true;
             return VideoResult<void>(VideoErrorCode::ResourceUnavailable);
           }
-          std::this_thread::sleep_for(std::chrono::microseconds(500));
+          bool waitedOnDevice = false;
+#ifdef __linux__
+          if (container.m_deviceFd >= 0)
+          {
+            // Up to the time left (at most 100 ms at a time; forever when there's no timeout).
+            int waitMs = 100;
+            if (container.readTimeout() > 0)
+            {
+              const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(timeout - waited).count();
+              waitMs = static_cast<int>(std::clamp<long long>(static_cast<long long>(left) + 1, 1, 100));
+            }
+            pollfd device {container.m_deviceFd, POLLIN, 0};
+            const int ready = ::poll(&device, 1, waitMs);
+            if (ready >= 0 || errno == EINTR)
+              waitedOnDevice = (device.revents & (POLLERR | POLLNVAL)) == 0;
+            if (!waitedOnDevice)
+            {
+              SPDLOG_DEBUG("Capture device descriptor can't be waited on; polling instead");
+              container.m_deviceFd = -1;
+            }
+          }
+#endif
+          if (!waitedOnDevice)
+            std::this_thread::sleep_for(std::chrono::microseconds(500));
           av_packet_unref(m_packet.get());
           result = av_read_frame(container.m_formatContext, m_packet.get());
         }

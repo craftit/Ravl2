@@ -16,6 +16,8 @@ extern "C" {
 }
 
 #ifdef __linux__
+#include <filesystem>
+#include <set>
 #include <sys/ioctl.h>
 #include <linux/videodev2.h>
 #include <fcntl.h>
@@ -27,6 +29,33 @@ extern "C" {
 
 namespace Ravl2::Video
 {
+#ifdef __linux__
+  namespace
+  {
+    //! This process's file descriptors open on the device at 'path' (symlinks followed).
+    std::set<int> descriptorsOpenOn(const std::string &path)
+    {
+      namespace fs = std::filesystem;
+      std::set<int> fds;
+      std::error_code ec;
+      const auto target = fs::canonical(path, ec);
+      if(ec)
+        return fds;
+      for(const auto &entry : fs::directory_iterator("/proc/self/fd", ec)) {
+        std::error_code linkError;
+        const auto link = fs::read_symlink(entry.path(), linkError);
+        if(!linkError && link == target) {
+          try {
+            fds.insert(std::stoi(entry.path().filename().string()));
+          } catch(const std::exception &) {
+          }
+        }
+      }
+      return fds;
+    }
+  }// namespace
+#endif
+
   // Static member initialisation
   bool FfmpegMediaContainer::s_ffmpegInitialized = false;
 
@@ -365,7 +394,23 @@ namespace Ravl2::Video
         formatContext->interrupt_callback.opaque = &deadline;
       }
     }
+#ifdef __linux__
+    // The descriptor FFmpeg's V4L2 input opens on the device is the one not open before, so reads can wait on it.
+    const std::set<int> openBefore = descriptorsOpenOn(devicePath);
+#endif
     int result = avformat_open_input(&formatContext, devicePath.c_str(), inputFormat, &options);
+#ifdef __linux__
+    if (result >= 0)
+    {
+      std::set<int> opened = descriptorsOpenOn(devicePath);
+      for (int fd : openBefore)
+        opened.erase(fd);
+      if (opened.size() == 1)
+        container->m_deviceFd = *opened.begin();
+      else
+        SPDLOG_DEBUG("Capture device '{}': can't tell FFmpeg's descriptor ({} new); reads will poll", devicePath, opened.size());
+    }
+#endif
 
     // Free the option dictionary
     av_dict_free(&options);
