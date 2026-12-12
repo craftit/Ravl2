@@ -178,17 +178,23 @@ get a chance, and `openInputStream` returns a stream that isn't `valid()`.
 
 1. **FFmpegCapture** (priority 0) is tried first, for every form. It uses V4L2 on Linux, AVFoundation on macOS
    and DirectShow on Windows. It is the only handler that understands options.
-   - On macOS, without a `format` or with `format=nv12`, it reads the camera through AVFoundation directly
-     (`AVFoundationCapture`): the camera's own 4:2:0 frames, as `YCbCr420Image<uint8_t, family>` (video or full
-     range as the camera gives it; BT.709 from 720 lines up, else BT.601), timed by the camera's presentation
-     time. It sets any rate inside the camera's ranges; FFmpeg's avfoundation input can set only the top of each
-     range. Cameras are listed by `listCaptureDevices()` (the path is the index; `serial` is AVFoundation's
-     unique id; `usb=` works for USB cameras) and their modes by `listCaptureModes()`, with rate ranges. Set
-     `RAVL2_MACOS_CAPTURE=ffmpeg` to use FFmpeg instead; then a rate below the top of a range is met by running the
-     camera faster and dropping frames. Opening asks for camera access if this program hasn't been given it.
+   - On macOS, without a `format` or with `format=nv12` or `format=bgra`, it reads the camera through
+     AVFoundation directly (`AVFoundationCapture`), timed by the camera's presentation time. It sets any rate
+     inside the camera's ranges; FFmpeg's avfoundation input can set only the top of each range. It delivers what
+     is cheapest for the reader: a reader wanting RGB (or BGR, RGBA, BGRA) gets RGB from the camera's BGRA, which
+     macOS converts; others get the camera's own 4:2:0 as `YCbCr420Image<uint8_t, family>`, in the matrix the
+     camera tags its frames with (video or full range as it gives it). `format=nv12` or `format=bgra` chooses.
+     Cameras are listed by `listCaptureDevices()` (the path is the index; `serial` is AVFoundation's unique id;
+     `usb=` works for USB cameras; `formats` is `nv12, bgra`, in order of preference) and their modes by
+     `listCaptureModes()`, with rate ranges, each size as nv12 and then bgra. Set `RAVL2_MACOS_CAPTURE=ffmpeg`
+     to use FFmpeg instead; then a rate below the top of a range runs the camera at the top and drops frames.
+     Opening asks for camera access if this program hasn't been given it.
      An iPhone used as a Continuity Camera is listed only for an app bundle whose Info.plist sets
      `NSCameraUseContinuityCameraDeviceType`; a plain command-line program sees the Mac's own and USB cameras.
      Listing cameras makes macOS power the camera briefly (FFmpeg's listing does the same), without streaming.
+   - MJPEG cameras read as RGB (or BGR, RGBA, BGRA) are decoded straight to RGB with libjpeg-turbo when RAVL2
+     is built with libjpeg: about 2 ms a 1280x720 frame, against 5.4 ms for FFmpeg's decoder and the conversion
+     from 4:2:2. Other readers get the decoded 4:2:2 as before.
 2. **OpenCV** (priority -1) is the fallback, for a bare index only (`camera://1`, no options), when FFmpeg can't
    open the device. It handles grey, BGR and BGRA frames.
 

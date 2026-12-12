@@ -21,6 +21,8 @@
 #include "Ravl2/Video/FfmpegMediaContainer.hh"
 #include "Ravl2/Video/FfmpegMediaWriter.hh"
 #include "Ravl2/Video/FfmpegMultiStreamIterator.hh"
+#include "Ravl2/Video/JpegFrameDecoder.hh"
+#include "Ravl2/Pixel/PixelPlane.hh"
 #include "Ravl2/Video/LatestFrameReader.hh"
 #include "Ravl2/IO/Attributes.hh"
 #include "Ravl2/Video/V4L2Controls.hh"
@@ -358,6 +360,64 @@ namespace Ravl2::Video
     CHECK_FALSE(limiter.keep(2033333));
     CHECK_FALSE(limiter.keep(2066667));
     CHECK(limiter.keep(2100000));
+  }
+
+  TEST_CASE("MJPEG camera frames decode straight to RGB", "[Video][Capture]")
+  {
+    if(!haveJpegToRgb())
+      SKIP("Built without libjpeg");
+    // data/mjpeg_frame.jpg: 64x32 4:2:2 JPEG as webcams send, made with
+    //   ffmpeg -f lavfi -i "testsrc2=s=64x32:d=0.04,format=yuvj422p" -frames:v 1 -c:v mjpeg -huffman default -q:v 2 mjpeg_frame.jpg
+    // (standard Huffman tables, as webcams use, so leaving them out below changes nothing)
+    const std::string path = std::string(RAVL_SOURCE_DIR) + "/../data/mjpeg_frame.jpg";
+    std::ifstream file(path, std::ios::binary);
+    const std::vector<uint8_t> jpeg((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    REQUIRE(jpeg.size() > 100);
+    auto rgb = decodeJpegToRgb(jpeg);
+    REQUIRE(rgb);
+    CHECK(rgb->range(0).size() == 32);
+    CHECK(rgb->range(1).size() == 64);
+
+    // The same as FFmpeg's decode and RAVL2's conversion (chroma interpolated at the same positions), within the
+    // decoders' rounding.
+    auto container = FfmpegMediaContainer::openFile(path);
+    REQUIRE(container.isSuccess());
+    auto iterator = container.value()->createIterator(std::size_t(0));
+    REQUIRE(iterator.isSuccess());
+    auto frame = std::dynamic_pointer_cast<FrameData<YCbCr422Image<uint8_t, YCbCrFamily::BT601>>>(iterator.value()->currentFrame());
+    REQUIRE(frame);
+    const auto expected = convertToPacked<PixelRGB8>(frame->data());
+    int worst = 0;
+    for(int r : expected.range(0))
+      for(int c : expected.range(1))
+        for(int k = 0; k < 3; ++k) {
+          const auto a = (*rgb)[r][c];
+          const auto b = expected[r][c];
+          const int d = k == 0 ? int(a.get<ImageChannel::Red>()) - int(b.get<ImageChannel::Red>())
+                      : k == 1 ? int(a.get<ImageChannel::Green>()) - int(b.get<ImageChannel::Green>())
+                               : int(a.get<ImageChannel::Blue>()) - int(b.get<ImageChannel::Blue>());
+          worst = std::max(worst, std::abs(d));
+        }
+    CHECK(worst <= 6);
+
+    // Webcams often leave out the Huffman tables (MJPEG's AVI1 form); the standard ones are used.
+    std::vector<uint8_t> noTables;
+    for(std::size_t i = 0; i < jpeg.size();) {
+      if(i + 3 < jpeg.size() && jpeg[i] == 0xff && jpeg[i + 1] == 0xc4) {
+        i += 2 + ((std::size_t(jpeg[i + 2]) << 8) | jpeg[i + 3]);
+        continue;
+      }
+      noTables.push_back(jpeg[i++]);
+    }
+    REQUIRE(noTables.size() < jpeg.size());
+    auto withoutTables = decodeJpegToRgb(noTables);
+    REQUIRE(withoutTables);
+    CHECK((*withoutTables)[5][7] == (*rgb)[5][7]);
+
+    // Not a JPEG.
+    const std::vector<uint8_t> garbage(200, 0x55);
+    CHECK_FALSE(decodeJpegToRgb(garbage));
+    CHECK_FALSE(decodeJpegToRgb({}));
   }
 
   TEST_CASE("macOS capture helpers", "[Video][Capture]")

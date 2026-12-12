@@ -114,6 +114,7 @@ namespace Ravl2::Video
     std::string pixelFormat; //!< Requested pixel format (empty for device default, e.g., "mjpeg", "yuyv422")
     int bufferCount = 4; //!< Number of capture buffers
     float readTimeout = 5.0f; //!< Seconds to wait for a frame before reporting the device stalled (0 = forever)
+    bool preferRgb = false; //!< The reader wants RGB: MJPEG is decoded straight to it, macOS cameras deliver it
   };
 
   //! Seeking behavior flags

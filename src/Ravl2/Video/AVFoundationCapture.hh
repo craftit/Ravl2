@@ -21,14 +21,19 @@
 
 namespace Ravl2::Video
 {
-  //! @brief Streams a macOS camera through AVFoundation, in its native 4:2:0 (NV12) output.
+  //! @brief Streams a macOS camera through AVFoundation.
   //!
-  //! Used by camera:// on macOS when no format, or format=nv12, is asked for (set RAVL2_MACOS_CAPTURE=ffmpeg to use
-  //! FFmpeg's avfoundation input instead). Unlike FFmpeg's input it sets any rate inside a camera's rate range (15 fps
-  //! on a camera offering 15-30), so the camera itself runs at that rate. Frames are
-  //! FrameData<YCbCr420Image<uint8_t, family>>: video range or full range as the camera gives it, the BT.709 matrix
-  //! from 720 lines up, else BT.601 (frames tagged otherwise are converted to it). They carry the camera's
-  //! presentation time (the host clock, CLOCK_UPTIME_RAW, in microseconds) and a count as id.
+  //! Used by camera:// on macOS when no format, format=nv12 or format=bgra is asked for (set
+  //! RAVL2_MACOS_CAPTURE=ffmpeg to use FFmpeg's avfoundation input instead). Unlike FFmpeg's input it sets any rate
+  //! inside a camera's rate range (15 fps on a camera offering 15-30), so the camera itself runs at that rate.
+  //! What it delivers is what is cheapest for the reader:
+  //! - format=bgra, or no format and DeviceParameters::preferRgb: FrameData<Array<PixelRGB8, 2>>, from the camera's
+  //!   BGRA (converted by macOS with the camera's own matrix and range), swapped to RGB as it's copied;
+  //! - otherwise the camera's own 4:2:0, FrameData<YCbCr420Image<uint8_t, family>>: video or full range as the
+  //!   camera gives it, in the matrix its first frame is tagged with (BT.709 from 720 lines up if untagged, else
+  //!   BT.601). Opening waits for that first frame.
+  //! Frames carry the camera's presentation time (the host clock, CLOCK_UPTIME_RAW, in microseconds) and a count
+  //! as id.
   //!
   //! The device is "" (the first camera), an index into listCaptureDevices() ("0", "1", ...), or a camera's
   //! unique id or name. Opening asks for camera access if it hasn't been given; it fails if access is refused.
@@ -48,7 +53,7 @@ namespace Ravl2::Video
     //! The next frame, or null if the camera delivers nothing within the read timeout or was disconnected (logged).
     [[nodiscard]] std::shared_ptr<Frame> next();
 
-    //! The type next() delivers: YCbCr420Image<uint8_t, family> for the camera's range and matrix.
+    //! The type next() delivers: Array<PixelRGB8, 2>, or YCbCr420Image<uint8_t, family> for the camera's range and matrix.
     [[nodiscard]] const std::type_info &dataType() const;
 
     [[nodiscard]] int width() const;
@@ -68,8 +73,9 @@ namespace Ravl2::Video
   //! macOS cameras, in the order AVFoundation lists them; devicePath is the index. Empty elsewhere.
   [[nodiscard]] std::vector<CaptureDeviceIdentity> listMacCaptureDevices();
 
-  //! A macOS camera's modes ('device' as AVFoundationCapture takes it), one per size, with its rate ranges. All are
-  //! delivered as nv12; the description lists the camera's own formats. Empty elsewhere or if not found.
+  //! A macOS camera's modes ('device' as AVFoundationCapture takes it), with their rate ranges, in order of
+  //! preference: each size as nv12 (the camera's own 4:2:0; the description lists the camera's formats), then as
+  //! bgra (converted by macOS). Empty elsewhere or if not found.
   [[nodiscard]] std::vector<CaptureMode> listMacCaptureModes(const std::string &device);
 
   namespace detail

@@ -418,6 +418,14 @@ namespace Ravl2::Video
         // A depth node (role=depth) without a format: its raw depth (Z16).
         if (request.selector.role == CaptureRole::Depth && request.device.pixelFormat.empty())
           request.device.pixelFormat = "z16";
+        // A reader wanting colour pixels (RGB, BGR, with or without alpha, or timestamped ones): MJPEG is decoded
+        // straight to RGB, and macOS cameras hand over BGRA, which is cheaper than converting their 4:2:0.
+        {
+          const auto *timed = findTimedImageType(ctx.mTargetType);
+          const std::type_index image = timed != nullptr ? std::type_index(*timed->image) : std::type_index(ctx.mTargetType);
+          request.device.preferRgb = image == typeid(Array<PixelRGB8, 2>) || image == typeid(Array<PixelBGR8, 2>)
+                                     || image == typeid(Array<PixelRGBA8, 2>) || image == typeid(Array<PixelBGRA8, 2>);
+        }
         const DeviceParameters &params = request.device;
         const bool requested = params.width > 0 || params.frameRate > 0 || !params.pixelFormat.empty();
 
@@ -487,7 +495,7 @@ namespace Ravl2::Video
 
         // macOS: AVFoundation directly, for the camera's own 4:2:0 output (FFmpeg can't set rates inside a
         // camera's range). RAVL2_MACOS_CAPTURE=ffmpeg uses FFmpeg's avfoundation input instead.
-        if (useNativeMacCapture() && (params.pixelFormat.empty() || params.pixelFormat == "nv12"))
+        if (useNativeMacCapture() && (params.pixelFormat.empty() || params.pixelFormat == "nv12" || params.pixelFormat == "bgra"))
         {
           auto camera = std::make_shared<AVFoundationCapture>(params);
           const bool latest = request.latestOnly;
@@ -499,7 +507,9 @@ namespace Ravl2::Video
           };
           std::optional<StreamInputPlan> plan;
           const auto &type = camera->dataType();
-          if (type == typeid(YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>))
+          if (type == typeid(Array<PixelRGB8, 2>))
+            plan = makePlanFromSource<Array<PixelRGB8, 2>>(ctx, makeNextFrame);
+          else if (type == typeid(YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>))
             plan = makePlanFromSource<YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>>(ctx, makeNextFrame);
           else if (type == typeid(YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited>))
             plan = makePlanFromSource<YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited>>(ctx, makeNextFrame);
@@ -509,7 +519,8 @@ namespace Ravl2::Video
             plan = makePlanFromSource<YCbCr420Image<uint8_t, YCbCrFamily::BT601>>(ctx, makeNextFrame);
           if (!plan)
             throw std::invalid_argument(fmt::format("Camera gives {}, which doesn't convert to {}", typeName(type), typeName(ctx.mTargetType)));
-          plan->mStream->setAttributes(withMode(camera->width(), camera->height(), camera->frameRate(), "nv12"));
+          plan->mStream->setAttributes(withMode(camera->width(), camera->height(), camera->frameRate(),
+                                                type == typeid(Array<PixelRGB8, 2>) ? "bgra" : "nv12"));
           return plan;
         }
 

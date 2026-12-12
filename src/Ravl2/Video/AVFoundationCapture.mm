@@ -250,21 +250,114 @@ namespace Ravl2::Video
         return std::make_shared<FrameData<ImageT>>(std::move(image), id, time, StreamType::Video);
       };
     }
+
+    //! A frame maker delivering Array<PixelRGB8, 2> from the camera's BGRA (converted by macOS, which knows the
+    //! camera's matrix and range): the bytes swapped as they are copied.
+    FrameMakerT makeRgbMaker()
+    {
+      return [](CVPixelBufferRef buffer, MediaTime time, StreamItemId id) -> std::shared_ptr<Frame> {
+        if(CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_32BGRA)
+          return nullptr;
+        const int width = int(CVPixelBufferGetWidth(buffer));
+        const int height = int(CVPixelBufferGetHeight(buffer));
+        if(width <= 0 || height <= 0)
+          return nullptr;
+        Array<PixelRGB8, 2> image(IndexRange<2>({{0, height - 1}, {0, width - 1}}));
+        if(CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess)
+          return nullptr;
+        const auto *base = static_cast<const uint8_t *>(CVPixelBufferGetBaseAddress(buffer));
+        const std::size_t stride = CVPixelBufferGetBytesPerRow(buffer);
+        if(base != nullptr) {
+          for(int r = 0; r < height; ++r) {
+            const uint8_t *src = base + std::size_t(r) * stride;
+            PixelRGB8 *dst = &image[r][0];
+            for(int c = 0; c < width; ++c, src += 4)
+              dst[c] = PixelRGB8(src[2], src[1], src[0]);
+          }
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+        if(base == nullptr)
+          return nullptr;
+        return std::make_shared<FrameData<Array<PixelRGB8, 2>>>(std::move(image), id, time, StreamType::Video);
+      };
+    }
+
+    //! The camera's YCbCr matrix tag on 'buffer': 709, 601, or 0 if it has none.
+    int matrixTag(CVPixelBufferRef buffer)
+    {
+      int tag = 0;
+      if(CFTypeRef matrix = CVBufferCopyAttachment(buffer, kCVImageBufferYCbCrMatrixKey, nullptr)) {
+        if(CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2))
+          tag = 709;
+        else if(CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_601_4) || CFEqual(matrix, kCVImageBufferYCbCrMatrix_SMPTE_240M_1995))
+          tag = 601;
+        CFRelease(matrix);
+      }
+      return tag;
+    }
+
+    //! The frame maker, set once the delivered type is known. Until then frames are dropped, and the first one's
+    //! matrix tag is kept, so 4:2:0 can be delivered in the matrix the camera uses.
+    class MakerSlot
+    {
+    public:
+      //! On the capture queue: the frame, or null before a maker is set.
+      std::shared_ptr<Frame> make(CVPixelBufferRef buffer, MediaTime time, StreamItemId id)
+      {
+        FrameMakerT maker;
+        {
+          std::lock_guard lock(mMutex);
+          if(!mMaker) {
+            if(!mFirstTag) {
+              mFirstTag = matrixTag(buffer);
+              mTagged.notify_all();
+            }
+            return nullptr;
+          }
+          maker = mMaker;
+        }
+        return maker(buffer, time, id);
+      }
+
+      void set(FrameMakerT maker)
+      {
+        std::lock_guard lock(mMutex);
+        mMaker = std::move(maker);
+      }
+
+      //! The first frame's matrix tag (709, 601 or 0), waiting up to 'timeout' seconds (0: forever) for it.
+      std::optional<int> firstTag(float timeout)
+      {
+        std::unique_lock lock(mMutex);
+        auto have = [this] { return mFirstTag.has_value(); };
+        if(timeout > 0)
+          mTagged.wait_for(lock, std::chrono::duration<float>(timeout), have);
+        else
+          mTagged.wait(lock, have);
+        return mFirstTag;
+      }
+
+    private:
+      std::mutex mMutex;
+      std::condition_variable mTagged;
+      FrameMakerT mMaker;
+      std::optional<int> mFirstTag;
+    };
   }// namespace
 }// namespace Ravl2::Video
 
 //! Receives the camera's frames on the capture queue.
 @interface RavlCaptureDelegate : NSObject <AVCaptureVideoDataOutputSampleBufferDelegate>
-- (instancetype)initWithQueue:(std::shared_ptr<Ravl2::Video::FrameQueue>)queue maker:(Ravl2::Video::FrameMakerT)maker;
+- (instancetype)initWithQueue:(std::shared_ptr<Ravl2::Video::FrameQueue>)queue maker:(std::shared_ptr<Ravl2::Video::MakerSlot>)maker;
 @end
 
 @implementation RavlCaptureDelegate {
   std::shared_ptr<Ravl2::Video::FrameQueue> _queue;
-  Ravl2::Video::FrameMakerT _maker;
+  std::shared_ptr<Ravl2::Video::MakerSlot> _maker;
   Ravl2::Video::StreamItemId _count;
 }
 
-- (instancetype)initWithQueue:(std::shared_ptr<Ravl2::Video::FrameQueue>)queue maker:(Ravl2::Video::FrameMakerT)maker
+- (instancetype)initWithQueue:(std::shared_ptr<Ravl2::Video::FrameQueue>)queue maker:(std::shared_ptr<Ravl2::Video::MakerSlot>)maker
 {
   self = [super init];
   if(self != nil) {
@@ -287,8 +380,11 @@ namespace Ravl2::Video
       return;
     const CMTime pts = CMTimeConvertScale(CMSampleBufferGetPresentationTimeStamp(sampleBuffer), 1000000, kCMTimeRoundingMethod_RoundHalfAwayFromZero);
     const Ravl2::Video::MediaTime time((pts.flags & kCMTimeFlags_Valid) != 0 ? pts.value : 0);
-    if(auto frame = _maker(buffer, time, _count++))
+    if(auto frame = _maker->make(buffer, time, _count))
+    {
+      ++_count;
       _queue->push(std::move(frame));
+    }
   } catch(const std::exception &e) {
     SPDLOG_ERROR("Camera frame dropped: {}", e.what());
   } catch(...) {
@@ -308,6 +404,7 @@ namespace Ravl2::Video
     id disconnectObserver = nil;
     id errorObserver = nil;
     std::shared_ptr<FrameQueue> frames;
+    std::shared_ptr<MakerSlot> maker;
     const std::type_info *type = &typeid(void);
     std::string name;
     int width = 0;
@@ -437,8 +534,10 @@ namespace Ravl2::Video
         throw std::invalid_argument(fmt::format("No camera '{}'. Attached cameras:\n{}", params.devicePath,
                                                 describeCaptureDevices(listMacCaptureDevices())));
       impl.name = toStdString(impl.device.localizedName);
-      if(!params.pixelFormat.empty() && params.pixelFormat != "nv12")
-        throw std::invalid_argument(fmt::format("Camera '{}': native capture delivers nv12, not {}", impl.name, params.pixelFormat));
+      if(!params.pixelFormat.empty() && params.pixelFormat != "nv12" && params.pixelFormat != "bgra")
+        throw std::invalid_argument(fmt::format("Camera '{}': native capture takes format nv12 or bgra, not {}", impl.name, params.pixelFormat));
+      // BGRA (converted by macOS, and swapped to RGB as it's copied) for readers that want RGB; else the camera's 4:2:0.
+      const bool rgbOut = params.pixelFormat == "bgra" || (params.pixelFormat.empty() && params.preferRgb);
 
       AVFrameRateRange *range = nil;
       AVCaptureDeviceFormat *format = chooseFormat(impl.device, params, range);
@@ -457,10 +556,11 @@ namespace Ravl2::Video
       impl.height = size.height;
       const FourCharCode native = CMFormatDescriptionGetMediaSubType(format.formatDescription);
       const bool fullRange = isFullRange420(native);
-      const bool hd = impl.height >= 720;
-      auto [maker, type] = hd ? (fullRange ? makerFor<YCbCrFamily::BT709>(impl.name) : makerFor<YCbCrFamily::BT709Limited>(impl.name))
-                              : (fullRange ? makerFor<YCbCrFamily::BT601>(impl.name) : makerFor<YCbCrFamily::BT601Limited>(impl.name));
-      impl.type = type;
+      impl.maker = std::make_shared<MakerSlot>();
+      if(rgbOut) {
+        impl.maker->set(makeRgbMaker());
+        impl.type = &typeid(Array<PixelRGB8, 2>);
+      }
       impl.frames = std::make_shared<FrameQueue>(std::size_t(std::max(params.bufferCount, 1)));
 
       NSError *error = nil;
@@ -478,10 +578,12 @@ namespace Ravl2::Video
 
       impl.output = [[AVCaptureVideoDataOutput alloc] init];
       impl.output.alwaysDiscardsLateVideoFrames = YES;
-      const OSType outputFormat = fullRange ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+      const OSType outputFormat = rgbOut      ? kCVPixelFormatType_32BGRA
+                                  : fullRange ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+                                              : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
       impl.output.videoSettings = @{(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey : @(outputFormat)};
       impl.queue = dispatch_queue_create("ravl2.camera", DISPATCH_QUEUE_SERIAL);
-      impl.delegate = [[RavlCaptureDelegate alloc] initWithQueue:impl.frames maker:std::move(maker)];
+      impl.delegate = [[RavlCaptureDelegate alloc] initWithQueue:impl.frames maker:impl.maker];
       [impl.output setSampleBufferDelegate:impl.delegate queue:impl.queue];
       if(![impl.session canAddOutput:impl.output]) {
         [impl.session commitConfiguration];
@@ -546,6 +648,21 @@ namespace Ravl2::Video
       }
       if(!impl.session.isRunning)
         SPDLOG_WARN("Camera '{}': capture session didn't start", impl.name);
+
+      // 4:2:0 in the matrix the camera tags its frames with (the FaceTime camera tags even 640x480 BT.709);
+      // untagged, BT.709 from 720 lines up, else BT.601.
+      if(!rgbOut) {
+        const auto tag = impl.maker->firstTag(impl.timeout);
+        if(!tag) {
+          impl.stop();
+          throw std::runtime_error(fmt::format("Camera '{}' delivered no frame within {} s", impl.name, impl.timeout));
+        }
+        const bool is709 = *tag == 709 || (*tag == 0 && impl.height >= 720);
+        auto [maker, type] = is709 ? (fullRange ? makerFor<YCbCrFamily::BT709>(impl.name) : makerFor<YCbCrFamily::BT709Limited>(impl.name))
+                                   : (fullRange ? makerFor<YCbCrFamily::BT601>(impl.name) : makerFor<YCbCrFamily::BT601Limited>(impl.name));
+        impl.maker->set(std::move(maker));
+        impl.type = type;
+      }
       SPDLOG_DEBUG("Camera '{}' open: {}x{} {} at {:g} fps", impl.name, impl.width, impl.height, fourCC(native), impl.frameRate);
     }
   }
@@ -610,7 +727,7 @@ namespace Ravl2::Video
         identity.productId = product;
         identity.serial = toStdString(device.uniqueID);
         identity.capture = true;
-        identity.formats = {"nv12"};
+        identity.formats = {"nv12", "bgra"};// the camera's own 4:2:0, and BGRA converted by macOS
         identity.role = CaptureRole::Video;
         cameras.push_back(std::move(identity));
       }
@@ -625,7 +742,8 @@ namespace Ravl2::Video
       AVCaptureDevice *camera = findDevice(device);
       if(camera == nil)
         return modes;
-      // One mode per size: every format is delivered as nv12; the camera's own formats are the description.
+      // One mode per size and output format: nv12 first (the camera's own 4:2:0; its formats are the description),
+      // then the same sizes as bgra (converted by macOS), the order of preference.
       for(AVCaptureDeviceFormat *format in camera.formats) {
         const CMVideoDimensions size = dimensionsOf(format);
         const std::string native = fourCC(CMFormatDescriptionGetMediaSubType(format.formatDescription));
@@ -639,6 +757,13 @@ namespace Ravl2::Video
         for(const auto &range : rateRangesOf(format))
           if(std::find(it->frameRateRanges.begin(), it->frameRateRanges.end(), range) == it->frameRateRanges.end())
             it->frameRateRanges.push_back(range);
+      }
+      const std::size_t nv12Modes = modes.size();
+      for(std::size_t i = 0; i < nv12Modes; ++i) {
+        CaptureMode bgra = modes[i];
+        bgra.format = "bgra";
+        bgra.description = "converted by macOS from " + bgra.description;
+        modes.push_back(std::move(bgra));
       }
     }
     return modes;

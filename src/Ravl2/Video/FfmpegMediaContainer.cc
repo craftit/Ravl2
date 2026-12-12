@@ -5,6 +5,8 @@
 #include "Ravl2/Video/FfmpegMediaContainer.hh"
 #include "Ravl2/Video/FfmpegMultiStreamIterator.hh"
 #include "Ravl2/Video/CaptureDevice.hh"
+#include "Ravl2/Video/JpegFrameDecoder.hh"
+#include "Ravl2/Video/AVFoundationCapture.hh"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -88,6 +90,11 @@ namespace Ravl2::Video
       avformat_network_init();
       s_ffmpegInitialized = true;
     }
+  }
+
+  bool FfmpegMediaContainer::deliverRgbFor(int codecId) const
+  {
+    return m_deliverRgb || (m_jpegToRgb && codecId == AV_CODEC_ID_MJPEG);
   }
 
   VideoResult<std::shared_ptr<MediaContainer>> FfmpegMediaContainer::openFile(const std::string&filePath)
@@ -205,6 +212,29 @@ namespace Ravl2::Video
     // takes, and drop frames down to it.
     if (params.frameRate > 0)
     {
+      // The camera's modes say which range holds the rate: below its top, open at the top straight away (trying the
+      // rate itself only fails, with an error logged).
+      const auto modes = listMacCaptureModes(params.devicePath);
+      for (const auto &mode : modes)
+      {
+        if (mode.format != "nv12" || (params.width > 0 && (mode.width != params.width || mode.height != params.height)))
+          continue;
+        const auto range = detail::rateRangeFor(mode.frameRateRanges, params.frameRate);
+        if (!range)
+          continue;
+        const float top = mode.frameRateRanges[*range].second;
+        if (params.frameRate >= top - 0.05f)
+          break;// the top of its range: FFmpeg can set it
+        DeviceParameters faster = params;
+        faster.frameRate = top;
+        auto opened = openDeviceAsGiven(faster);
+        if (!opened.isSuccess())
+          break;// try the slower way below
+        SPDLOG_INFO("Capture device '{}' runs at {:g} fps through FFmpeg; keeping frames at {:g} fps", params.devicePath, top,
+                    params.frameRate);
+        std::static_pointer_cast<FfmpegMediaContainer>(opened.value())->m_deliverFrameRate = params.frameRate;
+        return opened;
+      }
       auto direct = openDeviceAsGiven(params);
       if (direct.isSuccess())
         return direct;
@@ -524,6 +554,7 @@ namespace Ravl2::Video
     container->extractMetadata();
 
     container->m_isLiveDevice = true;
+    container->m_jpegToRgb = params.preferRgb && haveJpegToRgb();
     container->m_readTimeout = params.readTimeout;
 
     // Which physical camera this is (see CaptureDeviceIdentity), as "capture.*" metadata.

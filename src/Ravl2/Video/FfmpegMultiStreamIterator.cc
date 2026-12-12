@@ -4,6 +4,7 @@
 //
 
 #include "Ravl2/Video/FfmpegMultiStreamIterator.hh"
+#include "Ravl2/Video/JpegFrameDecoder.hh"
 #include "Ravl2/Pixel/Pixel.hh"
 #include "Ravl2/Pixel/Colour.hh"
 #include <iostream>
@@ -1142,7 +1143,7 @@ namespace Ravl2::Video
               // No codec context for this stream
               return typeid(void);
             }
-            return deliveredType(planFor(codecContext, ffmpegContainer().deliverRgb()));
+            return deliveredType(planFor(codecContext, ffmpegContainer().deliverRgbFor(codecContext->codec_id)));
           }
         case StreamType::Audio:
           {
@@ -1319,6 +1320,26 @@ namespace Ravl2::Video
       }
     };
 
+    // MJPEG from a device whose reader wants RGB: libjpeg decodes it straight to RGB (several times cheaper than
+    // FFmpeg's decoder and a conversion). A frame libjpeg can't decode goes through FFmpeg as before.
+    if (codecContext->codec_id == AV_CODEC_ID_MJPEG && ffmpegContainer().jpegToRgb() && packet != nullptr && packet->size > 0)
+    {
+      if (auto rgb = decodeJpegToRgb(std::span<const uint8_t>(packet->data, static_cast<std::size_t>(packet->size))))
+      {
+        auto *stream = m_streams[localIndex];
+        const int64_t pts = packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts;
+        int64_t time = 0;
+        if (pts != AV_NOPTS_VALUE)
+          time = av_rescale_q(pts, stream->time_base, AVRational {1, AV_TIME_BASE});
+        if (ffmpegContainer().deliverFrameRate() > 0 && !m_rateLimiter.keep(time))
+          return VideoResult<std::vector<std::shared_ptr<Frame>>>(VideoErrorCode::NeedMoreData);
+        const StreamItemId id = ((pts != AV_NOPTS_VALUE ? time : m_nextFrameIds[localIndex]++) << m_streamBits)
+                                | (static_cast<int64_t>(localIndex) & ((1LL << m_streamBits) - 1));
+        decodedFrames.push_back(std::make_shared<FrameData<Array<PixelRGB8, 2>>>(std::move(*rgb), id, MediaTime(time), StreamType::Video));
+        return VideoResult<std::vector<std::shared_ptr<Frame>>>(std::move(decodedFrames));
+      }
+    }
+
     // A decoder can produce multiple frames from a packet. Drain them all before
     // submitting another packet, retrying the send if the decoder first reports EAGAIN.
     int result = avcodec_send_packet(codecContext, packet);
@@ -1430,7 +1451,7 @@ namespace Ravl2::Video
           // are converted with sws_scale; that includes NVDEC's semi-planar NV12/P010 (P010 samples are in the
           // high bits, which the old hand-written de-interleave copied unchanged, making 10-bit frames 64x too
           // bright). Packed 4:2:2 (YUYV/UYVY) is RAVL2's full range BT.601, so limited-range frames are expanded.
-          const VideoPlan plan = planFor(codecContext, ffmpegContainer().deliverRgb());
+          const VideoPlan plan = planFor(codecContext, ffmpegContainer().deliverRgbFor(codecContext->codec_id));
           const AVPixelFormat want = deliveryFormat(plan.layout);
           const bool wantLimited = isPlanarYCbCr(plan.layout) && isLimitedFamily(plan.family);
           AVFrame *source = frame;

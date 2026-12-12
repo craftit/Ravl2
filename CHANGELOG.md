@@ -274,8 +274,9 @@ may have relied on or worked around: check code that uses them.
 
 ### Fixed
 - macOS cameras refused rates below the top of their ranges (`camera://0?fps=15` on a camera offering 15–30 fps):
-  FFmpeg's avfoundation input matches only a range's top rate. The camera now runs at the lowest common rate above
-  the one asked for that it takes, and frames are dropped to the rate asked for (`FrameRateLimiter`).
+  FFmpeg's avfoundation input matches only a range's top rate. Through FFmpeg the camera now runs at the top of
+  the range holding the rate, and frames are dropped to the rate asked for (`FrameRateLimiter`); the native capture
+  sets the rate itself.
 - Linux camera reads waited for each frame by retrying every 0.5 ms: about 2000 wake-ups and device calls a second
   whatever the frame rate (7.8% of a core reading 640x480 at 5 fps). They now wait on the device's descriptor
   until a frame is ready, still within the read timeout.
@@ -467,8 +468,12 @@ may have relied on or worked around: check code that uses them.
 - Native macOS camera capture (`AVFoundationCapture`), used by `camera://` on macOS: the camera's own 4:2:0
   frames, any rate inside its ranges (the camera really runs at 15 fps, so it can expose longer), camera and mode
   listing with rate ranges (`listCaptureDevices()`, `listCaptureModes()`, `CaptureMode::frameRateRanges`).
-  `RAVL2_MACOS_CAPTURE=ffmpeg` keeps FFmpeg's input.
+  `RAVL2_MACOS_CAPTURE=ffmpeg` keeps FFmpeg's input. Readers wanting RGB get it from the camera's BGRA
+  (converted by macOS); others get its 4:2:0 in the matrix the camera tags (`format=nv12`/`bgra` choose).
   **Breaking** (small): `CaptureMode` has a new member, so brace-initialised `CaptureMode`s need `{}` added.
+- MJPEG cameras read as RGB are decoded straight to RGB with libjpeg-turbo (`decodeJpegToRgb()`), when built with
+  libjpeg: about 2.5x less CPU than FFmpeg's decoder and the 4:2:2 conversion, with the same results within a few
+  levels. `DeviceParameters::preferRgb` asks for it; camera:// sets it from the type read.
 - `roundSmall()` (`Math.hh`): rounding as `std::lrint` does, inline, for values under 2^23 (float). `intRound()` and
   pixel conversions to integer types use it instead of a library call per value, with the same results: RGB8 to grey
   is 2.5 times as fast (720p: 2.04 to 0.80 ms; every colour checked against the old formula).

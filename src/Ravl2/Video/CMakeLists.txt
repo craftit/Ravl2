@@ -42,6 +42,7 @@ set(VIDEO_SOURCES
     V4L2RawCapture.cc V4L2RawCapture.hh
     V4L2Controls.cc V4L2Controls.hh
     AVFoundationCapture.cc AVFoundationCapture.hh
+    JpegFrameDecoder.cc JpegFrameDecoder.hh
 )
 
 # Native macOS camera capture: Objective-C++ with ARC, compiled as C++ so it gets the project's C++ settings.
@@ -76,6 +77,13 @@ endif()
 
 # Create an alias target with the ravl2:: namespace prefix
 add_library(ravl2::Ravl2Video ALIAS Ravl2Video)
+
+# MJPEG camera frames decoded straight to RGB (libjpeg-turbo); optional.
+find_package(JPEG QUIET)
+if(JPEG_FOUND)
+    target_link_libraries(Ravl2Video PRIVATE JPEG::JPEG)
+    set_source_files_properties(JpegFrameDecoder.cc PROPERTIES COMPILE_DEFINITIONS RAVL2_VIDEO_HAVE_JPEG=1)
+endif()
 
 if(APPLE)
     target_link_libraries(Ravl2Video PRIVATE
