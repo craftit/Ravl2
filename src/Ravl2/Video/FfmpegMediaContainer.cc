@@ -154,6 +154,10 @@ namespace Ravl2::Video
         if (!codecContext) continue;
       }
 
+      // The decoder's frame durations and times are in the stream's time base (hardware decoders such as h264_cuvid
+      // gave durations about 8x too long without it).
+      codecContext->pkt_timebase = stream->time_base;
+
       // Store the codec context
       container->m_codecContexts[i] = codecContext;
     }
@@ -429,6 +433,10 @@ namespace Ravl2::Video
         avcodec_free_context(&codecContext);
         continue;
       }
+
+      // The decoder's frame durations and times are in the stream's time base (hardware decoders such as h264_cuvid
+      // gave durations about 8x too long without it).
+      codecContext->pkt_timebase = stream->time_base;
 
       // Store the codec context
       container->m_codecContexts[i] = codecContext;

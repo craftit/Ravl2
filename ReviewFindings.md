@@ -130,6 +130,7 @@ the range). The fast DCT classes still need a zero-origin power-of-two square (G
 - [x] **VID-8** `FfmpegMultiStreamIterator.cc:1474-1500` — macOS cloned frame leaked every frame.
 - [x] **VID-9** `MediaContainer.cc:24-28`, `FfmpegMultiStreamIterator.cc:1089-1108` — audio type registration/dataType mismatch; typed audio iteration throws.
 - [x] **VID-10** `FfmpegMediaWriter.cc:200,773` — sws_scale reads past unpadded buffer. *(verified, valgrind)*
+- [x] **VID-11** `FfmpegMultiStreamIterator.hh` `PacketInfoComparator` — frames with equal times (all 0 in raw H.264) left the presentation heap out of order; no times were synthesised. *(verified, EnkiVision-People report, 2026-12-12)*
 - [x] **GOPRO-1** `GoPro/GpmfParser.cc:151,725-756` — GPS5 uses one SCAL for all fields; SCAL read as uint32 for int16 data.
 
 Video notes: VID-8 and GOPRO-1 were checked by reading only (macOS capture, and no GoPro sample file). Fixing
@@ -226,9 +227,13 @@ The hardware checks run on frood (the EnkiVision_Frood session: a StreamCam, a D
 
 - [ ] **D455 checks** for `e8d97cc` (sent to frood, not yet run):
   - (a) Depth scale and depth values against a tape measure.
-  - (b) The colour stream's distortion model, and whether `toCamera()` converts it.
+  - (b) The colour stream's distortion model, and whether `toCamera()` converts it. *(Model checked on frood
+    2026-12-07 against librealsense 2.59.1: "Inverse Brown Conrady" projects as a forward distortion, and all five
+    coefficients beat k1, k2. The fixed `convertCamera()` (d5c7554) hasn't been checked on the camera.)*
   - (c) Depth aligned to colour.
   - (d) `camera://...,role=depth?format=z16`: frames, timestamps and latency. This is the first run of `V4L2RawCapture` streaming.
+    *(At 32bd350 frood streamed depth 848x480 at 30 fps, 98 frames, none lost, while checking controls; depth
+    values and this URL weren't checked.)*
   - (e) Infrared with `y8i` and with `gray`.
 - [ ] **Generic webcam failing open** (`fef9e27`): should now fail after one timeout (about 5 s) instead of about 35 s.
 - [ ] **Fisheye check:** calibrate a GoPro with `cv::fisheye` in EnkiVision, save it as `PinholeCameraFisheye`, and compare projected corners with the detected ones.

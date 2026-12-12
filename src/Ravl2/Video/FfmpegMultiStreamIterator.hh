@@ -235,6 +235,16 @@ namespace Ravl2::Video
     //! Frame ID counters for each stream
     std::vector<StreamItemId> m_nextFrameIds;
 
+    //! For each stream, the time (in the stream's time base) given to its next frame if that has no timestamp of its own: the
+    //! previous frame's time plus its duration.
+    std::vector<int64_t> m_nextFrameTime;
+
+    //! Counts frames into the presentation queue, to keep equal times in decoding order.
+    uint64_t m_queueSequence = 0;
+
+    //! A decoded frame's time: its timestamp, or for a frame without one, the previous frame's time plus its duration.
+    [[nodiscard]] MediaTime frameTime(const AVFrame *frame, std::size_t localIndex);
+
     //! Number of bits needed to represent the stream index in frame IDs
     std::size_t m_streamBits = 0;
 
@@ -263,6 +273,7 @@ namespace Ravl2::Video
       std::shared_ptr<Frame> frame;  //!< Decoded frame
       std::size_t streamIndex;       //!< Local stream index (index into m_streamIndices)
       int64_t pts;                   //!< Presentation timestamp in microseconds
+      uint64_t sequence = 0;         //!< Order the frame was decoded in
     };
 
     //! Comparator for min-heap (smallest PTS has highest priority)
@@ -271,8 +282,11 @@ namespace Ravl2::Video
       bool operator()(const PacketInfo& a, const PacketInfo& b) const
       {
         // Return true if a should come AFTER b (lower priority)
-        // For min-heap: larger PTS = lower priority
-        return a.pts > b.pts;
+        // For min-heap: larger PTS = lower priority. Equal times keep their decoding order: a heap on its own
+        // doesn't, and files without timestamps (raw H.264, where every frame used to read as 0) came out scrambled.
+        if(a.pts != b.pts)
+          return a.pts > b.pts;
+        return a.sequence > b.sequence;
       }
     };
 

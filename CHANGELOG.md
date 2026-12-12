@@ -273,6 +273,12 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- Video without timestamps (raw Annex B H.264 `.h264`, some capture dumps) came out of the reader scrambled: every
+  frame was time 0, and the queue that puts decoded frames in presentation order didn't keep equal times in order
+  (frame 5 of a test clip was really frame 62). Frames now keep their decoding order when times are equal, and a
+  frame without a time gets the previous frame's time plus its duration (from the stream, else its frame rate), so
+  the times count up. Decoders are also given the stream's time base, which `h264_cuvid` needs for its frame
+  durations. Earlier frame-by-frame results from such files were misaligned.
 - The general planar `convert()` blurred chroma between subsampled images (it interpolated every pixel and averaged
   back down: 1/8, 3/4, 1/8 where samples didn't move). Each source plane is now resampled straight to the
   destination's samples.

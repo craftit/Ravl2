@@ -455,6 +455,7 @@ namespace Ravl2::Video
 
       // Initialise frame ID counter for this stream
       m_nextFrameIds.push_back(0);
+      m_nextFrameTime.push_back(0);
     }
 
     // Update StreamIterator's stream index to the first stream
@@ -809,6 +810,9 @@ namespace Ravl2::Video
       {
         m_nextFrameIds[i] = 0;
       }
+      // Frames without a timestamp follow on from the seek target (an estimate: such files have no times to go by).
+      if (stream)
+        m_nextFrameTime[i] = av_rescale_q(std::max<int64_t>(target, 0), AVRational {1, AV_TIME_BASE}, stream->time_base);
     }
 
     // Read the first frame at the new position. Running off the end is a failure, not a successful seek.
@@ -1002,6 +1006,7 @@ namespace Ravl2::Video
     {
       id = 0;
     }
+    std::fill(m_nextFrameTime.begin(), m_nextFrameTime.end(), 0);
 
 #ifndef NDEBUG
     // Reset timestamp validation after reset
@@ -1322,6 +1327,25 @@ namespace Ravl2::Video
   }
 
 
+  MediaTime FfmpegMultiStreamIterator::frameTime(const AVFrame *frame, std::size_t localIndex)
+  {
+    const auto *stream = m_streams[localIndex];
+    // How long the frame lasts, in the stream's time base (so the times don't gather rounding errors): its own
+    // duration, else the stream's frame rate (video) or its samples (audio).
+    int64_t duration = 0;
+    if(frame->duration > 0)
+      duration = frame->duration;
+    else if(stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.den > 0)
+      duration = av_rescale_q(1, av_inv_q(stream->avg_frame_rate), stream->time_base);
+    else if(frame->sample_rate > 0)
+      duration = av_rescale_q(frame->nb_samples, AVRational {1, frame->sample_rate}, stream->time_base);
+    int64_t time = m_nextFrameTime[localIndex];
+    if(const int64_t framePts = decodedTimestamp(frame); framePts != AV_NOPTS_VALUE)
+      time = framePts;
+    m_nextFrameTime[localIndex] = time + duration;
+    return MediaTime(av_rescale_q(time, stream->time_base, AVRational {1, AV_TIME_BASE}));
+  }
+
   StreamItemId FfmpegMultiStreamIterator::generateUniqueFrameId(AVFrame* frame, std::size_t localIndex)
   {
     // Get the pts value
@@ -1549,8 +1573,6 @@ namespace Ravl2::Video
       return nullptr;
     }
 
-    auto* stream = m_streams[localIndex];
-
     // Clone frame if needed for device captures to prevent buffer pool exhaustion
     // We clone all frames from device captures because:
     // 1. Frames may be held by user code during multi-threaded processing
@@ -1581,16 +1603,8 @@ namespace Ravl2::Video
       SPDLOG_TRACE("Copied video frame for device capture");
     }
 
-    // Get the timestamp in our MediaTime format
-    MediaTime timestamp(0);
-
-    // Use int64_t comparison instead of direct AV_NOPTS_VALUE to avoid old-style cast warning
-    int64_t nopts = AV_NOPTS_VALUE;
-    if (const int64_t framePts = decodedTimestamp(frameToUse); framePts != nopts)
-    {
-      int64_t pts_us = av_rescale_q(framePts, stream->time_base, AVRational{1, AV_TIME_BASE});
-      timestamp = MediaTime(pts_us);
-    }
+    // The frame's presentation time; frames without one follow on from the previous frame.
+    const MediaTime timestamp = frameTime(frameToUse, localIndex);
 
     // Create the image data from the frame
     ImageT frameData;
@@ -1639,7 +1653,6 @@ namespace Ravl2::Video
       return nullptr;
     }
 
-    auto* stream = m_streams[localIndex];
     auto* codecContext = m_codecContexts[localIndex];
 
     // Clone frame if needed for device captures to prevent buffer pool exhaustion
@@ -1665,16 +1678,8 @@ namespace Ravl2::Video
       return nullptr;
     }
 
-    // Get the timestamp in our MediaTime format
-    MediaTime timestamp(0);
-
-    // Use int64_t comparison instead of direct AV_NOPTS_VALUE to avoid old-style cast warning
-    int64_t nopts = AV_NOPTS_VALUE;
-    if (const int64_t framePts = decodedTimestamp(frameToUse); framePts != nopts)
-    {
-      int64_t pts_us = av_rescale_q(framePts, stream->time_base, AVRational{1, AV_TIME_BASE});
-      timestamp = MediaTime(pts_us);
-    }
+    // The frame's presentation time; frames without one follow on from the previous frame.
+    const MediaTime timestamp = frameTime(frameToUse, localIndex);
 
     // Create a 2D array for the audio data (samples x channels)
     Array<SampleT, 2> audioData({static_cast<size_t>(frameToUse->nb_samples), static_cast<size_t>(channels)});
@@ -1706,18 +1711,9 @@ namespace Ravl2::Video
       return nullptr;
     }
 
-    auto* stream = m_streams[localIndex];
 
-    // Get the timestamp in our MediaTime format
-    MediaTime timestamp(0);
-
-    // Use int64_t comparison instead of direct AV_NOPTS_VALUE to avoid old-style cast warning
-    int64_t nopts = AV_NOPTS_VALUE;
-    if (const int64_t framePts = decodedTimestamp(frame); framePts != nopts)
-    {
-      int64_t pts_us = av_rescale_q(framePts, stream->time_base, AVRational{1, AV_TIME_BASE});
-      timestamp = MediaTime(pts_us);
-    }
+    // The frame's presentation time; frames without one follow on from the previous frame.
+    const MediaTime timestamp = frameTime(frame, localIndex);
 
     // Create metadata container (implementation will vary depending on data type)
     DataT data;
@@ -1936,7 +1932,8 @@ namespace Ravl2::Video
                   m_packetQueue.push(PacketInfo {
                     decodedFrame,
                     localIndex,
-                    decodedFrame->timestamp().count()
+                    decodedFrame->timestamp().count(),
+                    m_queueSequence++
                   });
                 }
                 else
@@ -2027,7 +2024,8 @@ namespace Ravl2::Video
             PacketInfo packetInfo{
               frame, // The decoded frame
               localIndex, // Local stream index
-              pts // Presentation timestamp
+              pts, // Presentation timestamp
+              m_queueSequence++ // Arrival order, which breaks ties between equal timestamps
             };
             m_packetQueue.push(packetInfo);
           }

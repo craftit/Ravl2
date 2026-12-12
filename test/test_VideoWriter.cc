@@ -406,6 +406,37 @@ namespace Ravl2::Video
     std::filesystem::remove(path);
   }
 
+  TEST_CASE("Raw H.264 without timestamps reads in order with times from the frame rate", "[Video]")
+  {
+    // data/brightness_ramp.h264: 40 frames of 32x16 at 25 fps, luma 16 + 5n, no timestamps (raw Annex B), made with
+    //   ffmpeg -f lavfi -i "color=c=black:s=32x16:r=25,format=yuv420p,geq=lum='16+5*N':cb=128:cr=128"
+    //     -frames:v 40 -c:v libx264 -g 10 -bf 0 -qp 0 -f h264 brightness_ramp.h264
+    // Every frame used to read as time 0, and the reader's presentation queue (ordered by time) then mixed them up.
+    const std::string path = std::string(RAVL_SOURCE_DIR) + "/../data/brightness_ramp.h264";
+    FfmpegMediaContainer::FileOptions options;
+    options.deliverRgb = true;
+    auto container = FfmpegMediaContainer::openFile(path, options);
+    REQUIRE(container.isSuccess());
+    auto iterator = container.value()->createIterator(std::size_t(0));
+    REQUIRE(iterator.isSuccess());
+    std::vector<int> levels;
+    std::vector<MediaTime> times;
+    while(iterator.value()->currentFrame()) {
+      auto frame = std::dynamic_pointer_cast<FrameData<Array<PixelRGB8, 2>>>(iterator.value()->currentFrame());
+      REQUIRE(frame);
+      const auto &image = frame->data();
+      levels.push_back(int(image(image.range(0).min(), image.range(1).min()).get<ImageChannel::Green>()));
+      times.push_back(frame->timestamp());
+      if(!iterator.value()->next().isSuccess())
+        break;
+    }
+    REQUIRE(levels.size() == 40);
+    for(std::size_t i = 1; i < levels.size(); ++i) {
+      CHECK(levels[i] > levels[i - 1]);
+      CHECK(times[i] - times[0] == MediaTime(std::int64_t(i) * 40000));
+    }
+  }
+
   TEST_CASE("A RavlIO video stream can be read again from the start", "[Video][IO]")
   {
     initIO();
