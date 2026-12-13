@@ -202,6 +202,10 @@ get a chance, and `openInputStream` returns a stream that isn't `valid()`.
    - MJPEG cameras read as RGB (or BGR, RGBA, BGRA) are decoded straight to RGB with libjpeg-turbo when RAVL2
      is built with libjpeg: about 2 ms a 1280x720 frame, against 5.4 ms for FFmpeg's decoder and the conversion
      from 4:2:2. Other readers get the decoded 4:2:2 as before.
+   - Raw YUYV and UYVY cameras read as RGB (or BGR, RGBA, BGRA) are converted to RGB straight from the camera's
+     buffer by `packed422ToRgb()`, in the camera's range and matrix (untagged, as V4L2 frames are: video range
+     BT.601, UVC's default) with colour interpolated from where it is: about 1.4 ms a 1280x720 frame, against
+     about 4.1 ms before. Other readers get `Array<PixelYUYV8, 2>`, expanded to full range, as before.
 2. **OpenCV** (priority -1) is the fallback, for a bare index only (`camera://1`, no options), when FFmpeg can't
    open the device. It handles grey, BGR and BGRA frames.
 

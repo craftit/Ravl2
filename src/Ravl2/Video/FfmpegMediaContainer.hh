@@ -171,6 +171,7 @@ namespace Ravl2::Video
     bool m_isLiveDevice = false;  //!< Opened with openDevice(): no read-ahead, non-blocking reads
     bool m_deliverRgb = false;    //!< FileOptions::deliverRgb
     bool m_jpegToRgb = false;     //!< Live devices: MJPEG decoded straight to RGB with libjpeg (DeviceParameters::preferRgb)
+    bool m_preferRgb = false;     //!< Live devices: DeviceParameters::preferRgb
     float m_readTimeout = 5.0f;   //!< Live devices: seconds without a frame before a read fails
     float m_deliverFrameRate = 0; //!< Live devices: frames are dropped to this rate (0: all are delivered)
     bool m_deviceStalled = false; //!< A read timed out: later reads fail at once rather than wait again
@@ -182,9 +183,10 @@ namespace Ravl2::Video
 
     //! Video is delivered as RGB8 (FileOptions::deliverRgb).
     [[nodiscard]] bool deliverRgb() const { return m_deliverRgb; }
-    //! Video of codec 'codecId' (an AVCodecID) is delivered as RGB8: deliverRgb(), or MJPEG from a device whose
-    //! reader wants RGB (decoded with libjpeg).
-    [[nodiscard]] bool deliverRgbFor(int codecId) const;
+    //! Video of codec 'codecId' (an AVCodecID) and pixel format 'pixelFormat' (an AVPixelFormat) is delivered as
+    //! RGB8: deliverRgb(), or from a device whose reader wants RGB, MJPEG (decoded with libjpeg) or packed 4:2:2
+    //! (YUYV, UYVY: converted with packed422ToRgb()).
+    [[nodiscard]] bool deliverRgbFor(int codecId, int pixelFormat) const;
     //! MJPEG from this device is decoded straight to RGB with libjpeg.
     [[nodiscard]] bool jpegToRgb() const { return m_jpegToRgb; }
     //! Live devices: seconds a read waits for a frame before failing (0 = forever).

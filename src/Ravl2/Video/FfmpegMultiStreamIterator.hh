@@ -148,6 +148,9 @@ namespace Ravl2::Video
     template<template<typename, YCbCrFamily> class ImageT, typename CompT>
     [[nodiscard]] std::shared_ptr<Frame> createYCbCrFrame(YCbCrFamily family, AVFrame *frame, std::size_t localIndex, StreamItemId id);
 
+    //! Packed 4:2:2 (YUYV, UYVY) straight to Array<PixelRGB8, 2>, with packed422ToRgb().
+    [[nodiscard]] std::shared_ptr<Frame> createPacked422RgbFrame(AVFrame *frame, std::size_t localIndex, StreamItemId id);
+
     template<typename ImageT> [[nodiscard]] std::shared_ptr<FrameData<ImageT>> createVideoFrame(
       AVFrame* frame,
       std::size_t streamIndex,

@@ -420,6 +420,43 @@ namespace Ravl2::Video
     CHECK_FALSE(decodeJpegToRgb({}));
   }
 
+  TEST_CASE("Raw YUYV video read as RGB matches RAVL2's conversion", "[Video][Capture]")
+  {
+    // Raw 4:2:2 as a camera sends it (untagged: video range, BT.601, chroma left co-sited), with a sharp colour
+    // edge. Read as RGB it's converted a row at a time (packed422ToRgb()); it should match RAVL2's planar conversion.
+    YCbCr422Image<uint8_t, YCbCrFamily::BT601Limited> image(IndexRange<2>({{0, 15}, {0, 31}}));
+    auto &y = image.plane<0>().data();
+    for(int r : y.range(0))
+      for(int c : y.range(1))
+        y(r, c) = uint8_t(40 + 5 * c + r);
+    auto &u = image.plane<1>().data();
+    for(int r : u.range(0))
+      for(int c : u.range(1))
+        u(r, c) = c < 7 ? 40 : 216;
+    fill(image.plane<2>().data(), uint8_t(150));
+    // data/yuyv_frame.nut holds these samples, made with
+    //   ffmpeg -f rawvideo -pix_fmt yuyv422 -s 32x16 -r 25 -i frame.yuyv -c:v rawvideo -f nut yuyv_frame.nut
+    // (FfmpegMediaWriter writes 4:2:0 only.)
+    const std::string path = std::string(RAVL_SOURCE_DIR) + "/../data/yuyv_frame.nut";
+    FfmpegMediaContainer::FileOptions rgbOptions;
+    rgbOptions.deliverRgb = true;
+    auto container = FfmpegMediaContainer::openFile(path, rgbOptions);
+    REQUIRE(container.isSuccess());
+    auto iterator = container.value()->createIterator(std::size_t(0));
+    REQUIRE(iterator.isSuccess());
+    auto frame = std::dynamic_pointer_cast<FrameData<Array<PixelRGB8, 2>>>(iterator.value()->currentFrame());
+    REQUIRE(frame);
+    const auto expected = convertToPacked<PixelRGB8>(image);
+    REQUIRE(frame->data().range() == expected.range());
+    int worst = 0;
+    for(int r : expected.range(0))
+      for(int c : expected.range(1))
+        for(unsigned k = 0; k < 3; ++k)
+          worst = std::max(worst, std::abs(int(frame->data()[r][c][k]) - int(expected[r][c][k])));
+    CAPTURE(int(frame->data()[8][13][2]), int(expected[8][13][2]));
+    CHECK(worst <= 1);
+  }
+
   TEST_CASE("macOS capture helpers", "[Video][Capture]")
   {
     // USB ids from AVFoundation's model id (decimal there, hex here).

@@ -837,3 +837,72 @@ TEST_CASE("Converting between YCbCr families with convert matches convertYCbCrFa
     for(int c : direct.plane<1>().data().range(1))
       CHECK(viaConvert.plane<1>().data()[r][c] == direct.plane<1>().data()[r][c]);
 }
+
+namespace
+{
+  //! Packed 4:2:2 bytes for a 4:2:2 planar image (its luma and chroma, two pixels in four bytes), rows 'stride' apart.
+  template <typename PlanarT>
+  std::vector<uint8_t> packed422Bytes(const PlanarT &img, Ravl2::Packed422Order order, std::size_t stride)
+  {
+    const auto &y = img.template plane<0>().data();
+    const auto &cb = img.template plane<1>().data();
+    const auto &cr = img.template plane<2>().data();
+    std::vector<uint8_t> bytes(stride * std::size_t(y.range(0).size()), 0);
+    const bool yuyv = order == Ravl2::Packed422Order::YUYV;
+    std::size_t row = 0;
+    for(int r : y.range(0)) {
+      uint8_t *out = &bytes[row++ * stride];
+      std::size_t k = 0;
+      for(int j : cb.range(1)) {
+        const int c = y.range(1).min() + 2 * int(k);
+        const uint8_t y0 = y[r][c], y1 = c + 1 <= y.range(1).max() ? y[r][c + 1] : uint8_t(0);
+        out[4 * k + (yuyv ? 0 : 1)] = y0;
+        out[4 * k + (yuyv ? 2 : 3)] = y1;
+        out[4 * k + (yuyv ? 1 : 0)] = cb[r][j];
+        out[4 * k + (yuyv ? 3 : 2)] = cr[r][j];
+        ++k;
+      }
+    }
+    return bytes;
+  }
+
+  template <Ravl2::YCbCrFamily family>
+  void checkPacked422(Ravl2::Packed422Order order, unsigned seed)
+  {
+    using namespace Ravl2;
+    // 37 columns (an odd count) from column 4, rows from -3: the chroma grid lines up with the image's.
+    YCbCr422Image<uint8_t, family> img(IndexRange<2>({{-3, 5}, {4, 40}}));
+    std::mt19937 rng(seed);
+    for(auto &p : img.template plane<0>().data())
+      p = uint8_t(16 + rng() % 220);
+    for(auto &p : img.template plane<1>().data())
+      p = uint8_t(16 + rng() % 225);
+    for(auto &p : img.template plane<2>().data())
+      p = uint8_t(16 + rng() % 225);
+    const std::size_t stride = 4 * std::size_t(img.template plane<1>().data().range(1).size()) + 12;
+    const auto bytes = packed422Bytes(img, order, stride);
+    Array<PixelRGB8, 2> rgb(img.range());
+    packed422ToRgb<family>(rgb, bytes, std::ptrdiff_t(stride), order);
+    const auto expected = convertToPacked<PixelRGB8>(img);
+    CHECK(maxDifference(rgb, expected) <= 1);
+    // BGRA: the same colours.
+    Array<PixelBGRA8, 2> bgra(img.range());
+    packed422ToRgb<family>(bgra, bytes, std::ptrdiff_t(stride), order);
+    CHECK(bgra[0][9].get<ImageChannel::Red>() == rgb[0][9].get<ImageChannel::Red>());
+    CHECK(bgra[0][9].get<ImageChannel::Blue>() == rgb[0][9].get<ImageChannel::Blue>());
+    CHECK(bgra[0][9].get<ImageChannel::Alpha>() == 255);
+  }
+}// namespace
+
+TEST_CASE("Packed 4:2:2 converts to RGB as the planar conversion does")
+{
+  using namespace Ravl2;
+  // Each family's chroma siting (centred for full range, left for video), both byte orders.
+  checkPacked422<YCbCrFamily::BT601>(Packed422Order::YUYV, 1);
+  checkPacked422<YCbCrFamily::BT601Limited>(Packed422Order::YUYV, 2);
+  checkPacked422<YCbCrFamily::BT709Limited>(Packed422Order::UYVY, 3);
+  checkPacked422<YCbCrFamily::BT709>(Packed422Order::UYVY, 4);
+  Array<PixelRGB8, 2> rgb(IndexRange<2>({{0, 3}, {0, 7}}));
+  const std::vector<uint8_t> tooSmall(20);
+  CHECK_THROWS(packed422ToRgb<YCbCrFamily::BT601>(rgb, tooSmall, 16, Packed422Order::YUYV));
+}

@@ -5,6 +5,7 @@
 
 #include "Ravl2/Video/FfmpegMultiStreamIterator.hh"
 #include "Ravl2/Video/JpegFrameDecoder.hh"
+#include "Ravl2/Pixel/PixelPlane.hh"
 #include "Ravl2/Pixel/Pixel.hh"
 #include "Ravl2/Pixel/Colour.hh"
 #include <iostream>
@@ -1143,7 +1144,7 @@ namespace Ravl2::Video
               // No codec context for this stream
               return typeid(void);
             }
-            return deliveredType(planFor(codecContext, ffmpegContainer().deliverRgbFor(codecContext->codec_id)));
+            return deliveredType(planFor(codecContext, ffmpegContainer().deliverRgbFor(codecContext->codec_id, codecContext->pix_fmt)));
           }
         case StreamType::Audio:
           {
@@ -1451,7 +1452,7 @@ namespace Ravl2::Video
           // are converted with sws_scale; that includes NVDEC's semi-planar NV12/P010 (P010 samples are in the
           // high bits, which the old hand-written de-interleave copied unchanged, making 10-bit frames 64x too
           // bright). Packed 4:2:2 (YUYV/UYVY) is RAVL2's full range BT.601, so limited-range frames are expanded.
-          const VideoPlan plan = planFor(codecContext, ffmpegContainer().deliverRgbFor(codecContext->codec_id));
+          const VideoPlan plan = planFor(codecContext, ffmpegContainer().deliverRgbFor(codecContext->codec_id, codecContext->pix_fmt));
           const AVPixelFormat want = deliveryFormat(plan.layout);
           const bool wantLimited = isPlanarYCbCr(plan.layout) && isLimitedFamily(plan.family);
           AVFrame *source = frame;
@@ -1462,6 +1463,12 @@ namespace Ravl2::Video
             frame->chroma_location = codecContext->chroma_sample_location;
           if (frame->chroma_location == AVCHROMA_LOC_UNSPECIFIED && hasSubsampledChroma(static_cast<AVPixelFormat>(frame->format)))
             frame->chroma_location = isLimitedRange(frame) ? AVCHROMA_LOC_LEFT : AVCHROMA_LOC_CENTER;
+          // Packed 4:2:2 (raw camera YUYV, UYVY) to RGB: converted here, a row at a time, in the frame's own range and
+          // matrix with its chroma interpolated from where it is, instead of swscale's range pass, a copy and a
+          // per-pixel conversion. Untagged, a camera's matrix is BT.601 (UVC's default); a file's goes by its height.
+          if (plan.layout == VideoDelivery::RGB8
+              && (frame->format == AV_PIX_FMT_YUYV422 || frame->format == AV_PIX_FMT_UYVY422))
+            return createPacked422RgbFrame(frame, localIndex, id);
           const bool rangeDiffers = isYuvFormat(want) && isLimitedRange(frame) != wantLimited;
           if (isPlanarYCbCr(plan.layout)) {
             // swscale can change a YCbCr image's range but not its matrix; a frame tagged differently from the
@@ -1681,6 +1688,31 @@ namespace Ravl2::Video
      //videoFrame->setKeyFrame(frameToUse->pict_type == AV_PICTURE_TYPE_I);
 
     return std::make_shared<FrameData<ImageT>>(frameData, id, timestamp,StreamType::Video);
+  }
+
+  std::shared_ptr<Frame> FfmpegMultiStreamIterator::createPacked422RgbFrame(AVFrame *frame, std::size_t localIndex, StreamItemId id)
+  {
+    if (!frame || frame->width <= 0 || frame->height <= 0 || frame->data[0] == nullptr || frame->linesize[0] <= 0)
+      return nullptr;
+    const bool limited = isLimitedRange(frame);
+    const bool bt709 = frame->colorspace == AVCOL_SPC_UNSPECIFIED && ffmpegContainer().isLiveDevice()
+                         ? false
+                         : isBT709Matrix(frame->colorspace, frame->height).value_or(frame->height >= 720);
+    // Where chroma is (set from the tags or the range's convention by convertFrameToFrame()).
+    const bool chromaLeft = frame->chroma_location == AVCHROMA_LOC_LEFT || frame->chroma_location == AVCHROMA_LOC_TOPLEFT
+                            || frame->chroma_location == AVCHROMA_LOC_BOTTOMLEFT;
+    const auto order = frame->format == AV_PIX_FMT_YUYV422 ? Packed422Order::YUYV : Packed422Order::UYVY;
+    const auto stride = std::ptrdiff_t(frame->linesize[0]);
+    const std::span<const uint8_t> data(frame->data[0], std::size_t(frame->height - 1) * std::size_t(stride)
+                                                          + std::size_t((frame->width + 1) / 2) * 4);
+    Array<PixelRGB8, 2> image(IndexRange<2>({{0, frame->height - 1}, {0, frame->width - 1}}));
+    if (bt709)
+      limited ? packed422ToRgb<YCbCrFamily::BT709Limited>(image, data, stride, order, chromaLeft)
+              : packed422ToRgb<YCbCrFamily::BT709>(image, data, stride, order, chromaLeft);
+    else
+      limited ? packed422ToRgb<YCbCrFamily::BT601Limited>(image, data, stride, order, chromaLeft)
+              : packed422ToRgb<YCbCrFamily::BT601>(image, data, stride, order, chromaLeft);
+    return std::make_shared<FrameData<Array<PixelRGB8, 2>>>(std::move(image), id, frameTime(frame, localIndex), StreamType::Video);
   }
 
   template<typename SampleT>

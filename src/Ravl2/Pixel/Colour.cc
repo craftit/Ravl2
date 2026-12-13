@@ -8,7 +8,7 @@
 
 #include "Ravl2/Pixel/Colour.hh"
 #include "Ravl2/IO/TypeConverter.hh"
-#include "Ravl2/Pixel/Colour.hh"
+#include "Ravl2/Pixel/PixelPlane.hh"
 
 namespace Ravl2
 {
@@ -84,9 +84,9 @@ namespace Ravl2
       SPDLOG_DEBUG("Converting frame {} to {} ",src.range(),dest.range());
       using CompT = uint8_t;
       for(auto atRow : src.range(0)) {
-        auto destRow = dest[atRow];
         auto srcRow = src[atRow];
-        PixelT *destPix = destRow.origin_address();
+        // The row's first column, not column 0 (which isn't in the row when src doesn't start at 0).
+        PixelT *destPix = &dest[atRow][dest.range(1).min()];
         for(const auto &srcPix : srcRow) {
           {
             PixelYUV8 p1(srcPix.template get<ImageChannel::Luminance,CompT>(),
@@ -106,6 +106,22 @@ namespace Ravl2
           }
         }
       }
+      return dest;
+    }
+
+    //! Packed 4:2:2 (RAVL2's full range BT.601, chroma centred on each pair) to packed RGB, a row at a time.
+    template <typename PixelT, typename SrcPixelT>
+    Array<PixelT, 2> convertPacked422ToRgb(const Array<SrcPixelT, 2> &src)
+    {
+      static_assert(sizeof(SrcPixelT) == 4, "two pixels in four bytes");
+      Array<PixelT, 2> dest(IndexRange<2>({src.range(0), src.range(1) * 2}));
+      if(src.range().empty())
+        return dest;
+      const auto *first = reinterpret_cast<const uint8_t *>(&src[src.range(0).min()][src.range(1).min()]);
+      const auto stride = std::ptrdiff_t(src.stride(0)) * 4;
+      const std::size_t bytes = std::size_t(src.range(0).size() - 1) * std::size_t(stride) + std::size_t(src.range(1).size()) * 4;
+      constexpr auto order = std::is_same_v<SrcPixelT, PixelYUYV8> ? Packed422Order::YUYV : Packed422Order::UYVY;
+      packed422ToRgb<YCbCrFamily::BT601>(dest, std::span<const uint8_t>(first, bytes), stride, order);
       return dest;
     }
 
@@ -131,13 +147,13 @@ namespace Ravl2
     [[maybe_unused]] bool g_reg19 = registerConversion(convert<Array<PixelRGB8, 2>, Array<PixelY8, 2>>, 1.00f);
     [[maybe_unused]] bool g_reg20 = registerConversion(convert<Array<PixelBGR8, 2>, Array<PixelY8, 2>>, 1.00f);
     [[maybe_unused]] bool g_reg21 = registerConversion(convertFromYUYV<PixelYUV8,PixelYUYV8>, 1.00f);
-    [[maybe_unused]] bool g_reg22 = registerConversion(convertFromYUYV<PixelRGB8,PixelYUYV8>, 0.75f);
-    [[maybe_unused]] bool g_reg23 = registerConversion(convertFromYUYV<PixelBGR8,PixelYUYV8>, 0.75f);
+    [[maybe_unused]] bool g_reg22 = registerConversion(convertPacked422ToRgb<PixelRGB8,PixelYUYV8>, 0.75f);
+    [[maybe_unused]] bool g_reg23 = registerConversion(convertPacked422ToRgb<PixelBGR8,PixelYUYV8>, 0.75f);
     [[maybe_unused]] bool g_reg24 = registerConversion(convertFromYUYV<PixelY8,PixelYUYV8>, 0.5f);
 
     [[maybe_unused]] bool g_reg25 = registerConversion(convertFromYUYV<PixelYUV8,PixelUYVY8>, 1.00f);
-    [[maybe_unused]] bool g_reg26 = registerConversion(convertFromYUYV<PixelRGB8,PixelUYVY8>, 0.75f);
-    [[maybe_unused]] bool g_reg27 = registerConversion(convertFromYUYV<PixelBGR8,PixelUYVY8>, 0.75f);
+    [[maybe_unused]] bool g_reg26 = registerConversion(convertPacked422ToRgb<PixelRGB8,PixelUYVY8>, 0.75f);
+    [[maybe_unused]] bool g_reg27 = registerConversion(convertPacked422ToRgb<PixelBGR8,PixelUYVY8>, 0.75f);
     [[maybe_unused]] bool g_reg28 = registerConversion(convertFromYUYV<PixelY8,PixelUYVY8>, 0.5f);
 
     [[maybe_unused]] bool g_reg29 = registerConversion(convert<Array<PixelI8, 2>, Array<PixelY8, 2>>, 1.0f);

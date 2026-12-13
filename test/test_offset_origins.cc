@@ -110,6 +110,29 @@ namespace Ravl2
     CHECK(full.plane<2>().data()(3, 2 * 8 + 1) == 158);
   }
 
+  TEST_CASE("YUYV converts to RGB from a view not starting at column 0 as through planar 4:2:2")
+  {
+    // Rows from -2, pairs from 3: RGB starts at column 6. Colour interpolated where RAVL2's 4:2:2 has it (centred).
+    Array<PixelYUYV8, 2> src(IndexRange<2>({{-2, 1}, {3, 11}}));
+    for(int r : src.range(0))
+      for(int c : src.range(1))
+        src(r, c) = PixelYUYV8(uint8_t(20 * c + r), uint8_t(c % 2 == 0 ? 40 : 220), uint8_t(20 * c + 7), uint8_t(100 + 9 * c));
+    auto toRgb = typeConverterMap().find(typeid(Array<PixelRGB8, 2>), typeid(Array<PixelYUYV8, 2>));
+    auto to422 = typeConverterMap().find(typeid(YUV422Image<uint8_t>), typeid(Array<PixelYUYV8, 2>));
+    REQUIRE(toRgb.has_value());
+    REQUIRE(to422.has_value());
+    const auto rgb = std::any_cast<Array<PixelRGB8, 2>>((*toRgb)(std::any(src)));
+    const auto expected = convertToPacked<PixelRGB8>(std::any_cast<YUV422Image<uint8_t>>((*to422)(std::any(src))));
+    REQUIRE(rgb.range() == expected.range());
+    CHECK(rgb.range(1).min() == 6);
+    int worst = 0;
+    for(int r : rgb.range(0))
+      for(int c : rgb.range(1))
+        for(unsigned k = 0; k < 3; ++k)
+          worst = std::max(worst, std::abs(int(rgb[r][c][k]) - int(expected[r][c][k])));
+    CHECK(worst <= 1);
+  }
+
   TEST_CASE("warpScale maps a whole image onto a whole result whatever their origins")
   {
     const auto img = rampImage(IndexRange<2>({{10, 19}, {10, 19}}));

@@ -92,9 +92,11 @@ namespace Ravl2::Video
     }
   }
 
-  bool FfmpegMediaContainer::deliverRgbFor(int codecId) const
+  bool FfmpegMediaContainer::deliverRgbFor(int codecId, int pixelFormat) const
   {
-    return m_deliverRgb || (m_jpegToRgb && codecId == AV_CODEC_ID_MJPEG);
+    if (m_deliverRgb || (m_jpegToRgb && codecId == AV_CODEC_ID_MJPEG))
+      return true;
+    return m_preferRgb && codecId == AV_CODEC_ID_RAWVIDEO && (pixelFormat == AV_PIX_FMT_YUYV422 || pixelFormat == AV_PIX_FMT_UYVY422);
   }
 
   VideoResult<std::shared_ptr<MediaContainer>> FfmpegMediaContainer::openFile(const std::string&filePath)
@@ -555,6 +557,7 @@ namespace Ravl2::Video
 
     container->m_isLiveDevice = true;
     container->m_jpegToRgb = params.preferRgb && haveJpegToRgb();
+    container->m_preferRgb = params.preferRgb;
     container->m_readTimeout = params.readTimeout;
 
     // Which physical camera this is (see CaptureDeviceIdentity), as "capture.*" metadata.

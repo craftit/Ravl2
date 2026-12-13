@@ -27,6 +27,11 @@ may have relied on or worked around: check code that uses them.
 
 ### Changed
 
+- `Array<PixelYUYV8, 2>` and `Array<PixelUYVY8, 2>` convert to RGB and BGR through `packed422ToRgb()`: each pixel's
+  colour is now interpolated from the chroma samples either side (taken as centred on each pair, as RAVL2's full
+  range 4:2:2 is), where both pixels took their own pair's; the same as converting through `YUV422Image`, within a level,
+  and about twice as fast. The YUYV conversions to `PixelYUV8` and `PixelY8` now write from the array's first column
+  rather than column 0 (they wrote outside the row for arrays not starting at 0).
 - **Video colour edges move half a pixel right when read as RGB:** swscale took every file's chroma as centred, but
   video's (limited range) is in line with the left pixel of each pair, so colour edges came out half a pixel left.
   It is now told where the chroma is: the file's `chroma_location`, or its range's convention.
@@ -471,6 +476,11 @@ may have relied on or worked around: check code that uses them.
   `RAVL2_MACOS_CAPTURE=ffmpeg` keeps FFmpeg's input. Readers wanting RGB get it from the camera's BGRA
   (converted by macOS); others get its 4:2:0 in the matrix the camera tags (`format=nv12`/`bgra` choose).
   **Breaking** (small): `CaptureMode` has a new member, so brace-initialised `CaptureMode`s need `{}` added.
+- `packed422ToRgb()` (`PixelPlane.hh`): packed 4:2:2 (YUYV, UYVY bytes) to packed RGB in any YCbCr family, a row at
+  a time with colour interpolated from where the family (or the caller) puts it: about 1.4 ms for 1280x720.
+  Raw YUYV and UYVY cameras read as RGB (or BGR, RGBA, BGRA) are converted with it straight from the camera's
+  buffer, in its own range and matrix (BT.601 untagged): 1.4 ms a 720p frame where it was about 4.1 ms (swscale's
+  range pass, a copy, then a per-pixel conversion). Files read as RGB (`FileOptions::deliverRgb`) use it too.
 - MJPEG cameras read as RGB are decoded straight to RGB with libjpeg-turbo (`decodeJpegToRgb()`), when built with
   libjpeg: about 2.5x less CPU than FFmpeg's decoder and the 4:2:2 conversion, with the same results within a few
   levels. `DeviceParameters::preferRgb` asks for it; camera:// sets it from the type read.
