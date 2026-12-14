@@ -27,6 +27,9 @@ may have relied on or worked around: check code that uses them.
 
 ### Changed
 
+- `TimedImage` has a fourth member, `arrival`: code brace-initialising one with three values and
+  `-Wmissing-field-initializers` needs `{}` added. FFmpeg's interrupted reads (`AVERROR_EXIT`) and connection
+  errors map to `VideoErrorCode::ResourceUnavailable` rather than `DecodingError`.
 - `Array<PixelYUYV8, 2>` and `Array<PixelUYVY8, 2>` convert to RGB and BGR through `packed422ToRgb()`: each pixel's
   colour is now interpolated from the chroma samples either side (taken as centred on each pair, as RAVL2's full
   range 4:2:2 is), where both pixels took their own pair's; the same as converting through `YUV422Image`, within a level,
@@ -278,6 +281,9 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+
+- `FfmpegMediaWriter` couldn't write MPEG-1 or MPEG-2 video (`codec: mpeg2video`): the encoder was given a 1/90000
+  time base, which they refuse; they now get the frame period, as MPEG-4 did.
 - macOS cameras refused rates below the top of their ranges (`camera://0?fps=15` on a camera offering 15–30 fps):
   FFmpeg's avfoundation input matches only a range's top rate. Through FFmpeg the camera now runs at the top of
   the range holding the rate, and frames are dropped to the rate asked for (`FrameRateLimiter`); the native capture
@@ -470,6 +476,16 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+
+- **Live network streams:** `rtsp://`, `rtsps://`, `srt://`, `udp://`, `rtp://`, `rtmp://` and `rtmps://` URLs open
+  through RavlIO as live sources (`NetworkStreamReader`, `FfmpegMediaContainer::openNetworkStream()`), with options
+  after `#`: `latest`, `timeout`, `opentimeout`, `reconnect`, `transport`, `listen`. No seeking or end; a drop is
+  reconnected (logged) for up to `reconnect` seconds, with ids and times continuing. See "Network streams" in
+  `CaptureDevices.md`.
+- `Frame::arrivalTime()` and `TimedImage::arrival`: when a network stream's frame arrived (system clock). Frames'
+  producers can set them, and restamp id and time, with `setArrivalTime()` and `setTiming()`.
+- `FfmpegMediaWriter` option `format` (an FFmpeg muxer name), for writing to network URLs.
+- `LatestFrameReader(source, cancel)`: a cancel function, called on destruction to end a blocked read.
 - Native macOS camera capture (`AVFoundationCapture`), used by `camera://` on macOS: the camera's own 4:2:0
   frames, any rate inside its ranges (the camera really runs at 15 fps, so it can expose longer), camera and mode
   listing with rate ranges (`listCaptureDevices()`, `listCaptureModes()`, `CaptureMode::frameRateRanges`).

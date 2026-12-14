@@ -9,6 +9,7 @@
 #include <map>
 #include <string>
 #include <any>
+#include <optional>
 #include "Ravl2/Video/VideoTypes.hh"
 #include "Ravl2/IO/TypeConverter.hh"
 
@@ -29,6 +30,21 @@ namespace Ravl2::Video
 
     //! Get the frame's timestamp
     [[nodiscard]] MediaTime timestamp() const { return m_timestamp; }
+
+    //! When the frame arrived, for sources that record it (network streams): microseconds since the Unix epoch on
+    //! the system clock, so it can be compared with a sender's clock and across machines. Empty otherwise.
+    [[nodiscard]] std::optional<MediaTime> arrivalTime() const { return m_arrivalTime; }
+
+    //! For a frame's producer, before the frame is handed on: its id and timestamp (e.g. to keep them increasing
+    //! across a reconnection).
+    void setTiming(StreamItemId id, MediaTime timestamp)
+    {
+      m_id = id;
+      m_timestamp = timestamp;
+    }
+
+    //! For a frame's producer, before the frame is handed on: when it arrived (see arrivalTime()).
+    void setArrivalTime(MediaTime arrival) { m_arrivalTime = arrival; }
 
     //! Check if this frame is valid
     [[nodiscard]] virtual bool isValid() const = 0;
@@ -70,6 +86,7 @@ namespace Ravl2::Video
   private:
     StreamItemId m_id = 0; //!< Unique identifier for this frame
     MediaTime m_timestamp{0}; //!< Timestamp of when this frame starts.
+    std::optional<MediaTime> m_arrivalTime; //!< When it arrived (system clock), if recorded
     StreamType mStreamType = StreamType::Unknown;
   };
 

@@ -95,6 +95,7 @@ add_executable(tests
         test_gps.cc
         test_instantiation.cc
         test_capture.cc
+        test_network_stream.cc
         test_attributes.cc
         test_pixel_convention.cc
         test_vectordocument.cc

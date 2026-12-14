@@ -188,6 +188,12 @@ namespace Ravl2::Video
       return AV_CODEC_ID_H264;
     }
 
+    //! Encoders whose time base must be the frame period (MPEG-1, -2 and -4 part 2 refuse a fine one such as 1/90000).
+    bool needsFrameRateTimeBase(AVCodecID id)
+    {
+      return id == AV_CODEC_ID_MPEG4 || id == AV_CODEC_ID_MPEG2VIDEO || id == AV_CODEC_ID_MPEG1VIDEO;
+    }
+
     const AVCodec *findVideoEncoder(const AVOutputFormat *format, const char *path,
                                     const nlohmann::json &options, std::string &codecName, bool &hardware)
     {
@@ -498,9 +504,7 @@ namespace Ravl2::Video
       impl.videoCodec->width = width;
       impl.videoCodec->height = height;
       impl.videoCodec->framerate = av_d2q(impl.fps, 100000);
-      impl.videoCodec->time_base = impl.videoEncoder->id == AV_CODEC_ID_MPEG4
-                                     ? av_inv_q(impl.videoCodec->framerate)
-                                     : kVideoTimeBase;
+      impl.videoCodec->time_base = needsFrameRateTimeBase(impl.videoEncoder->id) ? av_inv_q(impl.videoCodec->framerate) : kVideoTimeBase;
       impl.videoCodec->gop_size = impl.gopSize > 0 ? impl.gopSize : static_cast<int>(std::round(impl.fps * 2.0));
       impl.videoCodec->bit_rate = impl.videoBitrate;
       const AVPixelFormat requested = av_get_pix_fmt(impl.pixelFormatName.c_str());
@@ -570,9 +574,7 @@ namespace Ravl2::Video
         impl.videoCodec->width = width;
         impl.videoCodec->height = height;
         impl.videoCodec->framerate = av_d2q(impl.fps, 100000);
-        impl.videoCodec->time_base = impl.videoEncoder->id == AV_CODEC_ID_MPEG4
-                                       ? av_inv_q(impl.videoCodec->framerate)
-                                       : kVideoTimeBase;
+        impl.videoCodec->time_base = needsFrameRateTimeBase(impl.videoEncoder->id) ? av_inv_q(impl.videoCodec->framerate) : kVideoTimeBase;
         impl.videoCodec->gop_size = impl.gopSize > 0 ? impl.gopSize : static_cast<int>(std::round(impl.fps * 2.0));
         impl.videoCodec->bit_rate = impl.videoBitrate;
         impl.videoCodec->pix_fmt = isPixelFormatSupported(impl.videoEncoder, impl.videoCodec.get(), requested)
@@ -934,7 +936,10 @@ namespace Ravl2::Video
       return VideoResult<std::shared_ptr<FfmpegMediaWriter>>(VideoErrorCode::InvalidArgument);
     }
 
-    int result = avformat_alloc_output_context2(&impl->format, nullptr, nullptr, path.c_str());
+    // The container format: "format" (an FFmpeg muxer name, e.g. mpegts, rtsp, flv), needed for network URLs,
+    // else guessed from the path's extension.
+    const std::string formatName = impl->options.value("format", std::string());
+    int result = avformat_alloc_output_context2(&impl->format, nullptr, formatName.empty() ? nullptr : formatName.c_str(), path.c_str());
     if(result < 0 || !impl->format) {
       SPDLOG_ERROR("FFmpeg could not select an output format for '{}': {}", path, ffmpegError(result));
       return VideoResult<std::shared_ptr<FfmpegMediaWriter>>(VideoErrorCode::UnsupportedFormat);

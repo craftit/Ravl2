@@ -60,6 +60,7 @@ if(WITH_FFMPEG)
         FfmpegMediaContainer.cc FfmpegMediaContainer.hh
         FfmpegMultiStreamIterator.cc FfmpegMultiStreamIterator.hh
         FfmpegMediaWriter.cc FfmpegMediaWriter.hh
+        NetworkStream.cc NetworkStream.hh
     )
 endif()
 

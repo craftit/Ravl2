@@ -22,6 +22,7 @@
 #include "Ravl2/Video/FfmpegMediaWriter.hh"
 #include "Ravl2/Video/CaptureDevice.hh"
 #include "Ravl2/Video/LatestFrameReader.hh"
+#include "Ravl2/Video/NetworkStream.hh"
 #include "Ravl2/Video/TimedImage.hh"
 #include "Ravl2/IO/Attributes.hh"
 #include "Ravl2/Video/V4L2Controls.hh"
@@ -142,33 +143,6 @@ namespace Ravl2::Video
       return StreamInputPlan{stream, {}, 1.0f};
     }
 
-    // Helper: Build a StreamInputPlan for a concrete underlying frame image type.
-    // Mirroring the OpenCV loader pattern we attempt the exact underlying type first,
-    // then optionally attach a conversion chain to the requested target.
-    template <typename ImageT>
-    std::optional<StreamInputPlan> makePlanForType(const ProbeInputContext &ctx,
-                                                   const std::shared_ptr<MediaContainer> &/*container*/, // reserved for future use
-                                                   const std::shared_ptr<StreamIterator> &iterator,
-                                                   bool latestOnly)
-    {
-      if (iterator->dataType() != typeid(ImageT)) {
-        return std::nullopt; // Not this underlying type.
-      }
-      SPDLOG_DEBUG("Got type match {} ",Ravl2::typeName(typeid(ImageT)));
-
-      // The source of frames, made only once the plan is certain (latest mode starts a thread).
-      auto makeNextFrame = [&iterator, latestOnly]() -> detail::PositionedFrameSourceT {
-        if (latestOnly) {
-          // Live capture: a background thread keeps only the newest frame, so a slow reader gets the latest
-          // image rather than a backlog. The reader (and its thread) lives as long as the stream.
-          auto reader = std::make_shared<LatestFrameReader>(iterator);
-          return [reader](std::streampos &) { return reader->next(); };
-        }
-        return positionedFrameSource(iterator);
-      };
-      return makePlanFromSource<ImageT>(ctx, makeNextFrame);
-    }
-
     // ---- Audio: AudioChunk<T> through RavlIO ----
 
     bool isAudioChunkType(const std::type_info &type)
@@ -249,45 +223,66 @@ namespace Ravl2::Video
       return std::nullopt;
     }
 
+    // A plan for frames of 'type' (every type the FFmpeg iterator can deliver; see planVideo() in
+    // FfmpegMultiStreamIterator.cc) from 'makeNextFrame()'. Planar YCbCr comes in the source's family.
+    std::optional<StreamInputPlan> buildVideoPlanFromSource(const ProbeInputContext &ctx, const std::type_info &type,
+                                                            const std::function<detail::PositionedFrameSourceT()> &makeNextFrame)
+    {
+      std::optional<StreamInputPlan> plan;
+      bool known = false;
+      auto tryType = [&]<typename ImageT>() {
+        if (!known && type == typeid(ImageT)) {
+          known = true;
+          plan = makePlanFromSource<ImageT>(ctx, makeNextFrame);
+        }
+      };
+      tryType.template operator()<YUV420Image<uint8_t>>();
+      tryType.template operator()<YCbCr420Image<uint8_t, YCbCrFamily::BT709>>();
+      tryType.template operator()<YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited>>();
+      tryType.template operator()<YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>>();
+      tryType.template operator()<YUV420Image<uint16_t>>();
+      tryType.template operator()<YCbCr420Image<uint16_t, YCbCrFamily::BT709>>();
+      tryType.template operator()<YCbCr420Image<uint16_t, YCbCrFamily::BT601Limited>>();
+      tryType.template operator()<YCbCr420Image<uint16_t, YCbCrFamily::BT709Limited>>();
+      tryType.template operator()<YUV422Image<uint8_t>>();
+      tryType.template operator()<YCbCr422Image<uint8_t, YCbCrFamily::BT709>>();
+      tryType.template operator()<YCbCr422Image<uint8_t, YCbCrFamily::BT601Limited>>();
+      tryType.template operator()<YCbCr422Image<uint8_t, YCbCrFamily::BT709Limited>>();
+      tryType.template operator()<YUV444Image<uint8_t>>();
+      tryType.template operator()<YCbCr444Image<uint8_t, YCbCrFamily::BT709>>();
+      tryType.template operator()<YCbCr444Image<uint8_t, YCbCrFamily::BT601Limited>>();
+      tryType.template operator()<YCbCr444Image<uint8_t, YCbCrFamily::BT709Limited>>();
+      tryType.template operator()<Array<PixelRGB8,2>>();
+      tryType.template operator()<Array<PixelRGBA8,2>>();
+      tryType.template operator()<Array<PixelYUYV8,2>>();
+      tryType.template operator()<Array<PixelUYVY8,2>>();
+      tryType.template operator()<Array<PixelI8,2>>();
+      tryType.template operator()<Array<uint16_t,2>>();
+      if (!known && ctx.mVerbose)
+        SPDLOG_WARN("FFmpeg: Unhandled base frame type '{}'", typeName(type));
+      return plan;
+    }
+
     // Try a list of known planar / packed image representations.
     std::optional<StreamInputPlan> buildFfmpegVideoPlan(const ProbeInputContext &ctx,
-                                                        const std::shared_ptr<MediaContainer> &container,
+                                                        const std::shared_ptr<MediaContainer> &/*container*/,
                                                         const std::shared_ptr<StreamIterator> &iterator,
                                                         bool latestOnly = false)
     {
       if(ctx.mVerbose) {
         SPDLOG_INFO("FFmpeg: Building video plan for iterator type {} ",Ravl2::typeName(iterator->dataType()));
       }
-      // Every type the FFmpeg iterator can deliver (see planVideo() in FfmpegMultiStreamIterator.cc).
-      // Planar YCbCr comes in the file's family (matrix and range).
-      if (auto p = makePlanForType<YUV420Image<uint8_t>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<YCbCr420Image<uint8_t, YCbCrFamily::BT709>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<YCbCr420Image<uint8_t, YCbCrFamily::BT601Limited>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<YCbCr420Image<uint8_t, YCbCrFamily::BT709Limited>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<YUV420Image<uint16_t>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<YCbCr420Image<uint16_t, YCbCrFamily::BT709>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<YCbCr420Image<uint16_t, YCbCrFamily::BT601Limited>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<YCbCr420Image<uint16_t, YCbCrFamily::BT709Limited>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<YUV422Image<uint8_t>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<YCbCr422Image<uint8_t, YCbCrFamily::BT709>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<YCbCr422Image<uint8_t, YCbCrFamily::BT601Limited>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<YCbCr422Image<uint8_t, YCbCrFamily::BT709Limited>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<YUV444Image<uint8_t>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<YCbCr444Image<uint8_t, YCbCrFamily::BT709>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<YCbCr444Image<uint8_t, YCbCrFamily::BT601Limited>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<YCbCr444Image<uint8_t, YCbCrFamily::BT709Limited>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<Array<PixelRGB8,2>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<Array<PixelRGBA8,2>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<Array<PixelYUYV8,2>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<Array<PixelUYVY8,2>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<Array<PixelI8,2>>(ctx, container, iterator, latestOnly)) return p;
-      if (auto p = makePlanForType<Array<uint16_t,2>>(ctx, container, iterator, latestOnly)) return p;
-
-      // Fallback: not a type we currently adapt explicitly.
-      if(ctx.mVerbose) {
-        SPDLOG_WARN("FFmpeg: Unhandled base frame type '{}'", typeName(iterator->dataType()));
-      }
-      return std::nullopt;
+      // The source of frames, made only once the plan is certain (latest mode starts a thread).
+      auto makeNextFrame = [&iterator, latestOnly]() -> detail::PositionedFrameSourceT {
+        if (latestOnly) {
+          // Live capture: a background thread keeps only the newest frame, so a slow reader gets the latest
+          // image rather than a backlog. The reader (and its thread) lives as long as the stream.
+          auto reader = std::make_shared<LatestFrameReader>(iterator);
+          return [reader](std::streampos &) { return reader->next(); };
+        }
+        return positionedFrameSource(iterator);
+      };
+      return buildVideoPlanFromSource(ctx, iterator->dataType(), makeNextFrame);
     }
 
     // Register FFmpeg-based video input loader (similar style to OpenCV/ImageIO.cc video handlers).
@@ -395,6 +390,16 @@ namespace Ravl2::Video
     ));
 
 
+    //! True if a reader of 'target' wants colour pixels (RGB, BGR, with or without alpha, or timestamped ones), so
+    //! a live source should deliver RGB where that's cheaper than its own format.
+    bool readerWantsRgb(const std::type_info &target)
+    {
+      const auto *timed = findTimedImageType(target);
+      const std::type_index image = timed != nullptr ? std::type_index(*timed->image) : std::type_index(target);
+      return image == typeid(Array<PixelRGB8, 2>) || image == typeid(Array<PixelBGR8, 2>) || image == typeid(Array<PixelRGBA8, 2>)
+             || image == typeid(Array<PixelBGRA8, 2>);
+    }
+
         // Live capture: camera://<device>[?size=WxH&fps=N&format=NAME&latest=1]; see CaptureDevices.md.
     // Priority 0, above OpenCV's camera handler (-1), so device paths, indices and options all come here first;
     // OpenCV remains the fallback for a bare index when FFmpeg can't open the device.
@@ -420,12 +425,7 @@ namespace Ravl2::Video
           request.device.pixelFormat = "z16";
         // A reader wanting colour pixels (RGB, BGR, with or without alpha, or timestamped ones): MJPEG is decoded
         // straight to RGB, and macOS cameras hand over BGRA, which is cheaper than converting their 4:2:0.
-        {
-          const auto *timed = findTimedImageType(ctx.mTargetType);
-          const std::type_index image = timed != nullptr ? std::type_index(*timed->image) : std::type_index(ctx.mTargetType);
-          request.device.preferRgb = image == typeid(Array<PixelRGB8, 2>) || image == typeid(Array<PixelBGR8, 2>)
-                                     || image == typeid(Array<PixelRGBA8, 2>) || image == typeid(Array<PixelBGRA8, 2>);
-        }
+        request.device.preferRgb = readerWantsRgb(ctx.mTargetType);
         const DeviceParameters &params = request.device;
         const bool requested = params.width > 0 || params.frameRate > 0 || !params.pixelFormat.empty();
 
@@ -583,6 +583,46 @@ namespace Ravl2::Video
         return plan;
       }
     ));
+
+    // Live network streams: rtsp://, rtsps://, srt://, udp://, rtp://, rtmp://, rtmps://, with RAVL2's options after
+    // '#' (see parseNetworkStreamUrl() and "Network streams" in CaptureDevices.md). Read as a camera is: no seeking,
+    // no end but a failure, reconnecting when the stream drops.
+    std::optional<StreamInputPlan> probeNetworkStream(const ProbeInputContext &ctx)
+    {
+      NetworkStreamRequest request = parseNetworkStreamUrl(ctx.mUrl);// throws std::invalid_argument for bad options
+      request.stream.preferRgb = readerWantsRgb(ctx.mTargetType);
+      if (ctx.mVerbose)
+        SPDLOG_INFO("FFmpeg: opening network stream '{}'", ctx.mUrl.substr(0, ctx.mUrl.find('#')));
+      auto reader = std::make_shared<NetworkStreamReader>(request);// throws std::runtime_error if it can't open
+      const bool latest = request.latestOnly;
+      auto makeNextFrame = [reader, latest]() -> detail::PositionedFrameSourceT {
+        if (!latest)
+          return [reader](std::streampos &) { return reader->next(); };
+        // The reader thread may be waiting on the network: destroying the stream cancels the read.
+        auto newest = std::make_shared<LatestFrameReader>(LatestFrameReader::FrameSourceT([reader]() { return reader->next(); }),
+                                                          [reader]() { reader->cancel(); });
+        return [newest](std::streampos &) { return newest->next(); };
+      };
+      auto plan = buildVideoPlanFromSource(ctx, reader->dataType(), makeNextFrame);
+      if (!plan)
+        throw std::invalid_argument(fmt::format("Network stream '{}' gives {}, which doesn't convert to {}", reader->name(),
+                                                typeName(reader->dataType()), typeName(ctx.mTargetType)));
+      const auto &properties = reader->videoProperties();
+      auto attributes = std::make_shared<AttributeSet>();
+      attributes->add("width", {{"type", "integer"}, {"readOnly", true}, {"default", properties.width}});
+      attributes->add("height", {{"type", "integer"}, {"readOnly", true}, {"default", properties.height}});
+      attributes->add("frame_rate", {{"type", "number"}, {"readOnly", true}, {"default", properties.frameRate}, {"x-unit", "Hz"}});
+      attributes->add("pixel_format", {{"type", "string"}, {"readOnly", true}, {"default", properties.pixelFormat}});
+      attributes->add("url", {{"type", "string"}, {"readOnly", true}, {"default", reader->name()}});
+      plan->mStream->setAttributes(attributes);
+      return plan;
+    }
+
+    [[maybe_unused]] bool g_regFfmpegNetwork = [] {
+      for (const char *protocol : {"rtsp", "rtsps", "srt", "udp", "rtp", "rtmp", "rtmps"})
+        inputFormatMap().add(std::make_shared<InputFormatCall>("FFmpegNetwork", "", protocol, 0, probeNetworkStream));
+      return true;
+    }();
 
 #if defined(HAVE_FFMPEG)
     template <typename ObjectT, typename WriteFn>

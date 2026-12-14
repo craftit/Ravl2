@@ -3,6 +3,8 @@
 //
 
 #pragma once
+#include <atomic>
+#include <memory>
 
 #include <cstdint>
 #include <string>
@@ -115,6 +117,19 @@ namespace Ravl2::Video
     int bufferCount = 4; //!< Number of capture buffers
     float readTimeout = 5.0f; //!< Seconds to wait for a frame before reporting the device stalled (0 = forever)
     bool preferRgb = false; //!< The reader wants RGB: MJPEG is decoded straight to it, macOS cameras deliver it
+  };
+
+  //! Parameters for reading a live network stream (FfmpegMediaContainer::openNetworkStream()).
+  struct NetworkStreamParameters
+  {
+    std::string url;           //!< As FFmpeg takes it: rtsp://, rtsps://, srt://, udp://, rtp://, rtmp://, rtmps://
+    float openTimeout = 10.0f; //!< Seconds to connect (or, listening, for a sender) and identify the stream; 0: forever
+    float readTimeout = 5.0f;  //!< Seconds without a frame before a read fails; 0: forever
+    std::string transport;     //!< RTSP: "tcp" (default: no frames smeared by lost packets) or "udp"
+    bool listen = false;       //!< RTSP, RTMP: wait for a sender to connect, rather than connect to a server
+    bool preferRgb = false;    //!< As DeviceParameters::preferRgb
+    //! Set (from any thread) to end opening and reads at once; may be null.
+    std::shared_ptr<const std::atomic<bool>> cancel;
   };
 
   //! Seeking behavior flags

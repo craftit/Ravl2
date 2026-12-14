@@ -161,6 +161,8 @@ A recording can describe itself, so it says what it is without its sidecar:
 - `attachments` (Matroska only): files stored in the container, e.g.
   `[{"name": "sidecar.json", "mimeType": "application/json", "data": "<the JSON>"}]`.
 - `muxerOptions`: options for FFmpeg's muxer (`avformat_write_header`), e.g. `{"movflags": "+faststart"}`.
+- `format`: the container, as an FFmpeg muxer name (e.g. `mpegts`, `rtsp`, `flv`), for writing to a network URL
+  (`udp://`, `rtsp://`, `srt://`, `rtmp://`); otherwise it's chosen from the file's extension.
 
 MP4 stores tags other than the standard ones (title, comment, creation_time, ...) only with
 `movflags=use_metadata_tags`, which the writer adds whenever tags are given; a tag of a few kB (a whole sidecar)

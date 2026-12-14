@@ -1,6 +1,7 @@
 # Capture devices
 
-How to read live cameras through RavlIO, what you get, and where capture is heading.
+How to read live cameras and network streams (RTSP, SRT, UDP, RTMP: see "Network streams") through RavlIO, what
+you get, and where capture is heading.
 
 ```cpp
 auto camera = Ravl2::openInputStream<Ravl2::Array<Ravl2::PixelRGB8, 2>>(
@@ -348,6 +349,51 @@ seconds before the driver starts dropping frames.
 frame newer than the last one returned, and the frames in between are dropped. This is what a live recogniser
 wants: low latency rather than every frame. The same behaviour is available through the Video API as
 `Ravl2::Video::LatestFrameReader`, which also counts the frames it dropped.
+
+## Network streams
+
+Live video over the network is read the same way: `rtsp://`, `rtsps://`, `srt://`, `udp://` and `rtp://`
+(MPEG-TS), `rtmp://` and `rtmps://` URLs go to FFmpeg (`NetworkStream.hh`), with RAVL2's options after `#`. The
+fragment isn't sent to the server, so the options can't clash with the protocol's own query options (SRT's and
+UDP's `timeout`, say).
+
+```cpp
+// A GoPro pushing RTMP to MediaMTX on the LAN, re-served as RTSP:
+auto camera = Ravl2::openInputStream<Ravl2::Video::TimedImage<Ravl2::Array<Ravl2::PixelRGB8, 2>>>(
+    "rtsp://hub.local:8554/gopro#latest=1&reconnect=60");
+auto frame = camera.get();
+// frame.timestamp: the stream's own time; frame.arrival: when it arrived (system clock, microseconds since 1970)
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `latest=0\|1` | 0 | Keep only the newest frame, as for cameras (see Buffering) |
+| `timeout=S` | 5 | Seconds without a frame before the stream counts as dropped (0: wait forever) |
+| `opentimeout=S` | 10 | Seconds to connect (or, listening, for a sender) and identify the stream (0: forever) |
+| `reconnect=S` | 30 | After a drop, keep trying to reconnect this long (0: end the stream; -1: forever) |
+| `transport=tcp\|udp` | tcp | RTSP only. TCP doesn't smear frames when WiFi loses packets |
+| `listen=0\|1` | 0 | RTSP and RTMP: wait for a sender to connect rather than connect to a server. For SRT use its own `?mode=listener`; `udp://@:PORT` always listens |
+
+They behave as a live source:
+- **No file assumptions.** No seeking, no duration, no end: a stream that stops sending is a drop, not the end.
+- **Reconnecting.** A drop (the connection closes, or `timeout` passes without a frame) is logged as a warning and
+  the stream is reopened, once a second, until it comes back (logged) or `reconnect` seconds pass (an error;
+  the stream then ends). Frame ids keep counting up, and times keep increasing: after a reconnection they continue
+  from the last frame's by the time that passed, as the new connection's own times start afresh.
+- **Times.** Each frame has the stream's own presentation time (`Frame::timestamp()`, `TimedImage::timestamp`,
+  microseconds; for RTSP from the RTP timestamps) and its arrival time (`Frame::arrivalTime()`,
+  `TimedImage::arrival`): the system clock when it was decoded, so with clocks in step (NTP) it can be compared
+  with a sender's clock or another machine's. Camera frames have no arrival time.
+- **Low delay.** Packets are delivered as they come (no read-ahead), and decoders output each frame as soon as
+  they can. Opening takes about a second while FFmpeg identifies the stream (it needs a keyframe).
+- **Stopping.** Destroying the stream, or `NetworkStreamReader::cancel()`, ends a waiting read at once.
+- A reader wanting RGB gets it as for cameras (`preferRgb`): MJPEG decoded with libjpeg, others converted.
+
+`NetworkStreamReader` gives the same without RavlIO, with `reconnections()`. `FfmpegMediaWriter` can send a stream
+for testing (`format` option, e.g. `{"format": "mpegts", "codec": "mpeg2video"}` to `udp://127.0.0.1:5000`).
+The tests (`test_network_stream.cc`) send over loopback: MPEG-TS over UDP, a drop and reconnection, cancelling,
+and an RTSP sender pushing to a listening reader. Pulling from an RTSP server (MediaMTX) needs a server and isn't
+tested here.
 
 ## Design notes for future work
 

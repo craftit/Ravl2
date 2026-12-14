@@ -34,9 +34,17 @@ namespace Ravl2::Video
         mThread([this](const std::stop_token &stop) { run(stop); })
   {}
 
+  LatestFrameReader::LatestFrameReader(FrameSourceT source, std::function<void()> cancel)
+      : mSource(std::move(source)),
+        mCancel(std::move(cancel)),
+        mThread([this](const std::stop_token &stop) { run(stop); })
+  {}
+
   LatestFrameReader::~LatestFrameReader()
   {
     mThread.request_stop();
+    if(mCancel)
+      mCancel();
     mChanged.notify_all();
     // ~jthread joins.
   }

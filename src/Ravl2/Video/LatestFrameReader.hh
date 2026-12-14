@@ -41,8 +41,12 @@ namespace Ravl2::Video
     //! Start reading from any frame source (e.g. a native capture device).
     explicit LatestFrameReader(FrameSourceT source);
 
+    //! Start reading from a frame source whose reads can block for long (a network stream): 'cancel' is called,
+    //! from the destroying thread, to make the source's current read return.
+    LatestFrameReader(FrameSourceT source, std::function<void()> cancel);
+
     //! Stops the background thread. It may wait for the iterator's current read (at most one frame period for
-    //! a live device).
+    //! a live device; a source given a cancel function is told to stop it).
     ~LatestFrameReader();
 
     LatestFrameReader(const LatestFrameReader &) = delete;
@@ -62,6 +66,7 @@ namespace Ravl2::Video
     void run(const std::stop_token &stop);
 
     FrameSourceT mSource;
+    std::function<void()> mCancel;//!< Ends a blocked read of mSource (may be empty)
     mutable std::mutex mMutex;
     std::condition_variable_any mChanged;
     std::shared_ptr<Frame> mNewest;//!< Unread frame, if any.

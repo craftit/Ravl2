@@ -32,6 +32,7 @@ namespace Ravl2::Video
     ImageT image;
     MediaTime timestamp {0};//!< Presentation or capture time
     StreamItemId id {};     //!< The frame's id in its stream
+    std::optional<MediaTime> arrival;//!< When it arrived, for network streams (Frame::arrivalTime())
   };
 
   namespace detail
@@ -72,7 +73,7 @@ namespace Ravl2::Video
                                     std::any image = frame->frameData();
                                     if(convertImage)
                                       image = convertImage(std::move(image));
-                                    return TimedImage<ImageT> {std::any_cast<ImageT>(std::move(image)), frame->timestamp(), frame->id()};
+                                    return TimedImage<ImageT> {std::any_cast<ImageT>(std::move(image)), frame->timestamp(), frame->id(), frame->arrivalTime()};
                                   }));
                               }});
   }

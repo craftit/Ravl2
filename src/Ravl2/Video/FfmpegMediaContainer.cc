@@ -262,6 +262,192 @@ namespace Ravl2::Video
     return openDeviceAsGiven(params);
   }
 
+  namespace
+  {
+    //! The URL without "user:password@", for logs and metadata.
+    std::string withoutCredentials(const std::string &url)
+    {
+      const auto scheme = url.find("://");
+      if (scheme == std::string::npos)
+        return url;
+      const auto hostStart = scheme + 3;
+      const auto at = url.find('@', hostStart);
+      const auto slash = url.find('/', hostStart);
+      if (at == std::string::npos || (slash != std::string::npos && at > slash))
+        return url;
+      return url.substr(0, hostStart) + url.substr(at + 1);
+    }
+
+    std::string ffmpegErrorString(int error)
+    {
+      char text[AV_ERROR_MAX_STRING_SIZE] = {};
+      av_strerror(error, text, sizeof(text));
+      return text;
+    }
+
+    int64_t steadyNanoseconds()
+    {
+      return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
+    int64_t deadlineAfter(float seconds)
+    {
+      return seconds > 0 ? steadyNanoseconds() + int64_t(double(seconds) * 1e9) : 0;
+    }
+  }// namespace
+
+  VideoResult<std::shared_ptr<MediaContainer>> FfmpegMediaContainer::openNetworkStream(const NetworkStreamParameters &params)
+  {
+    auto container = std::make_shared<FfmpegMediaContainer>();
+    const std::string shown = withoutCredentials(params.url);
+    const auto schemeEnd = params.url.find("://");
+    std::string scheme = schemeEnd == std::string::npos ? std::string() : params.url.substr(0, schemeEnd);
+    std::transform(scheme.begin(), scheme.end(), scheme.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+
+    AVDictionary *options = nullptr;
+    if (scheme == "rtsp" || scheme == "rtsps")
+    {
+      av_dict_set(&options, "rtsp_transport", params.transport.empty() ? "tcp" : params.transport.c_str(), 0);
+      if (params.listen)
+        av_dict_set(&options, "rtsp_flags", "listen", 0);
+    }
+    else if (!params.transport.empty())
+    {
+      SPDLOG_ERROR("Network stream '{}': transport is for RTSP only", shown);
+      return VideoResult<std::shared_ptr<MediaContainer>>(VideoErrorCode::InvalidArgument);
+    }
+    if ((scheme == "rtmp" || scheme == "rtmps") && params.listen)
+      av_dict_set(&options, "listen", "1", 0);
+    else if (params.listen && scheme != "rtsp" && scheme != "rtsps")
+    {
+      SPDLOG_ERROR("Network stream '{}': listen is for RTSP and RTMP (SRT: mode=listener; UDP: udp://@:port)", shown);
+      av_dict_free(&options);
+      return VideoResult<std::shared_ptr<MediaContainer>>(VideoErrorCode::InvalidArgument);
+    }
+    if (scheme == "udp")
+      av_dict_set(&options, "overrun_nonfatal", "1", 0);// a slow reader loses packets rather than the stream
+    // Packets as they come, not held back while the stream is identified.
+    av_dict_set(&options, "fflags", "nobuffer", 0);
+
+    // FFmpeg's blocking calls check this; opening is bounded by the open timeout, reads by armReadDeadline().
+    container->m_interrupt = std::make_unique<Interrupt>();
+    container->m_interrupt->external = params.cancel;
+    container->m_interrupt->deadline = deadlineAfter(params.openTimeout);
+    AVFormatContext *formatContext = avformat_alloc_context();
+    if (formatContext == nullptr)
+    {
+      av_dict_free(&options);
+      return VideoResult<std::shared_ptr<MediaContainer>>(VideoErrorCode::MemoryError);
+    }
+    formatContext->interrupt_callback.callback = [](void *opaque) -> int {
+      const auto *interrupt = static_cast<const Interrupt *>(opaque);
+      if (interrupt->cancelled || (interrupt->external && *interrupt->external))
+        return 1;
+      const int64_t deadline = interrupt->deadline;
+      return deadline != 0 && steadyNanoseconds() > deadline ? 1 : 0;
+    };
+    formatContext->interrupt_callback.opaque = container->m_interrupt.get();
+
+    int result = avformat_open_input(&formatContext, params.url.c_str(), nullptr, &options);
+    av_dict_free(&options);
+    if (result < 0)
+    {
+      // avformat_open_input() frees the context on failure.
+      if (result == AVERROR_EXIT)
+        SPDLOG_WARN("Network stream '{}': {} within {} s", shown, params.listen ? "no sender connected" : "couldn't connect", params.openTimeout);
+      else
+        SPDLOG_WARN("Network stream '{}': can't open: {}", shown, ffmpegErrorString(result));
+      return VideoResult<std::shared_ptr<MediaContainer>>(result == AVERROR_EXIT ? VideoErrorCode::ResourceUnavailable : convertFfmpegError(result));
+    }
+    container->m_formatContext = formatContext;
+    result = avformat_find_stream_info(formatContext, nullptr);
+    if (result < 0)
+    {
+      SPDLOG_WARN("Network stream '{}': {}", shown,
+                  result == AVERROR_EXIT ? fmt::format("couldn't identify the stream within {} s", params.openTimeout) : ffmpegErrorString(result));
+      container->close();
+      return VideoResult<std::shared_ptr<MediaContainer>>(result == AVERROR_EXIT ? VideoErrorCode::ResourceUnavailable : convertFfmpegError(result));
+    }
+    container->m_interrupt->deadline = 0;// reads arm their own
+
+    container->openLiveDecoders(false);
+    container->extractMetadata();
+    container->m_isLiveDevice = true;
+    container->m_jpegToRgb = params.preferRgb && haveJpegToRgb();
+    container->m_preferRgb = params.preferRgb;
+    container->m_readTimeout = params.readTimeout;
+    container->m_metadata["stream.url"] = shown;
+    container->m_metadata["stream.protocol"] = scheme;
+    return VideoResult<std::shared_ptr<MediaContainer>>(std::static_pointer_cast<MediaContainer>(container));
+  }
+
+  void FfmpegMediaContainer::armReadDeadline()
+  {
+    if (m_interrupt)
+      m_interrupt->deadline = deadlineAfter(m_readTimeout);
+  }
+
+  void FfmpegMediaContainer::cancelReads()
+  {
+    if (m_interrupt)
+      m_interrupt->cancelled = true;
+  }
+
+  void FfmpegMediaContainer::openLiveDecoders(bool lowDelay)
+  {
+    // Initialise codec contexts for each stream
+    m_codecContexts.resize(m_formatContext->nb_streams, nullptr);
+    m_streamTypes.resize(m_formatContext->nb_streams, StreamType::Unknown);
+
+    for (unsigned int i = 0; i < m_formatContext->nb_streams; ++i)
+    {
+      AVStream* stream = m_formatContext->streams[i];
+
+      // Always map the stream type first (even if there's no codec)
+      m_streamTypes[i] = mapFfmpegStreamType(stream->codecpar->codec_type);
+
+      // Find the decoder for this stream
+      const AVCodec* codec = avcodec_find_decoder(stream->codecpar->codec_id);
+      if (!codec)
+      {
+        // No codec available - this is normal for DATA streams
+        continue;
+      }
+
+      // Create a new codec context
+      AVCodecContext* codecContext = avcodec_alloc_context3(codec);
+      if (!codecContext)
+      {
+        continue;
+      }
+
+      // Copy the codec parameters to the codec context
+      if (avcodec_parameters_to_context(codecContext, stream->codecpar) < 0)
+      {
+        avcodec_free_context(&codecContext);
+        continue;
+      }
+
+      // Capture devices: output each frame as soon as it's decoded (they send no B-frames, which this would put out
+      // of order). Network streams may have B-frames (OBS's x264 does); decoders still give frames without delay
+      // when there are none.
+      if (lowDelay)
+        codecContext->flags |= AV_CODEC_FLAG_LOW_DELAY;
+      if (avcodec_open2(codecContext, codec, nullptr) < 0)
+      {
+        avcodec_free_context(&codecContext);
+        continue;
+      }
+
+      // The decoder's frame durations and times are in the stream's time base (hardware decoders such as h264_cuvid
+      // gave durations about 8x too long without it).
+      codecContext->pkt_timebase = stream->time_base;
+
+      // Store the codec context
+      m_codecContexts[i] = codecContext;
+    }
+  }
+
   VideoResult<std::shared_ptr<MediaContainer>> FfmpegMediaContainer::openDeviceAsGiven(const DeviceParameters& params)
   {
     SPDLOG_DEBUG("openDevice called");
@@ -502,55 +688,7 @@ namespace Ravl2::Video
       break;
     }
 
-    // Initialise codec contexts for each stream
-    container->m_codecContexts.resize(formatContext->nb_streams, nullptr);
-    container->m_streamTypes.resize(formatContext->nb_streams, StreamType::Unknown);
-
-    for (unsigned int i = 0; i < formatContext->nb_streams; ++i)
-    {
-      AVStream* stream = formatContext->streams[i];
-
-      // Always map the stream type first (even if there's no codec)
-      container->m_streamTypes[i] = mapFfmpegStreamType(stream->codecpar->codec_type);
-
-      // Find the decoder for this stream
-      const AVCodec* codec = avcodec_find_decoder(stream->codecpar->codec_id);
-      if (!codec)
-      {
-        // No codec available - this is normal for DATA streams
-        continue;
-      }
-
-      // Create a new codec context
-      AVCodecContext* codecContext = avcodec_alloc_context3(codec);
-      if (!codecContext)
-      {
-        continue;
-      }
-
-      // Copy the codec parameters to the codec context
-      if (avcodec_parameters_to_context(codecContext, stream->codecpar) < 0)
-      {
-        avcodec_free_context(&codecContext);
-        continue;
-      }
-
-      // Open the codec
-      // Live capture: output each frame as soon as it's decoded.
-      codecContext->flags |= AV_CODEC_FLAG_LOW_DELAY;
-      if (avcodec_open2(codecContext, codec, nullptr) < 0)
-      {
-        avcodec_free_context(&codecContext);
-        continue;
-      }
-
-      // The decoder's frame durations and times are in the stream's time base (hardware decoders such as h264_cuvid
-      // gave durations about 8x too long without it).
-      codecContext->pkt_timebase = stream->time_base;
-
-      // Store the codec context
-      container->m_codecContexts[i] = codecContext;
-    }
+    container->openLiveDecoders(true);
 
     // Extract metadata from the format context
     container->extractMetadata();
@@ -1234,6 +1372,10 @@ namespace Ravl2::Video
       case AVERROR_PROTOCOL_NOT_FOUND:
         return VideoErrorCode::UnsupportedFormat;
       case AVERROR_STREAM_NOT_FOUND:
+      case AVERROR_EXIT:// interrupted: a network stream's read timed out or was cancelled
+      case AVERROR(ETIMEDOUT):
+      case AVERROR(ECONNREFUSED):
+      case AVERROR(ECONNRESET):
         return VideoErrorCode::ResourceUnavailable;
       case AVERROR(EIO):
         return VideoErrorCode::CorruptedData;

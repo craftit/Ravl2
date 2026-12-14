@@ -26,8 +26,9 @@ namespace Ravl2::Video
   public:
     struct Impl;
     //! Open a media file writer. Video dimensions are determined from the first frame.
-    //! @param path Output file path.
-    //! @param options JSON options including fps, codec, crf, preset, pixelFormat, audio, hwAccel, timeOrigin,
+    //! @param path Output file path, or a network URL (udp://, rtsp://, srt://, rtmp://) with the "format" option.
+    //! @param options JSON options including format (FFmpeg muxer name, e.g. mpegts; else from the extension),
+    //!   fps, codec, crf, preset, pixelFormat, audio, hwAccel, timeOrigin,
     //!   metadata / videoMetadata / audioMetadata (tags), attachments (Matroska) and muxerOptions (see
     //!   Video/ReadMe.md).
     //! @return A writer on success, or a video error code.

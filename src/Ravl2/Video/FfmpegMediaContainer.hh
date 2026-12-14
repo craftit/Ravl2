@@ -77,6 +77,17 @@ namespace Ravl2::Video
     //! @return VideoResult containing the MediaContainer or an error code
     [[nodiscard]] static VideoResult<std::shared_ptr<MediaContainer>> openDevice(const DeviceParameters&params);
 
+    //! @brief Open a live network stream: RTSP, SRT, UDP or RTP (MPEG-TS), RTMP. Read like a capture device: no
+    //! read-ahead, no seeking, no end but a failure. Opening gives up after params.openTimeout and reads after
+    //! params.readTimeout (cancelReads() ends a read at once). Reconnecting after a drop is NetworkStreamReader's.
+    [[nodiscard]] static VideoResult<std::shared_ptr<MediaContainer>> openNetworkStream(const NetworkStreamParameters &params);
+
+    //! Network streams: a read (av_read_frame) now fails after the read timeout; call before each frame.
+    void armReadDeadline();
+
+    //! Network streams: end the current and any later read at once (from any thread), e.g. to stop a reader.
+    void cancelReads();
+
     //! Enumerate available capture devices
     //!
     //! Platform-specific requirements: Same as openDevice()
@@ -177,6 +188,15 @@ namespace Ravl2::Video
     bool m_deviceStalled = false; //!< A read timed out: later reads fail at once rather than wait again
     int m_deviceFd = -1;          //!< Live V4L2 devices: FFmpeg's descriptor on the device, waited on for frames (-1: unknown)
 
+    //! Network streams: when FFmpeg's blocking calls give up (its interrupt callback).
+    struct Interrupt
+    {
+      std::atomic<int64_t> deadline {0};//!< steady_clock nanoseconds; 0: none
+      std::atomic<bool> cancelled {false};
+      std::shared_ptr<const std::atomic<bool>> external;//!< NetworkStreamParameters::cancel
+    };
+    std::unique_ptr<Interrupt> m_interrupt;
+
   public:
     //! True for a container opened from a capture device (openDevice()).
     [[nodiscard]] bool isLiveDevice() const { return m_isLiveDevice; }
@@ -195,6 +215,9 @@ namespace Ravl2::Video
     [[nodiscard]] float deliverFrameRate() const { return m_deliverFrameRate; }
 
   private:
+    //! Decoders for each stream of a live source; 'lowDelay' sets AV_CODEC_FLAG_LOW_DELAY (no B-frames).
+    void openLiveDecoders(bool lowDelay);
+
     //! openDevice() with the parameters as given.
     [[nodiscard]] static VideoResult<std::shared_ptr<MediaContainer>> openDeviceAsGiven(const DeviceParameters &params);
 
