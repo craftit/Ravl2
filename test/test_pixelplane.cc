@@ -701,6 +701,11 @@ TEST_CASE("The vectorised RGB8 and BGR8 grey rows give every colour as the pixel
     }
   }
   CHECK(mismatches == 0);
+  // Its byte scaling, against the divide, for every byte.
+  int scaleMismatches = 0;
+  for(int v = 0; v < 256; ++v)
+    scaleMismatches += ColorConversion::byteOver255(uint8_t(v)) != float(v) / 255.0f;
+  CHECK(scaleMismatches == 0);
 }
 
 namespace

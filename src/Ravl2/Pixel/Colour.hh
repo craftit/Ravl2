@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include "Ravl2/Pixel/Pixel.hh"
 #include "Ravl2/Array.hh"
 #include "Ravl2/ArrayIterZip.hh"
@@ -79,10 +80,26 @@ namespace Ravl2
       return table;
     }();
 
+    //! @brief A byte as float divided by 255, exactly (byteAsFloat's values) and without a divide where FMA exists.
+    //! x * (1/255) is off in the last bit for 126 of the 256 bytes; one FMA correction step (Markstein) gives the
+    //! correctly rounded quotient for all of them (checked by the tests). Vector divides are slow on some CPUs
+    //! (Haswell: the divide version of rgbRowToGrey took 1.73 ms at 720p, against 0.67 ms without scaling).
+    [[nodiscard]] inline float byteOver255(uint8_t v)
+    {
+      const float x = float(v);
+#if defined(__FMA__) || defined(__aarch64__)
+      constexpr float reciprocal = 1.0f / 255.0f;
+      const float q = x * reciprocal;
+      return std::fma(std::fma(-q, 255.0f, x), reciprocal, q);
+#else
+      return x / 255.0f;
+#endif
+    }
+
     //! @brief A row of 8-bit RGB pixels (any channel order) to 8-bit grey, as convert<uint8_t>(pixel, Luminance).
-    //! The same float formula with each byte scaled by a divide rather than byteAsFloat (the same values), so the
-    //! loop vectorises where the compiler can split the channels: about 2-4x faster with AVX2 or NEON (slower with
-    //! SSE2 alone, so convert() uses it only there). Bit-identical: the tests check every colour.
+    //! The same float formula with each byte scaled by byteOver255() rather than byteAsFloat (the same values), so
+    //! the loop vectorises where the compiler can split the channels: about 2-4x faster with AVX2 or NEON (slower
+    //! with SSE2 alone, so convert() uses it only there). Bit-identical: the tests check every colour.
     template <typename PixelType>
       requires(sizeof(PixelType) == 3 && std::is_same_v<typename PixelType::value_type, uint8_t>
                && PixelType::template hasChannels<ImageChannel::Red, ImageChannel::Green, ImageChannel::Blue>())
@@ -94,7 +111,7 @@ namespace Ravl2
       const auto *bytes = reinterpret_cast<const uint8_t *>(in);
       for(int i = 0; i < n; ++i) {
         const uint8_t *p = bytes + 3 * i;
-        const float luma = 0.299f * (float(p[red]) / 255.0f) + 0.587f * (float(p[green]) / 255.0f) + 0.114f * (float(p[blue]) / 255.0f);
+        const float luma = 0.299f * byteOver255(p[red]) + 0.587f * byteOver255(p[green]) + 0.114f * byteOver255(p[blue]);
         out[i] = uint8_t(roundSmall(luma * 255.0f));
       }
     }
