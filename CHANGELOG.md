@@ -481,6 +481,10 @@ may have relied on or worked around: check code that uses them.
 
 ### Added
 
+- `SummedAreaTable::build(image)` builds the table in its own memory when it covers the same range and isn't
+  shared with another Array (otherwise it takes new memory, so a table still held elsewhere is never overwritten).
+  Keeping a table and rebuilding it each frame avoids the page faults of new memory (about 900 for a 720p
+  `uint32_t` table).
 - **Patch correlation without warping** (`Image/PatchCorrelation.hh`): `warpCorrelationSums(patch, image,
   transform)` gives the sums of a normalised cross-correlation (`CorrelationSums`, with `zncc()`) between a uint8
   patch and a uint8 image sampled bilinearly under a `Projection<float,2>` or `Affine<float,2>`, without making the

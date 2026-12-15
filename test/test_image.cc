@@ -356,6 +356,41 @@ namespace Ravl2
     CHECK(extended[0][0] == 5);
   }
 
+  TEST_CASE("Summed area tables rebuild in their own memory unless it is shared")
+  {
+    Array<uint8_t, 2> first(IndexRange<2>({{-3, 40}, {5, 70}}));
+    Array<uint8_t, 2> second(first.range());
+    for(int r : first.range(0))
+      for(int c : first.range(1)) {
+        first[r][c] = uint8_t((r * 7 + c * 3) % 251);
+        second[r][c] = uint8_t((r * 11 + c * 5) % 241);
+      }
+    SummedAreaTable<uint32_t> table;
+    table.build(first);
+    const uint32_t *memory = table.buffer().get();
+    table.build(second);
+    CHECK(table.buffer().get() == memory);// Same range and not shared: reused.
+    const auto expected = SummedAreaTable<uint32_t>::buildTable(second);
+    CHECK(table.range() == expected.range());
+    CHECK(table.ClipRange() == expected.ClipRange());
+    bool same = true;
+    for(int r : expected.range(0))
+      for(int c : expected.range(1))
+        same = same && table[r][c] == expected[r][c];
+    CHECK(same);
+    CHECK(table.sum(IndexRange<2>({{0, 9}, {10, 19}})) == expected.sum(IndexRange<2>({{0, 9}, {10, 19}})));
+
+    // A copy still held elsewhere keeps its values: the rebuild gets new memory.
+    const SummedAreaTable<uint32_t> held = table;
+    const uint32_t before = held[10][20];
+    table.build(first);
+    CHECK(table.buffer().get() != memory);
+    CHECK(held[10][20] == before);
+    // Another size gets new memory too.
+    table.build(clone(clip(first, IndexRange<2>({{0, 9}, {10, 29}}))));
+    CHECK(table.range() == IndexRange<2>({{-1, 10}, {9, 30}}));
+  }
+
   TEST_CASE("Summed area tables and normalised correlation")
   {
     // Sum of a 3x3 block of ones was 4: the corners above and left of the range weren't used.

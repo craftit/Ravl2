@@ -40,16 +40,32 @@ namespace Ravl2
     {}
   public:
 
-    //! Build table form an array of values.
+    //! Build table from an array of values.
     template <class InT>
     static SummedAreaTable<DataT> buildTable(const Array<InT, 2> &in)
     {
-      IndexRange<2> rng(in.range().expand(1));
-      SummedAreaTable<DataT> ret(Array<DataT, 2>(rng),in.range());
+      SummedAreaTable<DataT> ret;
+      ret.build(in);
+      return ret;
+    }
+
+    //! @brief Build the table for an array of values, in this table's memory when it can.
+    //! The memory is reused when the table already covers the same range (in.range() expanded by 1) and no other
+    //! Array shares it (copies of a RAVL2 array share memory, so a table still held elsewhere, for example by
+    //! the previous frame, gets new memory instead of being overwritten). Reusing memory saves the page faults
+    //! of new memory: a 1280x720 uint32_t table is 3.7 MB, about 900 pages.
+    //! Views (ArrayView) don't count as sharing: don't keep views of a table you rebuild.
+    template <class InT>
+    void build(const Array<InT, 2> &in)
+    {
+      const IndexRange<2> rng(in.range().expand(1));
+      if(this->range() != rng || this->buffer() == nullptr || this->buffer().use_count() != 1)
+        static_cast<Array<DataT, 2> &>(*this) = Array<DataT, 2>(rng);
+      mClipRange = in.range();
       DataT zero {};
-      DrawFrame(ret, zero, rng);// We only really need the top row and left column cleared.
+      DrawFrame(*this, zero, rng);// We only really need the top row and left column cleared.
       if(in.range().empty())
-        return ret;
+        return;
       // table(r, c) = sum of in over [min0, r] x [min1, c]; the row and column before the image are 0, and the
       // row and column after it repeat the last ones (no more area), for interpolation at the edge.
       // (Images under 2x2 used to give an empty table, and the extra column and row held running sums of the
@@ -59,8 +75,8 @@ namespace Ravl2
       const int c0 = img.min(1);
       const int n = img.range(1).size();
       for(int r = img.min(0); r <= img.max(0); ++r) {
-        DataT *out = &ret[r][c0];
-        const DataT *above = &ret[r - 1][c0];
+        DataT *out = &(*this)[r][c0];
+        const DataT *above = &(*this)[r - 1][c0];
         const auto *src = &in[r][c0];
         DataT rowSum {};
         for(int i = 0; i < n; ++i) {
@@ -71,8 +87,7 @@ namespace Ravl2
           out[i] += above[i];
         out[n] = out[n - 1];
       }
-      copy(ret[img.max(0) + 1], ret[img.max(0)]);
-      return ret;
+      copy((*this)[img.max(0) + 1], (*this)[img.max(0)]);
     }
 
     //! Calculate the sum of the pixel's in the rectangle 'range'.
