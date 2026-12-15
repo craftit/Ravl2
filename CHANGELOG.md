@@ -477,6 +477,14 @@ may have relied on or worked around: check code that uses them.
 
 ### Added
 
+- **Patch correlation without warping** (`Image/PatchCorrelation.hh`): `warpCorrelationSums(patch, image,
+  transform)` gives the sums of a normalised cross-correlation (`CorrelationSums`, with `zncc()`) between a uint8
+  patch and a uint8 image sampled bilinearly under a `Projection<float,2>` or `Affine<float,2>`, without making the
+  warped patch. The patch is laid out once (`CorrelationPatch`) and pixels are worked on 4 at a time (NEON, SSE,
+  AVX). It agrees with `warp<WarpWrapMode::Leave>` and a summing operation to 1e-4 in ZNCC, and returns
+  `std::nullopt` when the patch falls partly outside the image (use `warp()` there). On a Ryzen 7950X with
+  `-march=native`, a 19×19 patch under a homography takes about half the cycles of the warp and lambda; with SSE2
+  only, about three quarters.
 - **Live network streams:** `rtsp://`, `rtsps://`, `srt://`, `udp://`, `rtp://`, `rtmp://` and `rtmps://` URLs open
   through RavlIO as live sources (`NetworkStreamReader`, `FfmpegMediaContainer::openNetworkStream()`), with options
   after `#`: `latest`, `timeout`, `opentimeout`, `reconnect`, `transport`, `listen`. No seeking or end; a drop is

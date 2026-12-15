@@ -70,7 +70,7 @@ add_executable(tests
         test_ThreadedQueue.cc
         test_warpScale.cc
         test_optimise.cc
-        test_warpScale.cc
+        test_patchCorrelation.cc
         test_projective.cc
         test_eigen.cc
         test_planes.cc

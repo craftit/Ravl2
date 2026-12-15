@@ -20,6 +20,7 @@
 #include "Ravl2/Image/Convolve.hh"
 #include "Ravl2/Image/DrawPolygon.hh"
 #include "Ravl2/Image/EdgeSobel.hh"
+#include "Ravl2/Image/PatchCorrelation.hh"
 #include "Ravl2/Image/SummedAreaTable2.hh"
 #include "Ravl2/Image/WarpScale.hh"
 #include "Ravl2/Image/ZigZagIter.hh"
@@ -147,6 +148,41 @@ namespace Ravl2
     Array<float, 2> enlarged(IndexRange<2>({{-5, 14}, {3, 22}}));
     REQUIRE(warpScale(enlarged, img));
     CHECK(enlarged.range() == IndexRange<2>({{-5, 14}, {3, 22}}));
+  }
+
+  TEST_CASE("warpCorrelationSums gives the same sums whatever the patch and image origins")
+  {
+    // The same pixels and the same mapping between them, with both arrays indexed from zero and from elsewhere.
+    Array<uint8_t, 2> image(IndexRange<2>({{0, 59}, {0, 79}}));
+    for(int r : image.range(0))
+      for(int c : image.range(1))
+        image[r][c] = uint8_t((r * 37 + c * 11 + (r * c) % 23) % 256);
+    Array<uint8_t, 2> patch(IndexRange<2>({{0, 6}, {0, 4}}));
+    for(int r : patch.range(0))
+      for(int c : patch.range(1))
+        patch[r][c] = uint8_t((r * 13 + c * 29) % 200);
+    const Index<2> imageShift(-17, 5), patchShift(3, -8);
+    Array<uint8_t, 2> movedImage(IndexRange<2>({{-17, 42}, {5, 84}}));
+    for(int r : image.range(0))
+      for(int c : image.range(1))
+        movedImage[r + imageShift[0]][c + imageShift[1]] = image[r][c];
+    Array<uint8_t, 2> movedPatch(IndexRange<2>({{3, 9}, {-8, -4}}));
+    for(int r : patch.range(0))
+      for(int c : patch.range(1))
+        movedPatch[r + patchShift[0]][c + patchShift[1]] = patch[r][c];
+    Matrix<float, 2, 2> sr;
+    sr << 1.1f, -0.2f, 0.25f, 0.9f;
+    const Vector<float, 2> t(20.3f, 30.6f);
+    const auto atZeroSums = warpCorrelationSums(CorrelationPatch(patch), image, Affine<float, 2>(sr, t));
+    // movedPatch p maps to image sr (p - patchShift) + t, which is movedImage index plus imageShift.
+    const Vector<float, 2> shiftedT = t - sr * Vector<float, 2>(float(patchShift[0]), float(patchShift[1])) + Vector<float, 2>(float(imageShift[0]), float(imageShift[1]));
+    const auto movedSums = warpCorrelationSums(CorrelationPatch(movedPatch), movedImage, Affine<float, 2>(sr, shiftedT));
+    REQUIRE(atZeroSums.has_value());
+    REQUIRE(movedSums.has_value());
+    CHECK(movedSums->n == 35);
+    CHECK(movedSums->a == atZeroSums->a);
+    CHECK(std::abs(movedSums->ab - atZeroSums->ab) <= 1e-4 * atZeroSums->ab);
+    CHECK(std::abs(movedSums->zncc() - atZeroSums->zncc()) < 1e-4);
   }
 
   TEST_CASE("ZigZag order is the same whatever the block's origin")

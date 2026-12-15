@@ -33,6 +33,7 @@ add_library (Ravl2Image
         BitmapFont.cc BitmapFont.hh
         DrawText.cc DrawText.hh
         Warp.cc Warp.hh
+        PatchCorrelation.cc PatchCorrelation.hh
         NormalisedPatch.hh
         SquareIter.cc SquareIter.hh
         SummedAreaTable.cc SummedAreaTable.hh
