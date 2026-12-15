@@ -55,16 +55,21 @@ namespace Ravl2
       // (Images under 2x2 used to give an empty table, and the extra column and row held running sums of the
       // last image column and row, not totals.)
       const IndexRange<2> &img = in.range();
+      // Each row's running sum first (a serial chain), then the row above added (which vectorises).
+      const int c0 = img.min(1);
+      const int n = img.range(1).size();
       for(int r = img.min(0); r <= img.max(0); ++r) {
-        auto out = ret[r];
-        auto above = ret[r - 1];
-        auto src = in[r];
+        DataT *out = &ret[r][c0];
+        const DataT *above = &ret[r - 1][c0];
+        const auto *src = &in[r][c0];
         DataT rowSum {};
-        for(int c = img.min(1); c <= img.max(1); ++c) {
-          rowSum += DataT(src[c]);
-          out[c] = above[c] + rowSum;
+        for(int i = 0; i < n; ++i) {
+          rowSum += DataT(src[i]);
+          out[i] = rowSum;
         }
-        out[img.max(1) + 1] = out[img.max(1)];
+        for(int i = 0; i < n; ++i)
+          out[i] += above[i];
+        out[n] = out[n - 1];
       }
       copy(ret[img.max(0) + 1], ret[img.max(0)]);
       return ret;

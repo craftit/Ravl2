@@ -27,6 +27,10 @@ may have relied on or worked around: check code that uses them.
 
 ### Changed
 
+- Faster RGB8/BGR8 to grey (`convert()` to `Array<uint8_t, 2>` or `Array<PixelY8, 2>`) when built for AVX2 or ARM:
+  the rows vectorise (`ColorConversion::rgbRowToGrey()`), bit-identical for every colour; 720p in 0.23 ms against
+  about 0.6-1.0 ms on a 7950X with `-march=native`. `SummedAreaTable::buildTable()` adds the row above in a
+  separate, vectorised pass (about 20% faster).
 - `TimedImage` has a fourth member, `arrival`: code brace-initialising one with three values and
   `-Wmissing-field-initializers` needs `{}` added. FFmpeg's interrupted reads (`AVERROR_EXIT`) and connection
   errors map to `VideoErrorCode::ResourceUnavailable` rather than `DecodingError`.

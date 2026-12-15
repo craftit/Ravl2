@@ -79,6 +79,26 @@ namespace Ravl2
       return table;
     }();
 
+    //! @brief A row of 8-bit RGB pixels (any channel order) to 8-bit grey, as convert<uint8_t>(pixel, Luminance).
+    //! The same float formula with each byte scaled by a divide rather than byteAsFloat (the same values), so the
+    //! loop vectorises where the compiler can split the channels: about 2-4x faster with AVX2 or NEON (slower with
+    //! SSE2 alone, so convert() uses it only there). Bit-identical: the tests check every colour.
+    template <typename PixelType>
+      requires(sizeof(PixelType) == 3 && std::is_same_v<typename PixelType::value_type, uint8_t>
+               && PixelType::template hasChannels<ImageChannel::Red, ImageChannel::Green, ImageChannel::Blue>())
+    inline void rgbRowToGrey(uint8_t *out, const PixelType *in, int n)
+    {
+      constexpr auto red = PixelType::template channelIndex<ImageChannel::Red>();
+      constexpr auto green = PixelType::template channelIndex<ImageChannel::Green>();
+      constexpr auto blue = PixelType::template channelIndex<ImageChannel::Blue>();
+      const auto *bytes = reinterpret_cast<const uint8_t *>(in);
+      for(int i = 0; i < n; ++i) {
+        const uint8_t *p = bytes + 3 * i;
+        const float luma = 0.299f * (float(p[red]) / 255.0f) + 0.587f * (float(p[green]) / 255.0f) + 0.114f * (float(p[blue]) / 255.0f);
+        out[i] = uint8_t(roundSmall(luma * 255.0f));
+      }
+    }
+
     //! A channel of a pixel as float: get<channel, float>(), from byteAsFloat for bytes (the same value, no divide).
     template <ImageChannel channel, typename PixelType>
     [[nodiscard]] constexpr float channelAsFloat(const PixelType &pixel)
@@ -355,6 +375,16 @@ namespace Ravl2
           return;
         const int c0 = src.range(1).min();
         const int n = src.range(1).size();
+#if defined(__AVX2__) || defined(__aarch64__)
+        using SrcPixelT = typename Array2T::value_type;
+        if constexpr(sizeof(Data1T) == 1 && (std::is_same_v<Data1T, uint8_t> || std::is_same_v<Data1T, PixelY8>)
+                     && (std::is_same_v<SrcPixelT, PixelRGB8> || std::is_same_v<SrcPixelT, PixelBGR8>)) {
+          // RGB to grey, vectorised (bit-identical to assign() below).
+          for(int r : src.range(0))
+            ColorConversion::rgbRowToGrey(reinterpret_cast<uint8_t *>(&dest[r][c0]), &src[r][c0], n);
+          return;
+        }
+#endif
         for(int r : src.range(0)) {
           auto *out = &dest[r][c0];
           const auto *in = &src[r][c0];

@@ -9,6 +9,7 @@
 #include "Ravl2/Pixel/Colour.hh"
 #include "Ravl2/Pixel/PixelPlane.hh"
 #include <random>
+#include <vector>
 
 namespace Ravl2
 {
@@ -677,6 +678,29 @@ TEST_CASE("RGB8 to grey and YUV8 are bit-identical to the float formulas with lr
   }
   CHECK(mismatches == 0);
   CHECK(yuvMismatches == 0);
+}
+
+TEST_CASE("The vectorised RGB8 and BGR8 grey rows give every colour as the pixel conversion does")
+{
+  using namespace Ravl2;
+  // convert() uses rgbRowToGrey only with AVX2 or NEON; checked here whatever the build's flags.
+  std::vector<PixelRGB8> rgb(256 * 256);
+  std::vector<PixelBGR8> bgr(256 * 256);
+  std::vector<uint8_t> fromRgb(rgb.size()), fromBgr(bgr.size());
+  int mismatches = 0;
+  for(int blue = 0; blue < 256; ++blue) {
+    for(int i = 0; i < 256 * 256; ++i) {
+      rgb[std::size_t(i)] = PixelRGB8(uint8_t(i >> 8), uint8_t(i), uint8_t(blue));
+      bgr[std::size_t(i)] = PixelBGR8(uint8_t(blue), uint8_t(i), uint8_t(i >> 8));
+    }
+    ColorConversion::rgbRowToGrey(fromRgb.data(), rgb.data(), int(rgb.size()));
+    ColorConversion::rgbRowToGrey(fromBgr.data(), bgr.data(), int(bgr.size()));
+    for(std::size_t i = 0; i < rgb.size(); ++i) {
+      const auto expected = ColorConversion::convert<uint8_t>(rgb[i], std::integral_constant<ImageChannel, ImageChannel::Luminance> {});
+      mismatches += (fromRgb[i] != expected) + (fromBgr[i] != expected);
+    }
+  }
+  CHECK(mismatches == 0);
 }
 
 namespace
