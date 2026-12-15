@@ -309,7 +309,13 @@ namespace Ravl2::Video
     {
       av_dict_set(&options, "rtsp_transport", params.transport.empty() ? "tcp" : params.transport.c_str(), 0);
       if (params.listen)
+      {
         av_dict_set(&options, "rtsp_flags", "listen", 0);
+        // RTSP's default listen_timeout of -1 (no limit) is passed to TCP as -1000 ms, which some FFmpeg versions
+        // (9.1) reject. Give whole seconds past our own deadline, which ends the wait (no deadline: ~24 days).
+        const int listenSeconds = params.openTimeout > 0 ? int(std::ceil(params.openTimeout)) + 1 : 2000000;
+        av_dict_set(&options, "listen_timeout", std::to_string(listenSeconds).c_str(), 0);
+      }
     }
     else if (!params.transport.empty())
     {

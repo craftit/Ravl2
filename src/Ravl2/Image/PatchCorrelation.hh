@@ -57,6 +57,8 @@ namespace Ravl2
 
   //! @brief A uint8 patch laid out for warpCorrelationSums.
   //! Make one per patch and reuse it: the layout and the patch's own sums are worked out once.
+  //! It copies the patch's values when made, so make it after the patch's contents are final: a patch filled in
+  //! afterwards (arrays share buffers, so through any handle) leaves it with the old values, and no error.
   class CorrelationPatch
   {
   public:
@@ -154,8 +156,9 @@ namespace Ravl2
   //! For each patch pixel p, pairs patch[p] with source sampled bilinearly at transform(p); transform maps patch
   //! coordinates to source coordinates, as in warp(). The warped patch is never made.
   //!
-  //! Agrees with warp<WarpWrapMode::Leave>(patch, source, transform, 0, op) where op adds each (patch, sample) pair
-  //! to a CorrelationSums, to within float rounding: ZNCC within 1e-4. Pixels are worked on 4 at a time
+  //! Agrees with warp<WarpWrapMode::Leave>(patch, source, transform, 0, op), where op adds each (patch, sample) pair
+  //! to a CorrelationSums, to float rounding: ZNCC within 1e-4 of sampling in double. (warp() steps positions along
+  //! a row in float and is itself up to ~1.5e-4 off, so the two can differ by that much.) Pixels are worked on 4 at a time
   //! (NEON, SSE, AVX), with float sums within a row and double sums across rows.
   //! @param patch The patch, laid out once with CorrelationPatch.
   //! @param source A uint8 image.

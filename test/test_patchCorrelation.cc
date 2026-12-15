@@ -24,6 +24,35 @@ namespace Ravl2
       return sums;
     }
 
+    //! Exact sums: positions and bilinear sampling in double, from the transform's own matrix.
+    template <typename SourceT>
+    CorrelationSums exactSums(const Array<uint8_t, 2> &patch, const SourceT &source, const Matrix<double, 3, 3> &h)
+    {
+      CorrelationSums sums;
+      for(int r : patch.range(0))
+        for(int c : patch.range(1)) {
+          const double w = h(2, 0) * r + h(2, 1) * c + h(2, 2);
+          const double sr = (h(0, 0) * r + h(0, 1) * c + h(0, 2)) / w;
+          const double sc = (h(1, 0) * r + h(1, 1) * c + h(1, 2)) / w;
+          const int ir = int(std::floor(sr)), ic = int(std::floor(sc));
+          const double u = sr - ir, v = sc - ic;
+          const double upper = source[ir][ic] + v * (source[ir][ic + 1] - source[ir][ic]);
+          const double lower = source[ir + 1][ic] + v * (source[ir + 1][ic + 1] - source[ir + 1][ic]);
+          sums.add(double(patch[r][c]), upper + u * (lower - upper));
+        }
+      return sums;
+    }
+
+    Matrix<double, 3, 3> matrixOf(const Projection<float, 2> &projection) { return projection.homography().cast<double>(); }
+
+    Matrix<double, 3, 3> matrixOf(const Affine<float, 2> &affine)
+    {
+      Matrix<double, 3, 3> m = Matrix<double, 3, 3>::Identity();
+      m.topLeftCorner<2, 2>() = affine.SRMatrix().cast<double>();
+      m.topRightCorner<2, 1>() = affine.translation().cast<double>();
+      return m;
+    }
+
     Array<uint8_t, 2> texturedImage(const IndexRange<2> &range, unsigned seed)
     {
       std::mt19937 rng(seed);
@@ -46,12 +75,15 @@ namespace Ravl2
       return m;
     }
 
-    //! ZNCC is checked for patches of a dozen pixels or more; with two it is ill-conditioned.
-    void checkClose(const CorrelationSums &fast, const CorrelationSums &reference)
+    //! ZNCC is checked for patches of a dozen pixels or more; with two it is ill-conditioned. The kernel is held
+    //! to exact sums at 1e-4; warp(), which steps positions along a row in float, is itself up to ~1.4e-4 off.
+    void checkClose(const CorrelationSums &fast, const CorrelationSums &reference, const CorrelationSums &exact)
     {
       CHECK(fast.n == reference.n);
-      if(reference.n >= 12)
-        CHECK(std::abs(fast.zncc() - reference.zncc()) < 1e-4);
+      if(reference.n >= 12) {
+        CHECK(std::abs(fast.zncc() - exact.zncc()) < 1e-4);
+        CHECK(std::abs(fast.zncc() - reference.zncc()) < 3e-4);
+      }
       CHECK(std::abs(fast.a - reference.a) <= 1e-9 * reference.a);
       CHECK(std::abs(fast.aa - reference.aa) <= 1e-9 * reference.aa);
       CHECK(std::abs(fast.b - reference.b) <= 1e-4 * reference.b);
@@ -75,13 +107,13 @@ namespace Ravl2
         const Projection<float, 2> projection(nearSimilarity(rng, rowPos(rng), colPos(rng), 0.001f));
         const auto fast = warpCorrelationSums(patch, source, projection);
         REQUIRE(fast.has_value());
-        checkClose(*fast, referenceSums(patchImage, source, projection));
+        checkClose(*fast, referenceSums(patchImage, source, projection), exactSums(patchImage, source, matrixOf(projection)));
 
         const Matrix<float, 3, 3> m = nearSimilarity(rng, rowPos(rng), colPos(rng), 0.0f);
         const Affine<float, 2> affine(m.topLeftCorner<2, 2>(), m.topRightCorner<2, 1>());
         const auto fastAffine = warpCorrelationSums(patch, source, affine);
         REQUIRE(fastAffine.has_value());
-        checkClose(*fastAffine, referenceSums(patchImage, source, affine));
+        checkClose(*fastAffine, referenceSums(patchImage, source, affine), exactSums(patchImage, source, matrixOf(affine)));
       }
     }
   }
