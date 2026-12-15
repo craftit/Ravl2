@@ -2,6 +2,7 @@
 // file-header-ends-here
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -37,8 +38,6 @@ namespace Ravl2
     //! Like warp()'s fast-path test, with slack for the kernel evaluating each row from its start.
     bool insideSource(const Range<float, 2> &sampleRange, const IndexRange<2> &sourceRange)
     {
-      if(sourceRange.range(0).size() < 2 || sourceRange.range(1).size() < 2)
-        return false;
       Range<float, 2> bounds;
       for(unsigned i = 0; i < 2; ++i)
         bounds[i] = Range<float, 1>(float(sourceRange[i].min()), float(sourceRange[i].max()));
@@ -69,9 +68,13 @@ namespace Ravl2
     }
 #endif
 
-    //! The kernel. Source positions relative to the source's first pixel are non-negative (insideSource), so
-    //! truncation is floor.
-    template <bool projective>
+    //! The kernel. Source positions are taken relative to the source's first pixel.
+    //! Unmasked, every position is known to be inside (insideSource()): non-negative, so truncation is floor, and
+    //! the patch's own sums are the prepared ones. Masked, each pixel is used only if its position is inside the
+    //! area warp() samples (the first to the last pixel centre, less warp()'s epsilon at the top), and the patch's
+    //! sums and n count those pixels. Both do the same arithmetic per pixel, and a patch's float row sums of its
+    //! bytes and squares are exact, so a wholly inside patch gives identical sums either way: no seam at the edge.
+    template <bool projective, bool masked>
     CorrelationSums correlate(const CorrelationPatch &patch, const detail::CorrelationSource &source, const Homography &h)
     {
       const IndexRange<2> &range = patch.range();
@@ -81,15 +84,22 @@ namespace Ravl2
       const uint8_t *first = source.first;
       const float rowOrigin = float(source.range.min(0));
       const float colOrigin = float(source.range.min(1));
+      // As interpolationBounds() for bilinear sampling, relative to the first pixel.
+      const float edge = std::numeric_limits<float>::epsilon() * 4096;
+      [[maybe_unused]] const float rowLimit = (float(source.range.max(0)) - edge) - rowOrigin;
+      [[maybe_unused]] const float colLimit = (float(source.range.max(1)) - edge) - colOrigin;
       const int c0 = range.min(1);
 
       const float *steps = patch.steps().data();
       [[maybe_unused]] const float *weights = patch.weights().data();
 
       CorrelationSums sums;
-      sums.n = patch.size();
-      sums.a = patch.sum();
-      sums.aa = patch.sumOfSquares();
+      if constexpr(!masked) {
+        sums.n = patch.size();
+        sums.a = patch.sum();
+        sums.aa = patch.sumOfSquares();
+      }
+      double count = 0;
       const float *values = patch.values().data();
       for(int r : range.range(0)) {
         const auto fr = float(r);
@@ -100,7 +110,7 @@ namespace Ravl2
         const float hw0 = h.m[2][0] * fr + h.m[2][1] * fc + h.m[2][2];
         const float hr1 = h.m[0][1], hc1 = h.m[1][1], hw1 = h.m[2][1];
 #if defined(__GNUC__)
-        FloatV sumB = {}, sumBB = {}, sumAB = {};
+        FloatV sumA = {}, sumAA = {}, sumB = {}, sumBB = {}, sumAB = {}, sumN = {};
         for(int base = 0; base < padded; base += gLanes) {
           FloatV step, weight, av;
           std::memcpy(&step, steps + base, sizeof(step));
@@ -114,6 +124,14 @@ namespace Ravl2
           } else {
             sr = hr0 + step * hr1;
             sc = hc0 + step * hc1;
+          }
+          if constexpr(masked) {
+            // Outside (or NaN): weight 0, and the first pixel read in its place.
+            const IntV inside = (sr >= 0.0f) & (sr <= rowLimit) & (sc >= 0.0f) & (sc <= colLimit);
+            sr = std::bit_cast<FloatV>(std::bit_cast<IntV>(sr) & inside);
+            sc = std::bit_cast<FloatV>(std::bit_cast<IntV>(sc) & inside);
+            weight = std::bit_cast<FloatV>(std::bit_cast<IntV>(weight) & inside);
+            av *= weight;
           }
           const IntV ir = __builtin_convertvector(sr, IntV);
           const IntV ic = __builtin_convertvector(sc, IntV);
@@ -141,15 +159,25 @@ namespace Ravl2
           const FloatV upper = p00 + v * (p01 - p00);
           const FloatV lower = p10 + v * (p11 - p10);
           const FloatV b = (upper + u * (lower - upper)) * weight;
+          if constexpr(masked) {
+            sumA += av;
+            sumAA += av * av;
+            sumN += weight;
+          }
           sumB += b;
           sumBB += b * b;
           sumAB += av * b;
+        }
+        if constexpr(masked) {
+          sums.a += double(horizontalSum(sumA));
+          sums.aa += double(horizontalSum(sumAA));
+          count += double(horizontalSum(sumN));
         }
         sums.b += double(horizontalSum(sumB));
         sums.bb += double(horizontalSum(sumBB));
         sums.ab += double(horizontalSum(sumAB));
 #else
-        float sumB = 0, sumBB = 0, sumAB = 0;
+        float sumA = 0, sumAA = 0, sumB = 0, sumBB = 0, sumAB = 0, sumN = 0;
         for(int i = 0; i < width; ++i) {
           const float step = steps[i];
           float sr, sc;
@@ -161,15 +189,28 @@ namespace Ravl2
             sr = hr0 + step * hr1;
             sc = hc0 + step * hc1;
           }
+          if constexpr(masked) {
+            if(!(sr >= 0.0f && sr <= rowLimit && sc >= 0.0f && sc <= colLimit))
+              continue;
+          }
           const int ir = int(sr), ic = int(sc);
           const float u = sr - float(ir), v = sc - float(ic);
           const uint8_t *p = first + std::ptrdiff_t(ir) * stride + ic;
           const float upper = float(p[0]) + v * (float(p[1]) - float(p[0]));
           const float lower = float(p[stride]) + v * (float(p[stride + 1]) - float(p[stride]));
           const float b = upper + u * (lower - upper);
+          const float av = values[i];
+          sumA += av;
+          sumAA += av * av;
+          sumN += 1;
           sumB += b;
           sumBB += b * b;
-          sumAB += values[i] * b;
+          sumAB += av * b;
+        }
+        if constexpr(masked) {
+          sums.a += double(sumA);
+          sums.aa += double(sumAA);
+          count += double(sumN);
         }
         sums.b += double(sumB);
         sums.bb += double(sumBB);
@@ -177,6 +218,20 @@ namespace Ravl2
 #endif
         values += padded;
       }
+      if constexpr(masked)
+        sums.n = std::size_t(count);
+      return sums;
+    }
+
+    //! Wholly inside: the unmasked kernel; otherwise the masked one; nothing inside: nullopt.
+    template <bool projective>
+    std::optional<CorrelationSums> correlateAny(const CorrelationPatch &patch, const detail::CorrelationSource &source, const Homography &h, bool whollyInside)
+    {
+      if(whollyInside)
+        return correlate<projective, false>(patch, source, h);
+      auto sums = correlate<projective, true>(patch, source, h);
+      if(sums.n == 0)
+        return std::nullopt;
       return sums;
     }
   }// namespace
@@ -187,26 +242,26 @@ namespace Ravl2
     {
       if(patch.size() == 0)
         return CorrelationSums {};
-      if(!insideSource(projectedBounds(transform, patch.range()), source.range))
-        return std::nullopt;
+      if(source.range.range(0).size() < 2 || source.range.range(1).size() < 2)
+        return std::nullopt;// Nothing can be bilinearly sampled.
       const Matrix<float, 3, 3> m = transform.homography();
       Homography h {};
       for(int i = 0; i < 3; ++i)
         for(int j = 0; j < 3; ++j)
           h.m[i][j] = m(i, j);
-      return correlate<true>(patch, source, h);
+      return correlateAny<true>(patch, source, h, insideSource(projectedBounds(transform, patch.range()), source.range));
     }
 
     std::optional<CorrelationSums> warpCorrelationSums(const CorrelationPatch &patch, const CorrelationSource &source, const Affine<float, 2> &transform)
     {
       if(patch.size() == 0)
         return CorrelationSums {};
-      if(!insideSource(projectedBounds<Affine<float, 2>, 2, float>(transform, patch.range()), source.range))
-        return std::nullopt;
+      if(source.range.range(0).size() < 2 || source.range.range(1).size() < 2)
+        return std::nullopt;// Nothing can be bilinearly sampled.
       const Matrix<float, 2, 2> &sr = transform.SRMatrix();
       const Vector<float, 2> &t = transform.translation();
       const Homography h {{{sr(0, 0), sr(0, 1), t[0]}, {sr(1, 0), sr(1, 1), t[1]}, {0.0f, 0.0f, 1.0f}}};
-      return correlate<false>(patch, source, h);
+      return correlateAny<false>(patch, source, h, insideSource(projectedBounds<Affine<float, 2>, 2, float>(transform, patch.range()), source.range));
     }
   }// namespace detail
 

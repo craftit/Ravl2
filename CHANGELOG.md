@@ -490,8 +490,9 @@ may have relied on or worked around: check code that uses them.
   patch and a uint8 image sampled bilinearly under a `Projection<float,2>` or `Affine<float,2>`, without making the
   warped patch. The patch is laid out once (`CorrelationPatch`) and pixels are worked on 4 at a time (NEON, SSE,
   AVX). Its ZNCC is within 1e-4 of sampling in double (`warp<WarpWrapMode::Leave>` with a summing operation is
-  within ~1.5e-4, as it steps positions in float), and it returns
-  `std::nullopt` when the patch falls partly outside the image (use `warp()` there). On a Ryzen 7950X with
+  within ~1.5e-4, as it steps positions in float), and a patch partly
+  outside the image sums the pixels inside (as `warp()` with `Leave`; `n` counts them) on a masked path with the
+  same arithmetic, so sums change smoothly across the edge; `std::nullopt` only when no pixel is inside. On a Ryzen 7950X with
   `-march=native`, a 19×19 patch under a homography takes about half the cycles of the warp and lambda; with SSE2
   only, about three quarters.
 - **Live network streams:** `rtsp://`, `rtsps://`, `srt://`, `udp://`, `rtp://`, `rtmp://` and `rtmps://` URLs open

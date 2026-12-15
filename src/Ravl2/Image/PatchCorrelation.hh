@@ -163,8 +163,10 @@ namespace Ravl2
   //! @param patch The patch, laid out once with CorrelationPatch.
   //! @param source A uint8 image.
   //! @param transform Maps patch coordinates to source coordinates.
-  //! @return The sums, or std::nullopt if any patch pixel maps outside the area the source can be bilinearly sampled
-  //! in (then use warp(), which samples the pixels that fall inside).
+  //! @return The sums over the patch pixels that map inside the area the source can be bilinearly sampled in (as
+  //! warp() with WarpWrapMode::Leave): n counts them, and a and aa are the patch's sums over them. std::nullopt if
+  //! none does (including degenerate transforms). A patch partly outside takes a slower, masked path with the same
+  //! arithmetic per pixel, so its sums change smoothly as it crosses the image's edge.
   //!
   //! Thread-safe: reads only its arguments.
   template <typename SourceArrayT>
