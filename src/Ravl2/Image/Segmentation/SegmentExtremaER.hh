@@ -268,6 +268,15 @@ namespace Ravl2
       return this->growRegionBoundary(img);
     }
 
+    //! As apply(), each region with the measurements made in finding it (SegmentExtremaCore::ExtremalRegion, Euler number included).
+    std::vector<SegmentExtremaCore::ExtremalRegion> applyRegions(const Array<PixelT, 2> &img)
+    {
+      if(img.range().empty())
+        return {};
+      prepare(img);
+      return SegmentExtremaCore::growRegionRecords(img, this->mFlood);
+    }
+
     //! Extract masks for selected regions.
     std::vector<Array<int, 2>> applyMask(const Array<PixelT, 2> &img)
     {

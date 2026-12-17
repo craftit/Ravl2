@@ -233,6 +233,43 @@ namespace Ravl2
     CHECK_NOTHROW((void)segmentSingle.apply(single));
   }
 
+  TEST_CASE("SegmentExtrema applyRegions gives apply's regions with their measurements")
+  {
+    // A dark ring (value 40) with a bright hole, on a bright background: one region with one hole.
+    Array<uint8_t, 2> ring({32, 32}, 220);
+    fill(clip(ring, IndexRange<2>({{5, 26}, {5, 26}})), 40);
+    fill(clip(ring, IndexRange<2>({{12, 19}, {12, 19}})), 220);
+    const auto check = [&ring](auto &engine, bool hasEuler) {
+      const std::vector<Boundary> plain = engine.apply(ring);
+      const auto records = engine.applyRegions(ring);
+      REQUIRE(records.size() == plain.size());
+      REQUIRE(!records.empty());
+      for(size_t i = 0; i < records.size(); ++i) {
+        const auto &r = records[i];
+        CHECK(r.boundary.area() == plain[i].area());
+        CHECK(r.boundary.area() == int(r.area));
+        CHECK(r.boundary.size() == size_t(r.perimeter));
+        CHECK(r.margin > engine.minMargin());
+        CHECK(r.minValue <= r.threshold);
+        CHECK(r.threshold < r.mergeValue);
+        CHECK(!r.touchesImageBorder);
+      }
+      const auto &r = records.front();
+      CHECK(r.minValue == 40);
+      CHECK(r.area == 22u * 22u - 8u * 8u);
+      CHECK(r.boundary.orderEdges().size() == 2);// the outline and the hole
+      if(hasEuler) {
+        CHECK(r.euler == 0);// 1 - one hole
+      }
+    };
+    SegmentExtrema<uint8_t> matas(16, 5);
+    check(matas, false);
+    SegmentExtremaLinear<uint8_t> linear(16, 5);
+    check(linear, false);
+    SegmentExtremaER<uint8_t> er(16, 5);
+    check(er, true);
+  }
+
   TEST_CASE("SegmentExtrema threshold thinning options")
   {
     // Smoothed noise: many regions, each stable over several levels.

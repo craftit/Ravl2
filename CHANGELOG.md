@@ -481,6 +481,9 @@ may have relied on or worked around: check code that uses them.
 
 ### Added
 
+- `SegmentExtrema`, `SegmentExtremaLinear` and `SegmentExtremaER::applyRegions(image)`: each region `apply()` gives, with the
+  measurements made in finding it (`SegmentExtremaCore::ExtremalRegion`: threshold, margin, area, perimeter, Euler number (ER only),
+  the grey levels it starts and merges at, touching the edge), which `apply()` drops.
 - `SummedAreaTable::build(image)` builds the table in its own memory when it covers the same range and isn't
   shared with another Array (otherwise it takes new memory, so a table still held elsewhere is never overwritten).
   Keeping a table and rebuilding it each frame avoids the page faults of new memory (about 900 for a 720p

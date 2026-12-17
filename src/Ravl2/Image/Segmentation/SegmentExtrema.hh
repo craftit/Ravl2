@@ -127,6 +127,21 @@ namespace Ravl2
     }
 
 
+    //! @brief One extremal region as found, with the measurements made in finding it (applyRegions()).
+    //! @details All are measured at no extra cost: they are kept while the regions are found, and apply() drops them.
+    struct ExtremalRegion {
+      Boundary boundary;               //!< As apply() gives it: the outer contour and any holes, not ordered.
+      int threshold = 0;               //!< The grey level the region is cut at (its pixels are at or below it).
+      int margin = 0;                  //!< Stability: how many grey levels the region stays about this size (its area grows by about one
+                                       //!< ring of pixels, 2.1 sqrt(area), over the margin). Larger is more stable.
+      uint32_t area = 0;               //!< Pixels.
+      int32_t perimeter = 0;           //!< Crack edges, holes' included (exact where the engine counts them; see Boundary::size()).
+      int32_t euler = 0;               //!< Euler number (1 - holes) at the threshold: SegmentExtremaER only, 0 from the other engines.
+      int minValue = 0;                //!< The region's darkest grey level (where it starts).
+      int mergeValue = 0;              //!< The grey level at which it merges into another region (the image's maximum if never).
+      bool touchesImageBorder = false; //!< It reaches the image's (or the region of interest's) edge at this threshold.
+    };
+
   protected:
     //! Extrema threshold information.
 
@@ -271,6 +286,14 @@ namespace Ravl2
                             FloodRegionC<PixelT> &flood,
                             std::vector<Boundary> &boundaries,
                             ExtremaRegion &region);
+
+    //! Build region boundaries with their measurements (applyRegions()).
+    template <class PixelT>
+    std::vector<ExtremalRegion> growRegionRecords(const Array<PixelT, 2> &img, FloodRegionC<PixelT> &flood);
+
+    //! Trace each of a region's thresholds and pass it on: emit(Boundary &&, const ExtremaThreshold &, bool touchesImageBorder).
+    template <class PixelT, class EmitT>
+    void traceRegionThresholds(const Array<PixelT, 2> &img, FloodRegionC<PixelT> &flood, ExtremaRegion &region, EmitT &&emit);
 
     //! Build region masks with the supplied flood-fill workspace.
     template <class PixelT>
@@ -417,6 +440,17 @@ namespace Ravl2
       GenerateRegions();
       thresholds();
       return growRegionBoundary(img);
+    }
+
+    //! @brief As apply(), each region with the measurements made in finding it (ExtremalRegion: margin, area, perimeter, ...).
+    std::vector<ExtremalRegion> applyRegions(const Array<PixelT, 2> &img)
+    {
+      if(img.range().empty())
+        return {};
+      sortPixels(img);
+      GenerateRegions();
+      thresholds();
+      return SegmentExtremaCore::growRegionRecords(img, mFlood);
     }
 
     //! @brief Segment image using callback
@@ -1061,6 +1095,35 @@ namespace Ravl2
                                                std::vector<Boundary> &ret,
                                                ExtremaRegion &region)
   {
+    traceRegionThresholds(img, flood, region, [&ret](Boundary &&boundary, const ExtremaThreshold &, bool) { ret.push_back(std::move(boundary)); });
+  }
+
+  template <class PixelT>
+  std::vector<SegmentExtremaCore::ExtremalRegion> SegmentExtremaCore::growRegionRecords(const Array<PixelT, 2> &img,
+                                                                                         FloodRegionC<PixelT> &flood)
+  {
+    flood.SetupImage(img);
+    std::vector<ExtremalRegion> records;
+    if(mLabelAlloc == 0)
+      return records;
+    records.reserve(size_t(img.range().area()) / (mMinSize * 3u));
+    auto end = mRegionMap.begin() + mLabelAlloc;
+    for(auto it = mRegionMap.begin(); it != end; ++it) {
+      if(!it->mThresh.empty()) {
+        const ExtremaRegion &region = *it;
+        traceRegionThresholds(img, flood, *it, [&records, &region](Boundary &&boundary, const ExtremaThreshold &threshold, bool touches) {
+          records.push_back(ExtremalRegion {std::move(boundary), threshold.mThresh, threshold.mMargin, threshold.mArea, threshold.mPerimeter,
+                                            threshold.mEuler, region.mMinValue, region.mMaxValue, touches});
+        });
+      }
+      it->mThresh.clear();
+    }
+    return records;
+  }
+
+  template <class PixelT, class EmitT>
+  void SegmentExtremaCore::traceRegionThresholds(const Array<PixelT, 2> &img, FloodRegionC<PixelT> &flood, ExtremaRegion &region, EmitT &&emit)
+  {
     for(size_t i = 0; i < region.mThresh.size(); i++) {
       Boundary boundary;
       const auto &threshold = region.mThresh[i];
@@ -1092,7 +1155,7 @@ namespace Ravl2
       if(mPerimeterExact && boundary.size() != size_t(threshold.mPerimeter))
         SPDLOG_WARN("Perimeter mismatch, At:{} Threshold:{} Boundary Size={} Expected:{}", region.mMinat, threshold.mThresh, boundary.size(), threshold.mPerimeter);
 #endif
-      ret.push_back(std::move(boundary));
+      emit(std::move(boundary), threshold, touchesImageBorder);
     }
   }
 

@@ -61,6 +61,16 @@ namespace Ravl2
       }
     }
 
+    //! As apply(), each region with the measurements made in finding it (SegmentExtremaCore::ExtremalRegion).
+    std::vector<SegmentExtremaCore::ExtremalRegion> applyRegions(const Array<PixelT, 2> &img)
+    {
+      if(img.range().empty())
+        return {};
+      generateRegions(img);
+      this->thresholds();
+      return SegmentExtremaCore::growRegionRecords(img, mFlood);
+    }
+
     //! Extract stable regions as masks.
     //! @param img Input grayscale image.
     //! @return One integer mask per selected region.
