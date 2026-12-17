@@ -4,6 +4,9 @@
 //
 
 #pragma once
+#include <mutex>
+#include <limits>
+#include <functional>
 
 #include <optional>
 
@@ -130,6 +133,21 @@ namespace Ravl2::Video
 
     //! Get the stream index for the current frame
     [[nodiscard]] std::size_t currentStreamIndex() const;
+
+    //! A frame read but not yet decoded: calling it decodes the frame (null if that fails).
+    using PendingFrameT = std::function<std::shared_ptr<Frame>()>;
+
+    //! True when each frame can be decoded on its own, so reading can run ahead of decoding: a live capture
+    //! device whose only stream is intra-only video (MJPEG, raw YUYV and the like).
+    [[nodiscard]] bool canDeferDecode() const;
+
+    //! @brief Read the next frame's packet without decoding it (requires canDeferDecode()).
+    //! The packet's data is copied, so the device's buffer goes back to it at once. The returned function decodes
+    //! it, on whatever thread calls it (calls are serialised); it keeps 'self' alive. Used by latest-frame capture
+    //! to decode only the frames that are taken.
+    //! Thread safety: reading (this) runs on one thread and the returned functions may run on another; don't use
+    //! the iterator's other methods meanwhile.
+    [[nodiscard]] static VideoResult<PendingFrameT> readPending(const std::shared_ptr<FfmpegMultiStreamIterator> &self);
 
   private:
     //! Decode a packet for a specific stream
@@ -301,6 +319,16 @@ namespace Ravl2::Video
     //! Reads and decodes packets from all streams until the queue reaches m_minQueueSize.
     //! Frames are sorted by their presentation timestamp (frame PTS) to handle B-frame reordering.
     VideoResult<void> fillPacketQueue();
+
+    //! What readPacket() returns when a capture device has stopped delivering.
+    static constexpr int StalledDevice = std::numeric_limits<int>::min();
+
+    //! av_read_frame(), waiting for a live device's next frame up to its read timeout.
+    //! @return av_read_frame's result, or StalledDevice.
+    int readPacket(AVPacket *packet);
+
+    //! Serialises decoding by functions from readPending().
+    std::mutex m_decodeMutex;
 
     //! Packet buffer for presentation timestamp ordering
     struct PacketInfo

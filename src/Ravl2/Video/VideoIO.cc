@@ -22,6 +22,7 @@
 #include "Ravl2/Video/FfmpegMediaWriter.hh"
 #include "Ravl2/Video/CaptureDevice.hh"
 #include "Ravl2/Video/LatestFrameReader.hh"
+#include "Ravl2/Video/FfmpegMultiStreamIterator.hh"
 #include "Ravl2/Video/NetworkStream.hh"
 #include "Ravl2/Video/TimedImage.hh"
 #include "Ravl2/IO/Attributes.hh"
@@ -277,6 +278,26 @@ namespace Ravl2::Video
         if (latestOnly) {
           // Live capture: a background thread keeps only the newest frame, so a slow reader gets the latest
           // image rather than a backlog. The reader (and its thread) lives as long as the stream.
+          // Intra-only video (MJPEG, raw YUYV): the thread only reads, and next() decodes the frame it takes,
+          // so a camera at 30 fps read 4 times a second costs 4 decodes a second, not 30.
+          if (auto ffmpeg = std::dynamic_pointer_cast<FfmpegMultiStreamIterator>(iterator); ffmpeg && ffmpeg->canDeferDecode()) {
+            LatestFrameReader::PendingSourceT source = [ffmpeg, first = ffmpeg->currentFrame(), ended = false]() mutable -> LatestFrameReader::PendingFrameT {
+              if (first)// Decoded when the iterator was made.
+                return [frame = std::exchange(first, nullptr)]() { return frame; };
+              if (ended)
+                return {};
+              auto pending = FfmpegMultiStreamIterator::readPending(ffmpeg);
+              if (!pending.isSuccess()) {
+                ended = true;
+                if (pending.error() != VideoErrorCode::EndOfStream)
+                  SPDLOG_WARN("Capture ended with error {}", toString(pending.error()));
+                return {};
+              }
+              return pending.value();
+            };
+            auto reader = std::make_shared<LatestFrameReader>(LatestFrameReader::DecodeWhenTaken {}, std::move(source));
+            return [reader](std::streampos &) { return reader->next(); };
+          }
           auto reader = std::make_shared<LatestFrameReader>(iterator);
           return [reader](std::streampos &) { return reader->next(); };
         }

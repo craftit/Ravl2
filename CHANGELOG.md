@@ -27,6 +27,12 @@ may have relied on or worked around: check code that uses them.
 
 ### Changed
 
+- `latest=1` cameras with MJPEG or raw YUYV (through FFmpeg) decode only the frames that are taken: the background
+  thread copies each frame's data and keeps the newest, and `get()` decodes it (`LatestFrameReader` with
+  `DecodeWhenTaken`, `FfmpegMultiStreamIterator::readPending()`). Frames now decode on the reading thread, not the
+  background one. A 30 fps camera read 4 times a second decodes 4 frames a second, not 30.
+- The FFmpeg writer's MJPEG defaults to full-range `yuvj420p` (its encoder refused the default limited range),
+  with the standard Huffman tables when sent over RTP/RTSP (RFC 2435).
 - Faster RGB8/BGR8 to grey (`convert()` to `Array<uint8_t, 2>` or `Array<PixelY8, 2>`) when built for AVX2 or ARM:
   the rows vectorise (`ColorConversion::rgbRowToGrey()`), bit-identical for every colour; 720p in 0.23 ms against
   about 0.6-1.0 ms on a 7950X with `-march=native`. `SummedAreaTable::buildTable()` adds the row above in a

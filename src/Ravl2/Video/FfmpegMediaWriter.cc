@@ -557,6 +557,10 @@ namespace Ravl2::Video
           if(av_pix_fmt_desc_get(impl.videoCodec->pix_fmt)->comp[0].depth > 8)
             av_opt_set(impl.videoCodec->priv_data, "coder", "range_def", 0);
         }
+        // MJPEG over RTP (RTSP) must use the standard Huffman tables (RFC 2435); FFmpeg's default is optimised ones.
+        const std::string_view muxer = impl.format->oformat->name;
+        if(impl.videoEncoder->id == AV_CODEC_ID_MJPEG && (muxer == "rtp" || muxer == "rtsp"))
+          av_opt_set(impl.videoCodec->priv_data, "huffman", "default", 0);
       }
       int result = avcodec_open2(impl.videoCodec.get(), impl.videoEncoder, nullptr);
       if(result < 0 && impl.hardware && impl.options.value("hwAccel", std::string("none")) == "auto") {
@@ -903,6 +907,9 @@ namespace Ravl2::Video
       impl->pixelFormatName = impl->options.value("pixelFormat", std::string("yuv420p"));
       impl->explicitPixelFormat = impl->options.contains("pixelFormat");
       impl->explicitCodec = !impl->options.value("codec", std::string {}).empty();
+      // MJPEG is full range: its encoder refuses limited-range yuv420p ("non full-range YUV is non-standard").
+      if(!impl->explicitPixelFormat && impl->options.value("codec", std::string {}) == "mjpeg")
+        impl->pixelFormatName = "yuvj420p";
       if(impl->options.contains("timeOrigin")) {
         // Timestamps are written relative to this time (microseconds, as MediaTime) instead of the first one
         // written, so files written with the same origin (e.g. colour and depth) line up.

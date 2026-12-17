@@ -14,6 +14,9 @@
 #include "Ravl2/Pixel/Pixel.hh"
 #include "Ravl2/Video/FfmpegMediaWriter.hh"
 #include "Ravl2/Video/NetworkStream.hh"
+#include "Ravl2/Video/FfmpegMediaContainer.hh"
+#include "Ravl2/Video/LatestFrameReader.hh"
+#include "Ravl2/Video/FfmpegMultiStreamIterator.hh"
 #include "Ravl2/Video/TimedImage.hh"
 #include "Ravl2/Video/VideoIO.hh"
 
@@ -35,7 +38,7 @@ namespace Ravl2::Video
     {
     public:
       Sender(std::string url, std::string format, std::vector<std::chrono::milliseconds> bursts,
-             std::chrono::milliseconds pause = 0ms, std::chrono::milliseconds startDelay = 0ms)
+             std::chrono::milliseconds pause = 0ms, std::chrono::milliseconds startDelay = 0ms, std::string codec = "mpeg2video")
           : mThread([=, this](const std::stop_token &stop) {
               std::this_thread::sleep_for(startDelay);
               Array<PixelRGB8, 2> image(IndexRange<2>({{0, 47}, {0, 63}}));
@@ -43,7 +46,7 @@ namespace Ravl2::Video
               for(std::size_t b = 0; b < bursts.size() && !stop.stop_requested(); ++b) {
                 if(b > 0)
                   std::this_thread::sleep_for(pause);
-                nlohmann::json options {{"format", format}, {"codec", "mpeg2video"}, {"fps", 25}, {"gop", 5}};
+                nlohmann::json options {{"format", format}, {"codec", codec}, {"fps", 25}, {"gop", 5}};
                 if(format == "rtsp")
                   options["muxerOptions"] = {{"rtsp_transport", "tcp"}};
                 auto writer = FfmpegMediaWriter::open(url, options);
@@ -201,5 +204,61 @@ namespace Ravl2::Video
       CHECK(frame->arrivalTime().has_value());
     }
     CHECK(reader.videoProperties().width == 64);
+  }
+  TEST_CASE("Intra-only live video is read ahead and decoded only when taken", "[Video][Network]")
+  {
+    // MJPEG over RTSP stands in for a camera: a live source whose frames decode independently.
+    const int port = testPort(5);
+    const std::string url = fmt::format("rtsp://127.0.0.1:{}/live", port);
+    Sender sender(url, "rtsp", {5000ms}, 0ms, 500ms, "mjpeg");
+    NetworkStreamParameters params;
+    params.url = url;
+    params.listen = true;
+    params.openTimeout = 8;
+    params.readTimeout = 3;
+    params.preferRgb = true;
+    auto opened = FfmpegMediaContainer::openNetworkStream(params);
+    REQUIRE(opened.isSuccess());
+    auto container = std::static_pointer_cast<FfmpegMediaContainer>(opened.value());
+    std::size_t video = 0;
+    while(video < container->streamCount() && container->streamType(video) != StreamType::Video)
+      ++video;
+    REQUIRE(video < container->streamCount());
+    container->armReadDeadline();
+    auto made = container->createIterator(video);
+    REQUIRE(made.isSuccess());
+    auto iterator = std::dynamic_pointer_cast<FfmpegMultiStreamIterator>(made.value());
+    REQUIRE(iterator);
+    REQUIRE(iterator->canDeferDecode());
+
+    std::atomic<int> decoded {0};
+    LatestFrameReader::PendingSourceT source = [iterator, &decoded]() -> LatestFrameReader::PendingFrameT {
+      auto pending = FfmpegMultiStreamIterator::readPending(iterator);
+      if(!pending.isSuccess())
+        return {};
+      return [decode = pending.value(), &decoded]() {
+        ++decoded;
+        return decode();
+      };
+    };
+    {
+      LatestFrameReader reader(LatestFrameReader::DecodeWhenTaken {}, source);
+      // Take a frame now and then: the reader reads every frame (25 fps) but only these are decoded.
+      int taken = 0;
+      for(int i = 0; i < 4; ++i) {
+        std::this_thread::sleep_for(300ms);
+        auto frame = reader.next();
+        REQUIRE(frame);
+        ++taken;
+        auto *rgb = dynamic_cast<FrameData<Array<PixelRGB8, 2>> *>(frame.get());
+        REQUIRE(rgb);
+        CHECK(rgb->data().range(1).size() == 64);
+        const auto pixel = rgb->data()[20][30];
+        CHECK(std::abs(int(pixel.get<ImageChannel::Red>()) - 200) < 16);
+        CHECK(std::abs(int(pixel.get<ImageChannel::Green>()) - 40) < 16);
+      }
+      CHECK(decoded == taken);
+      CHECK(reader.droppedFrames() >= 10);// read but never decoded
+    }
   }
 }// namespace Ravl2::Video

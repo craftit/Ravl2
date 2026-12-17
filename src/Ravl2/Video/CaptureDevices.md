@@ -350,6 +350,12 @@ frame newer than the last one returned, and the frames in between are dropped. T
 wants: low latency rather than every frame. The same behaviour is available through the Video API as
 `Ravl2::Video::LatestFrameReader`, which also counts the frames it dropped.
 
+For a camera whose frames decode on their own (MJPEG, raw YUYV, through FFmpeg), the background thread only reads:
+it copies each frame's data and keeps the newest, and `get()` decodes the one it takes, on the caller's thread. A
+camera at 30 fps read 4 times a second then costs 4 decodes (and conversions) a second, not 30. Other video
+(H.264 cameras, network streams) is decoded as it arrives, as each frame depends on the ones before. The raw V4L2
+formats and macOS capture copy each frame as it arrives (they have nothing to decode).
+
 ## Network streams
 
 Live video over the network is read the same way: `rtsp://`, `rtsps://`, `srt://`, `udp://` and `rtp://`

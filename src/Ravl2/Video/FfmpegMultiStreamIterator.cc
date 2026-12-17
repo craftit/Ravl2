@@ -5,6 +5,7 @@
 
 #include "Ravl2/Video/FfmpegMultiStreamIterator.hh"
 #include "Ravl2/Video/JpegFrameDecoder.hh"
+#include <cstring>
 #include "Ravl2/Pixel/PixelPlane.hh"
 #include "Ravl2/Pixel/Pixel.hh"
 #include "Ravl2/Pixel/Colour.hh"
@@ -1921,6 +1922,108 @@ namespace Ravl2::Video
     }
   }
 
+  bool FfmpegMultiStreamIterator::canDeferDecode() const
+  {
+    if (!ffmpegContainer().isLiveDevice() || m_streamIndices.size() != 1 || m_codecContexts.empty() || m_codecContexts[0] == nullptr
+        || m_streams.empty() || m_streams[0]->codecpar->codec_type != AVMEDIA_TYPE_VIDEO)
+      return false;
+    const AVCodecDescriptor *descriptor = avcodec_descriptor_get(m_codecContexts[0]->codec_id);
+    return descriptor != nullptr && (descriptor->props & AV_CODEC_PROP_INTRA_ONLY) != 0;
+  }
+
+  VideoResult<FfmpegMultiStreamIterator::PendingFrameT> FfmpegMultiStreamIterator::readPending(const std::shared_ptr<FfmpegMultiStreamIterator> &self)
+  {
+    assert(self && self->canDeferDecode());
+    AVPacketPtr packet(av_packet_alloc());
+    if (!packet)
+      return VideoResult<PendingFrameT>(VideoErrorCode::ResourceUnavailable);
+    for (;;)
+    {
+      av_packet_unref(packet.get());
+      self->ffmpegContainer().armReadDeadline();// Network streams: the read fails after the read timeout.
+      const int result = self->readPacket(packet.get());
+      if (result == StalledDevice)
+        return VideoResult<PendingFrameT>(VideoErrorCode::ResourceUnavailable);
+      if (result == AVERROR_EOF)
+        return VideoResult<PendingFrameT>(VideoErrorCode::EndOfStream);
+      if (result < 0)
+        return VideoResult<PendingFrameT>(FfmpegMediaContainer::convertFfmpegError(result));
+      if (packet->stream_index >= 0 && static_cast<std::size_t>(packet->stream_index) == self->m_streamIndices[0])
+        break;
+    }
+    // Our own copy of the data: a device's packet can be its capture buffer, which it needs back.
+    std::shared_ptr<AVPacket> copy(av_packet_alloc(), [](AVPacket *p) { av_packet_free(&p); });
+    if (!copy || av_new_packet(copy.get(), packet->size) < 0 || av_packet_copy_props(copy.get(), packet.get()) < 0)
+      return VideoResult<PendingFrameT>(VideoErrorCode::ResourceUnavailable);
+    if (packet->size > 0)
+      std::memcpy(copy->data, packet->data, static_cast<std::size_t>(packet->size));
+    return VideoResult<PendingFrameT>(PendingFrameT([self, copy]() -> std::shared_ptr<Frame> {
+      std::lock_guard lock(self->m_decodeMutex);
+      auto frames = self->decodePacket(copy.get(), 0);
+      if (!frames.isSuccess() || frames.value().empty())
+      {
+        if (!frames.isSuccess() && frames.error() != VideoErrorCode::NeedMoreData)
+          SPDLOG_WARN("Error decoding a captured frame: {}", toString(frames.error()));
+        return nullptr;
+      }
+      return frames.value().front();
+    }));
+  }
+
+  int FfmpegMultiStreamIterator::readPacket(AVPacket *packet)
+  {
+    auto &container = ffmpegContainer();
+    int result = av_read_frame(container.m_formatContext, packet);
+    if (result == AVERROR(EAGAIN) && container.isLiveDevice())
+    {
+      if (container.m_deviceStalled)
+        return StalledDevice;
+      // Non-blocking capture device with no frame ready: wait for one, up to its read timeout, so a camera that
+      // stops delivering (e.g. after corrupted buffers) ends the stream with an error instead of stalling.
+      // Waiting is on the device's descriptor, so the thread sleeps until a frame is ready; it used to retry
+      // every 0.5 ms, 2000 wake-ups and device calls a second (7.8% of a core reading 5 fps).
+      const auto start = std::chrono::steady_clock::now();
+      const auto timeout = std::chrono::duration<float>(container.readTimeout());
+      while (result == AVERROR(EAGAIN))
+      {
+        const auto waited = std::chrono::steady_clock::now() - start;
+        if (container.readTimeout() > 0 && waited > timeout)
+        {
+          SPDLOG_ERROR("Capture device delivered no frame for {} s; giving up", container.readTimeout());
+          container.m_deviceStalled = true;
+          return StalledDevice;
+        }
+        bool waitedOnDevice = false;
+#ifdef __linux__
+        if (container.m_deviceFd >= 0)
+        {
+          // Up to the time left (at most 100 ms at a time; forever when there's no timeout).
+          int waitMs = 100;
+          if (container.readTimeout() > 0)
+          {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(timeout - waited).count();
+            waitMs = static_cast<int>(std::clamp<long long>(static_cast<long long>(left) + 1, 1, 100));
+          }
+          pollfd device {container.m_deviceFd, POLLIN, 0};
+          const int ready = ::poll(&device, 1, waitMs);
+          if (ready >= 0 || errno == EINTR)
+            waitedOnDevice = (device.revents & (POLLERR | POLLNVAL)) == 0;
+          if (!waitedOnDevice)
+          {
+            SPDLOG_DEBUG("Capture device descriptor can't be waited on; polling instead");
+            container.m_deviceFd = -1;
+          }
+        }
+#endif
+        if (!waitedOnDevice)
+          std::this_thread::sleep_for(std::chrono::microseconds(500));
+        av_packet_unref(packet);
+        result = av_read_frame(container.m_formatContext, packet);
+      }
+    }
+    return result;
+  }
+
   VideoResult<void> FfmpegMultiStreamIterator::fillPacketQueue()
   {
     // Clear any existing items in the queue if we just did a seek operation
@@ -1947,56 +2050,10 @@ namespace Ravl2::Video
       // Clear any previous packet data
       av_packet_unref(m_packet.get());
 
-      // Read a packet
-      auto&container = ffmpegContainer();
-      int result = av_read_frame(container.m_formatContext, m_packet.get());
-      if (result == AVERROR(EAGAIN) && container.isLiveDevice())
-      {
-        if (container.m_deviceStalled)
-          return VideoResult<void>(VideoErrorCode::ResourceUnavailable);
-        // Non-blocking capture device with no frame ready: wait for one, up to its read timeout, so a camera that
-        // stops delivering (e.g. after corrupted buffers) ends the stream with an error instead of stalling.
-        // Waiting is on the device's descriptor, so the thread sleeps until a frame is ready; it used to retry
-        // every 0.5 ms, 2000 wake-ups and device calls a second (7.8% of a core reading 5 fps).
-        const auto start = std::chrono::steady_clock::now();
-        const auto timeout = std::chrono::duration<float>(container.readTimeout());
-        while (result == AVERROR(EAGAIN))
-        {
-          const auto waited = std::chrono::steady_clock::now() - start;
-          if (container.readTimeout() > 0 && waited > timeout)
-          {
-            SPDLOG_ERROR("Capture device delivered no frame for {} s; giving up", container.readTimeout());
-            container.m_deviceStalled = true;
-            return VideoResult<void>(VideoErrorCode::ResourceUnavailable);
-          }
-          bool waitedOnDevice = false;
-#ifdef __linux__
-          if (container.m_deviceFd >= 0)
-          {
-            // Up to the time left (at most 100 ms at a time; forever when there's no timeout).
-            int waitMs = 100;
-            if (container.readTimeout() > 0)
-            {
-              const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(timeout - waited).count();
-              waitMs = static_cast<int>(std::clamp<long long>(static_cast<long long>(left) + 1, 1, 100));
-            }
-            pollfd device {container.m_deviceFd, POLLIN, 0};
-            const int ready = ::poll(&device, 1, waitMs);
-            if (ready >= 0 || errno == EINTR)
-              waitedOnDevice = (device.revents & (POLLERR | POLLNVAL)) == 0;
-            if (!waitedOnDevice)
-            {
-              SPDLOG_DEBUG("Capture device descriptor can't be waited on; polling instead");
-              container.m_deviceFd = -1;
-            }
-          }
-#endif
-          if (!waitedOnDevice)
-            std::this_thread::sleep_for(std::chrono::microseconds(500));
-          av_packet_unref(m_packet.get());
-          result = av_read_frame(container.m_formatContext, m_packet.get());
-        }
-      }
+      // Read a packet (a capture device is waited for, up to its read timeout)
+      int result = readPacket(m_packet.get());
+      if (result == StalledDevice)
+        return VideoResult<void>(VideoErrorCode::ResourceUnavailable);
 
       if (result < 0)
       {
