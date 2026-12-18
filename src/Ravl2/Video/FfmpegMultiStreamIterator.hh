@@ -107,7 +107,9 @@ namespace Ravl2::Video
     //! Seek to a specific timestamp across all streams
     VideoResult<void> seek(MediaTime timestamp, SeekFlags flags = SeekFlags::Precise) override;
 
-    //! Seek to a specific frame/chunk index
+    //! Seek to a specific frame/chunk index.
+    //! @note An estimate from the stream's start time and average frame rate: exact for constant-rate video
+    //!   without gaps, otherwise possibly another frame (with no error). seek() by time is exact.
     VideoResult<void> seekToIndex(int64_t index) override;
 
     //! Get a specific frame by its unique ID
@@ -319,6 +321,10 @@ namespace Ravl2::Video
     //! Reads and decodes packets from all streams until the queue reaches m_minQueueSize.
     //! Frames are sorted by their presentation timestamp (frame PTS) to handle B-frame reordering.
     VideoResult<void> fillPacketQueue();
+
+    //! Seek the demuxer to 'target' (us) as 'flags' say (to a keyframe at or after it for Next, else at or before
+    //! it), flush the decoders, and read the first frame there.
+    VideoResult<void> seekAndRead(int64_t target, SeekFlags flags);
 
     //! What readPacket() returns when a capture device has stopped delivering.
     static constexpr int StalledDevice = std::numeric_limits<int>::min();

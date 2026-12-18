@@ -9,6 +9,7 @@
 #include <string>
 #include <utility>
 
+#include <catch2/generators/catch_generators.hpp>
 #include "Ravl2/Catch2checks.hh"
 #include "Ravl2/IO/OutputSequence.hh"
 #include "Ravl2/Pixel/Pixel.hh"
@@ -789,5 +790,102 @@ namespace Ravl2::Video
       CHECK_FALSE(FfmpegMediaWriter::open(path.string(), {{"attachments", {{{"name", "a.json"}, {"data", "{}"}}}}}).isSuccess());
       std::filesystem::remove(path);
     }
+  }
+  TEST_CASE("Seeks land on the frame asked for in open-GOP video", "[Video][IO]")
+  {
+    // Frame n is a flat grey of 20 + 6n, so the picture says which frame it is. Open GOPs (x264's open-gop with
+    // B-frames) put frames shown before a keyframe after it in the file: a seek used to start at that keyframe,
+    // where they can't be decoded, and land 1 to 3 frames late, reporting success.
+    // x265 uses open GOPs by default.
+    const std::string codec = GENERATE(as<std::string> {}, "libx264", "libx265");
+    INFO(codec);
+    const auto path = temporaryVideoPath(".mp4");
+    const int count = 36;
+    {
+      nlohmann::json options {{"codec", codec}, {"fps", 30}, {"gop", 12}, {"crf", 5}};
+      if(codec == "libx264")
+        options["encoderOptions"] = {{"bf", 3}, {"x264-params", "open-gop=1:scenecut=0"}};
+      else
+        options["encoderOptions"] = {{"x265-params", "open-gop=1:scenecut=0:log-level=error"}};
+      auto writer = FfmpegMediaWriter::open(path.string(), options);
+      if(!writer.isSuccess())
+        SKIP("No " << codec << " encoder");
+      for(int n = 0; n < count; ++n) {
+        Array<PixelRGB8, 2> image({48, 64});
+        const auto grey = static_cast<uint8_t>(20 + 6 * n);
+        fill(image, PixelRGB8(grey, grey, grey));
+        REQUIRE(writer.value()->writeVideo(image));
+      }
+      REQUIRE(writer.value()->close());
+    }
+    FfmpegMediaContainer::FileOptions options;
+    options.hardwareDecode = false;
+    options.deliverRgb = true;
+    auto container = FfmpegMediaContainer::openFile(path.string(), options);
+    REQUIRE(container.isSuccess());
+    auto made = container.value()->createIterator(0);
+    REQUIRE(made.isSuccess());
+    auto it = made.value();
+    const auto frameNumber = [&it]() {
+      auto *rgb = dynamic_cast<FrameData<Array<PixelRGB8, 2>> *>(it->currentFrame().get());
+      REQUIRE(rgb);
+      return int(std::lround((double(rgb->data()[24][32].get<ImageChannel::Green>()) - 20.0) / 6.0));
+    };
+
+    std::vector<MediaTime> times;
+    while(it->currentFrame()) {
+      CHECK(frameNumber() == int(times.size()));
+      times.push_back(it->currentFrame()->timestamp());
+      (void)it->next();
+    }
+    REQUIRE(times.size() == std::size_t(count));
+
+    // Every frame, in an order that jumps back and forth across GOPs.
+    for(int k = 0; k < count; ++k) {
+      const int n = (k * 7) % count;
+      REQUIRE(it->seek(times[std::size_t(n)], SeekFlags::Precise).isSuccess());
+      CHECK(it->currentFrame()->timestamp() == times[std::size_t(n)]);
+      CHECK(frameNumber() == n);
+    }
+    // Back from the last frame, one at a time.
+    REQUIRE(it->seek(times.back(), SeekFlags::Precise).isSuccess());
+    for(int n = count - 2; n >= 0; --n) {
+      REQUIRE(it->previous().isSuccess());
+      CHECK(frameNumber() == n);
+    }
+    container.value()->close();
+    std::filesystem::remove(path);
+  }
+  TEST_CASE("seekToIndex counts from the stream's first frame", "[Video][IO]")
+  {
+    // A file starting at 5 s: index n used to be taken as the time n / fps, before the first frame.
+    const auto path = temporaryVideoPath(".mkv");
+    const int count = 20;
+    {
+      auto writer = FfmpegMediaWriter::open(path.string(), {{"fps", 30}, {"timeOrigin", 0}});
+      REQUIRE(writer.isSuccess());
+      for(int n = 0; n < count; ++n) {
+        Array<PixelRGB8, 2> image({48, 64});
+        const auto grey = static_cast<uint8_t>(20 + 6 * n);
+        fill(image, PixelRGB8(grey, grey, grey));
+        REQUIRE(writer.value()->writeVideo(image, MediaTime(5000000 + int64_t(n) * 1000000 / 30)));
+      }
+      REQUIRE(writer.value()->close());
+    }
+    FfmpegMediaContainer::FileOptions options;
+    options.deliverRgb = true;
+    auto container = FfmpegMediaContainer::openFile(path.string(), options);
+    REQUIRE(container.isSuccess());
+    auto it = container.value()->createIterator(0).value();
+    REQUIRE(it->currentFrame());
+    CHECK(it->currentFrame()->timestamp() >= MediaTime(4990000));
+    for(int n : {7, 0, 19, 12}) {
+      REQUIRE(it->seekToIndex(n).isSuccess());
+      auto *rgb = dynamic_cast<FrameData<Array<PixelRGB8, 2>> *>(it->currentFrame().get());
+      REQUIRE(rgb);
+      CHECK(int(rgb->data()[24][32].get<ImageChannel::Green>()) == 20 + 6 * n);
+    }
+    container.value()->close();
+    std::filesystem::remove(path);
   }
 } // namespace Ravl2::Video

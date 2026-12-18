@@ -2,3 +2,5 @@
 # NVIDIA's driver leaks a little in cuInit when a second NVDEC decoder is opened; not ours to fix.
 leak:libcuda.so
 leak:libnvcuvid.so
+# libx265 keeps one block from x265_encoder_open for the life of the process (1168 bytes, once); not ours to fix.
+leak:libx265.so

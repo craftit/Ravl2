@@ -331,6 +331,13 @@ namespace Ravl2::Video
           else
             throw std::invalid_argument("Load hint 'hwDecode' must be \"auto\" or \"none\"");
         }
+        // Load hint "decodeThreads": threads per software decoder (0, the default: FFmpeg's choice, one per core).
+        if (ctx.mFormatHint.contains("decodeThreads")) {
+          const auto &value = ctx.mFormatHint["decodeThreads"];
+          if (!value.is_number_integer() || value.get<int>() < 0)
+            throw std::invalid_argument("Load hint 'decodeThreads' must be a whole number, 0 or more");
+          fileOptions.decodeThreads = value.get<int>();
+        }
         // Asked for RGB8 (or timestamped RGB8): let swscale convert, in one SIMD pass with the file's matrix,
         // rather than delivering YCbCr for RAVL2 to convert pixel by pixel.
         {

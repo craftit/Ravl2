@@ -29,7 +29,7 @@ namespace Ravl2::Video
     //! @param path Output file path, or a network URL (udp://, rtsp://, srt://, rtmp://) with the "format" option.
     //! @param options JSON options including format (FFmpeg muxer name, e.g. mpegts; else from the extension),
     //!   fps, codec, crf, preset, pixelFormat, audio, hwAccel, timeOrigin,
-    //!   metadata / videoMetadata / audioMetadata (tags), attachments (Matroska) and muxerOptions (see
+    //!   metadata / videoMetadata / audioMetadata (tags), attachments (Matroska), muxerOptions and encoderOptions (see
     //!   Video/ReadMe.md).
     //! @return A writer on success, or a video error code.
     [[nodiscard]] static VideoResult<std::shared_ptr<FfmpegMediaWriter>> open(const std::string &path,

@@ -161,6 +161,8 @@ A recording can describe itself, so it says what it is without its sidecar:
 - `attachments` (Matroska only): files stored in the container, e.g.
   `[{"name": "sidecar.json", "mimeType": "application/json", "data": "<the JSON>"}]`.
 - `muxerOptions`: options for FFmpeg's muxer (`avformat_write_header`), e.g. `{"movflags": "+faststart"}`.
+- `encoderOptions`: options for FFmpeg's video encoder (`avcodec_open2`), e.g. `{"bf": 3, "x264-params":
+  "open-gop=1"}`; one the encoder doesn't have is warned about.
 - `format`: the container, as an FFmpeg muxer name (e.g. `mpegts`, `rtsp`, `flv`), for writing to a network URL
   (`udp://`, `rtsp://`, `srt://`, `rtmp://`); otherwise it's chosen from the file's extension.
 
@@ -191,7 +193,7 @@ for(const auto &frame : openInputStream<Video::TimedImage<Array<uint16_t, 2>>>("
 The writer has one video stream: colour and depth go in separate files with the same `timeOrigin`.
 
 The JSON format hint accepts `fps`, `codec`, `crf`, `bitrate`, `preset`, `gop`,
-`pixelFormat`, `timeOrigin`, `metadata`, `videoMetadata`, `audioMetadata`, `attachments`, `muxerOptions`,
+`pixelFormat`, `timeOrigin`, `metadata`, `videoMetadata`, `audioMetadata`, `attachments`, `muxerOptions`, `encoderOptions`,
 `colourMatrix` (`"bt601"` or `"bt709"`: the YCbCr matrix written; by default the
 matrix of the first frame if it's a YCbCr image, else BT.601), and `hwAccel` (`"none"` by default, or `"auto"` to try FFmpeg's
 VideoToolbox, NVENC, QSV, or AMF encoders before falling back to software). Set

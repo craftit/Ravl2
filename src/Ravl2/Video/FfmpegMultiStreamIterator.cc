@@ -781,11 +781,40 @@ namespace Ravl2::Video
       SPDLOG_ERROR("Failed to seek: container is not open");
       return VideoResult<void>(VideoErrorCode::InvalidOperation);
     }
+    const int64_t target = timestamp.count();
+    auto result = seekAndRead(target, flags);
+    if (!result.isSuccess() || flags != SeekFlags::Precise)
+      return result;
 
+    // Precise. The first frame out can be later than the target when the target is one of the frames an open GOP
+    // shows before its keyframe (x264's open-gop, x265's default): the demuxer starts at that keyframe, and the
+    // frames before it can't be decoded without the previous GOP. Start further back until the first frame is at or
+    // before the target (or the start of the file is reached: the target is before the first frame).
+    const int64_t start = container.m_formatContext->start_time != AV_NOPTS_VALUE ? container.m_formatContext->start_time : 0;
+    int64_t seekPoint = target;
+    for (int64_t back = AV_TIME_BASE / 10; currentFrame()->timestamp() > timestamp && seekPoint > start; back *= 4)
+    {
+      seekPoint = std::max(start, target - back);
+      result = seekAndRead(seekPoint, SeekFlags::Keyframe);
+      if (!result.isSuccess())
+        return result;
+    }
+    // Decode forward from the keyframe to the first frame at or after the target.
+    while (currentFrame() && currentFrame()->timestamp() < timestamp)
+    {
+      result = next();
+      if (!result.isSuccess())
+        return result;
+    }
+    return VideoResult<void>();
+  }
+
+  VideoResult<void> FfmpegMultiStreamIterator::seekAndRead(int64_t target, SeekFlags flags)
+  {
+    auto &container = ffmpegContainer();
     // Let the demuxer find a keyframe: at or after the target for Next, otherwise at or before it. (A byte seek on
     // the IO context behind the demuxer's back did nothing for mov/mkv, and AVSEEK_FLAG_ANY decoded from
     // non-keyframes.) MediaTime is in AV_TIME_BASE units, which is what stream index -1 expects.
-    const int64_t target = timestamp.count();
     int result = (flags == SeekFlags::Next)
                    ? avformat_seek_file(container.m_formatContext, -1, target, target, INT64_MAX, 0)
                    : avformat_seek_file(container.m_formatContext, -1, INT64_MIN, target, target, 0);
@@ -833,17 +862,6 @@ namespace Ravl2::Video
       return nextResult;
     if (!currentFrame())
       return VideoResult<void>(VideoErrorCode::EndOfStream);
-
-    // Precise: decode forward from the keyframe to the first frame at or after the target.
-    if (flags == SeekFlags::Precise)
-    {
-      while (currentFrame() && currentFrame()->timestamp() < timestamp)
-      {
-        nextResult = next();
-        if (!nextResult.isSuccess())
-          return nextResult;
-      }
-    }
     return VideoResult<void>();
   }
 
@@ -855,9 +873,13 @@ namespace Ravl2::Video
       auto* stream = m_streams[i];
       if (stream && stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.den > 0)
       {
-        // Calculate estimated timestamp from frame index and frame rate
+        // An estimate: the stream's start plus the index at its average frame rate. Exact for constant-rate video
+        // without gaps; a variable rate or a gap puts it on another frame. Aimed half a frame early, so times rounded
+        // to the container's time base (Matroska's milliseconds) still land on the frame.
         double fps = static_cast<double>(stream->avg_frame_rate.num) / stream->avg_frame_rate.den;
-        int64_t estimatedTime = static_cast<int64_t>((static_cast<double>(index) / fps) * static_cast<double>(AV_TIME_BASE));
+        int64_t estimatedTime = static_cast<int64_t>((std::max(0.0, static_cast<double>(index) - 0.5) / fps) * static_cast<double>(AV_TIME_BASE));
+        if (stream->start_time != AV_NOPTS_VALUE)
+          estimatedTime += av_rescale_q(stream->start_time, stream->time_base, AVRational {1, AV_TIME_BASE});
 
         SPDLOG_DEBUG("Seeking to index {} using estimated timestamp {} us (fps: {})",
                      index, estimatedTime, fps);

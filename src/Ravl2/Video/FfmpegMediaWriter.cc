@@ -408,6 +408,20 @@ namespace Ravl2::Video
       return writeMuxPacket(impl, packet);
     }
 
+    //! avcodec_open2() for the video encoder, with the "encoderOptions" option (e.g. {"x264-params": "open-gop=1"}).
+    int openVideoEncoder(FfmpegMediaWriter::Impl &impl)
+    {
+      AVDictionary *options = nullptr;
+      if(impl.options.contains("encoderOptions") && !setMetadata(options, impl.options.at("encoderOptions"), "encoderOptions"))
+        return AVERROR(EINVAL);
+      const int result = avcodec_open2(impl.videoCodec.get(), impl.videoEncoder, &options);
+      for(const AVDictionaryEntry *unused = av_dict_get(options, "", nullptr, AV_DICT_IGNORE_SUFFIX); unused != nullptr;
+          unused = av_dict_get(options, "", unused, AV_DICT_IGNORE_SUFFIX))
+        SPDLOG_WARN("Encoder '{}' has no option '{}'", impl.videoEncoder->name, unused->key);
+      av_dict_free(&options);
+      return result;
+    }
+
     bool receivePackets(FfmpegMediaWriter::Impl &impl, AVCodecContext *codec, AVStream *stream)
     {
       AVPacketPtr packet(av_packet_alloc());
@@ -562,7 +576,7 @@ namespace Ravl2::Video
         if(impl.videoEncoder->id == AV_CODEC_ID_MJPEG && (muxer == "rtp" || muxer == "rtsp"))
           av_opt_set(impl.videoCodec->priv_data, "huffman", "default", 0);
       }
-      int result = avcodec_open2(impl.videoCodec.get(), impl.videoEncoder, nullptr);
+      int result = openVideoEncoder(impl);
       if(result < 0 && impl.hardware && impl.options.value("hwAccel", std::string("none")) == "auto") {
         SPDLOG_WARN("Hardware encoder '{}' failed to open; falling back to software: {}", impl.videoCodecName, ffmpegError(result));
         impl.videoCodec.reset();
@@ -586,7 +600,7 @@ namespace Ravl2::Video
                                      : firstSupportedPixelFormat(impl.videoEncoder, impl.videoCodec.get());
         if(impl.format->oformat->flags & AVFMT_GLOBALHEADER)
           impl.videoCodec->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-        result = avcodec_open2(impl.videoCodec.get(), impl.videoEncoder, nullptr);
+        result = openVideoEncoder(impl);
       }
       if(result < 0) {
         SPDLOG_ERROR("FFmpeg could not open video encoder '{}': {}", impl.videoEncoder->name, ffmpegError(result));

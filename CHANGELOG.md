@@ -27,6 +27,14 @@ may have relied on or worked around: check code that uses them.
 
 ### Changed
 
+- Video files decode with FFmpeg's threads (one per core) instead of one thread: a 1080p H.264 clip went from 3.0 to
+  0.3 ms a frame (EnkiAnnotate measured 59 to 5.6 ms for 4K HEVC). `FileOptions::decodeThreads` (load hint
+  `"decodeThreads"`) sets the number; 1 is the old behaviour, which may suit many files decoded at once. Live devices
+  and network streams still decode on one thread.
+- `FfmpegMultiStreamIterator::seekToIndex()` counts from the stream's first frame (a file starting at 5 s went to
+  the time index/fps, before it) and aims half a frame early (Matroska's millisecond times put some frames one
+  late). It's still an estimate from the average frame rate: exact for constant-rate video without gaps, and now
+  documented as such.
 - `latest=1` cameras with MJPEG or raw YUYV (through FFmpeg) decode only the frames that are taken: the background
   thread copies each frame's data and keeps the newest, and `get()` decodes it (`LatestFrameReader` with
   `DecodeWhenTaken`, `FfmpegMultiStreamIterator::readPending()`). Frames now decode on the reading thread, not the
@@ -292,6 +300,9 @@ may have relied on or worked around: check code that uses them.
 
 ### Fixed
 
+- Precise seeks in open-GOP video (x264's open-gop, x265's default) returned success on a frame 1 to 3 late when
+  the target was a frame shown before its GOP's keyframe; `previous()` got stuck on such a frame. The seek now starts
+  further back when the first frame decoded is past the target. Found by EnkiAnnotate.
 - `FfmpegMediaWriter` couldn't write MPEG-1 or MPEG-2 video (`codec: mpeg2video`): the encoder was given a 1/90000
   time base, which they refuse; they now get the frame period, as MPEG-4 did.
 - macOS cameras refused rates below the top of their ranges (`camera://0?fps=15` on a camera offering 15–30 fps):
@@ -487,6 +498,8 @@ may have relied on or worked around: check code that uses them.
 
 ### Added
 
+- `FfmpegMediaWriter` option `encoderOptions`: FFmpeg options for the video encoder, e.g.
+  `{"bf": 3, "x264-params": "open-gop=1"}`.
 - `SegmentExtrema`, `SegmentExtremaLinear` and `SegmentExtremaER::applyRegions(image)`: each region `apply()` gives, with the
   measurements made in finding it (`SegmentExtremaCore::ExtremalRegion`: threshold, margin, area, perimeter, Euler number (ER only),
   the grey levels it starts and merges at, touching the edge), which `apply()` drops.

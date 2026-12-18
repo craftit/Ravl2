@@ -57,6 +57,10 @@ namespace Ravl2::Video
       //! Deliver video as Array<PixelRGB8, 2>, converted by swscale in the file's own matrix and range (one
       //! SIMD pass). RavlIO sets this when RGB8 is asked for. Off: video comes in its own layout and YCbCr family.
       bool deliverRgb = false;
+      //! Threads each software decoder uses: 0 (default) lets FFmpeg choose (one per core, frame and slice
+      //! threading), 1 decodes on the reading thread. Fewer suit many files decoded at once. Through RavlIO: the
+      //! load hint "decodeThreads".
+      int decodeThreads = 0;
     };
 
     //! Open a media file with options. Through RavlIO: the load hint "hwDecode": "auto" (default) or "none".
