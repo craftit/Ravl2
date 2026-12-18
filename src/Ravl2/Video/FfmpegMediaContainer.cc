@@ -11,7 +11,9 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <iostream>
+#include <optional>
 #include <fmt/format.h>
 extern "C" {
 #include <libavutil/pixdesc.h>
@@ -19,8 +21,6 @@ extern "C" {
 
 #ifdef __linux__
 #include <filesystem>
-#include <future>
-#include <optional>
 #include <set>
 #include <sys/ioctl.h>
 #include <linux/videodev2.h>

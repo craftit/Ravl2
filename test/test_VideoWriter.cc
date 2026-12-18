@@ -860,7 +860,20 @@ namespace Ravl2::Video
     for(int n = count - 2; n >= 0; --n) {
       REQUIRE(it->previous().isSuccess());
       CHECK(frameNumber() == n);
+      if(n % 5 == 0) {
+        // next() carries on from the frame previous() stepped back to.
+        REQUIRE(it->next().isSuccess());
+        CHECK(frameNumber() == n + 1);
+        REQUIRE(it->previous().isSuccess());
+        CHECK(frameNumber() == n);
+      }
     }
+    // From the end (past the last frame) back to the last.
+    REQUIRE(it->seek(times.back(), SeekFlags::Precise).isSuccess());
+    CHECK_FALSE(it->next().isSuccess());
+    REQUIRE(it->previous().isSuccess());
+    CHECK(frameNumber() == count - 1);
+    CHECK_FALSE(it->next().isSuccess());
     container.value()->close();
     std::filesystem::remove(path);
   }

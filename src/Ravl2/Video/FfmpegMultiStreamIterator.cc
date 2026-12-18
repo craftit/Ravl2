@@ -748,8 +748,8 @@ namespace Ravl2::Video
 
   VideoResult<void> FfmpegMultiStreamIterator::previous()
   {
-    // Compressed video can only be decoded forwards, so: seek to the keyframe before the current frame, decode
-    // forward to find the last frame before it, then seek precisely to that frame. Costs up to a GOP of decoding.
+    // Compressed video can only be decoded forwards, so: seek to the keyframe before the current frame and decode
+    // forward to the last frame before it, which becomes the current frame. Costs up to a GOP of decoding.
     auto &container = ffmpegContainer();
     if (!container.isOpen() || container.isLiveDevice())
       return VideoResult<void>(VideoErrorCode::InvalidOperation);
@@ -761,9 +761,10 @@ namespace Ravl2::Video
     else
       return VideoResult<void>(VideoErrorCode::InvalidOperation);
 
-    std::optional<MediaTime> before;
+    std::shared_ptr<Frame> before;// the last frame before 'current' (unconverted)
+    std::size_t beforeStream = 0;
     // Normally the first keyframe at or before current - 1 us has frames before 'current' after it; go further back
-    // if not (unusual timestamps). Only the times of the frames before 'current' are needed: they aren't converted.
+    // if not (unusual timestamps). The frames before 'current' are passed over unconverted.
     std::optional<PassOver> passOver;
     passOver.emplace(*this, current);
     for (MediaTime window(1);; window *= 8)
@@ -773,21 +774,39 @@ namespace Ravl2::Video
         break;
       while (currentFrame() && currentFrame()->timestamp() < current)
       {
-        before = currentFrame()->timestamp();
+        before = currentFrame();
+        beforeStream = m_currentStreamIndex;
         if (!next().isSuccess())
           break;
       }
       if (before || target == MediaTime(0))
         break;
     }
-    passOver.reset();
     if (!before)
     {
+      passOver.reset();
       // Already on the first frame: stay there.
       (void)seek(current, SeekFlags::Precise);
       return VideoResult<void>(VideoErrorCode::InvalidOperation);
     }
-    return seek(*before, SeekFlags::Precise);
+    // The scan stopped on the frame after 'before' (or ran off the end): that goes back on the queue, to come next.
+    if (auto after = currentFrame())
+      m_packetQueue.push(PacketInfo {after, m_currentStreamIndex, after->timestamp().count(), 0});
+    if (auto *pending = dynamic_cast<PendingVideoFrame *>(before.get()))
+      before = convertPending(*pending);
+    passOver.reset();
+    if (!before)
+    {
+      setCurrentFrame(nullptr);
+      return VideoResult<void>(VideoErrorCode::DecodingError);
+    }
+    setCurrentFrame(before);
+    m_lastFrameTime = before->timestamp();
+    m_currentStreamIndex = beforeStream;
+    if (m_currentStreamIndex < m_streamIndices.size())
+      mStreamIndex = m_streamIndices[m_currentStreamIndex];
+    m_isAtEnd = false;
+    return VideoResult<void>();
   }
 
   FfmpegMultiStreamIterator::PassOver::PassOver(FfmpegMultiStreamIterator &iterator, MediaTime before)

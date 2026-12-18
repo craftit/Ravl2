@@ -32,6 +32,8 @@ may have relied on or worked around: check code that uses them.
   seek 955 -> 168 ms, `previous()` 1735 -> 307 ms. Planes whose samples don't move when chroma is relocated
   (`moveChromaSamples`, `moveOrigin`) are shared or copied rather than interpolated, and the rest are interpolated
   row by row: 45 -> 15 ms for a 4K frame, the same values. EnkiAnnotate found these took most of a seek's time.
+- `previous()` keeps the frame before the current one as it decodes forward to find it, instead of seeking to it
+  again and decoding the same frames twice: 307 -> 172 ms on a 4K HEVC clip.
 - Video files decode with FFmpeg's threads (one per core) instead of one thread: a 1080p H.264 clip went from 3.0 to
   0.3 ms a frame (EnkiAnnotate measured 59 to 5.6 ms for 4K HEVC). `FileOptions::decodeThreads` (load hint
   `"decodeThreads"`) sets the number; 1 is the old behaviour, which may suit many files decoded at once. Live devices
@@ -305,6 +307,7 @@ may have relied on or worked around: check code that uses them.
 
 ### Fixed
 
+- `FfmpegMediaContainer.cc` didn't compile on macOS since the frame index: `<future>` was included only on Linux.
 - Precise seeks in open-GOP video (x264's open-gop, x265's default) returned success on a frame 1 to 3 late when
   the target was a frame shown before its GOP's keyframe; `previous()` got stuck on such a frame. The seek now starts
   further back when the first frame decoded is past the target. Found by EnkiAnnotate.
