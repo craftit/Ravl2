@@ -19,6 +19,8 @@ extern "C" {
 
 #ifdef __linux__
 #include <filesystem>
+#include <future>
+#include <optional>
 #include <set>
 #include <sys/ioctl.h>
 #include <linux/videodev2.h>
@@ -97,6 +99,88 @@ namespace Ravl2::Video
     if (m_deliverRgb || (m_jpegToRgb && codecId == AV_CODEC_ID_MJPEG))
       return true;
     return m_preferRgb && codecId == AV_CODEC_ID_RAWVIDEO && (pixelFormat == AV_PIX_FMT_YUYV422 || pixelFormat == AV_PIX_FMT_UYVY422);
+  }
+
+  namespace
+  {
+    //! Each stream's frame times (none for streams not indexed).
+    using FrameTimesT = std::vector<std::optional<std::vector<MediaTime>>>;
+  }// namespace
+
+  //! The frame times, built by a background task.
+  struct FfmpegMediaContainer::FrameIndex
+  {
+    using TimesT = FrameTimesT;
+    std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
+    std::shared_future<TimesT> times;
+
+    ~FrameIndex()
+    {
+      cancel->store(true);
+      if(times.valid())
+        times.wait();
+    }
+  };
+
+  namespace
+  {
+    //! Read 'path' once, without decoding, and list the presentation time of every packet of its video streams.
+    //! A stream with a packet without a time isn't indexed.
+    FrameTimesT buildFrameIndex(const std::string &path, std::size_t streams, const std::atomic<bool> &cancel)
+    {
+      FrameTimesT times(streams);
+      [[maybe_unused]] const auto start = std::chrono::steady_clock::now();
+      AVFormatContext *format = nullptr;
+      if(avformat_open_input(&format, path.c_str(), nullptr, nullptr) < 0)
+        return times;
+      const std::unique_ptr<AVFormatContext *, void (*)(AVFormatContext **)> closer(&format, avformat_close_input);
+      if(avformat_find_stream_info(format, nullptr) < 0 || format->nb_streams != streams)
+        return times;
+      for(std::size_t i = 0; i < streams; ++i) {
+        AVStream *stream = format->streams[i];
+        if(stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && (stream->disposition & AV_DISPOSITION_ATTACHED_PIC) == 0)
+          times[i].emplace();
+        else
+          stream->discard = AVDISCARD_ALL;// not read
+      }
+      AVPacketPtr packet(av_packet_alloc());
+      if(!packet)
+        return FrameTimesT(streams);
+      while(!cancel.load(std::memory_order_relaxed) && av_read_frame(format, packet.get()) >= 0) {
+        const auto i = static_cast<std::size_t>(packet->stream_index);
+        // Packets an edit list cuts are decoded but never delivered.
+        if(i < streams && times[i] && (packet->flags & AV_PKT_FLAG_DISCARD) == 0) {
+          if(packet->pts == AV_NOPTS_VALUE) {
+            SPDLOG_WARN("Frame index of '{}': stream {} has frames without a time; not indexed", path, i);
+            times[i].reset();
+          } else {
+            times[i]->push_back(MediaTime(av_rescale_q(packet->pts, format->streams[i]->time_base, AVRational {1, AV_TIME_BASE})));
+          }
+        }
+        av_packet_unref(packet.get());
+      }
+      if(cancel.load())
+        return FrameTimesT(streams);
+      std::size_t frames = 0;
+      for(auto &stream : times)
+        if(stream) {
+          std::sort(stream->begin(), stream->end());
+          frames += stream->size();
+        }
+      SPDLOG_DEBUG("Frame index of '{}': {} frames in {:.2f} s", path, frames,
+                   std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+      return times;
+    }
+  }// namespace
+
+  const std::vector<MediaTime> *FfmpegMediaContainer::frameTimes(std::size_t streamIndex) const
+  {
+    if(!m_frameIndex)
+      return nullptr;
+    const auto &times = m_frameIndex->times.get();
+    if(streamIndex >= times.size() || !times[streamIndex])
+      return nullptr;
+    return &*times[streamIndex];
   }
 
   VideoResult<std::shared_ptr<MediaContainer>> FfmpegMediaContainer::openFile(const std::string&filePath)
@@ -205,6 +289,15 @@ namespace Ravl2::Video
 
     // Extract metadata from the format context
     container->extractMetadata();
+
+    if (options.frameIndex)
+    {
+      container->m_frameIndex = std::make_shared<FrameIndex>();
+      container->m_frameIndex->times = std::async(std::launch::async, [path = filePath, streams = std::size_t(formatContext->nb_streams),
+                                                                       cancel = container->m_frameIndex->cancel]() {
+                                         return buildFrameIndex(path, streams, *cancel);
+                                       }).share();
+    }
 
     return VideoResult<std::shared_ptr<MediaContainer>>(std::static_pointer_cast<MediaContainer>(container));
   }
@@ -881,6 +974,7 @@ namespace Ravl2::Video
     // Clear metadata
     m_metadata.clear();
     m_streamTypes.clear();
+    m_frameIndex.reset();// stops building it
 
     return VideoResult<void>(VideoErrorCode::Success);
   }

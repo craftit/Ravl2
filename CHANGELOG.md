@@ -498,6 +498,10 @@ may have relied on or worked around: check code that uses them.
 
 ### Added
 
+- Exact frame numbers for video files: `FfmpegMediaContainer::FileOptions::frameIndex` (load hint
+  `"frameIndex": true`) indexes every frame's time in the background as the file opens (reading it once, without
+  decoding). With it, `seekToIndex(n)` (and RavlIO stream positions) go to exactly frame n whatever the frame rate
+  or gaps, and `positionIndex()` is the current frame's number. `FfmpegMediaContainer::frameTimes()` gives the times.
 - `FfmpegMediaWriter` option `encoderOptions`: FFmpeg options for the video encoder, e.g.
   `{"bf": 3, "x264-params": "open-gop=1"}`.
 - `SegmentExtrema`, `SegmentExtremaLinear` and `SegmentExtremaER::applyRegions(image)`: each region `apply()` gives, with the

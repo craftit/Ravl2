@@ -108,8 +108,9 @@ namespace Ravl2::Video
     VideoResult<void> seek(MediaTime timestamp, SeekFlags flags = SeekFlags::Precise) override;
 
     //! Seek to a specific frame/chunk index.
-    //! @note An estimate from the stream's start time and average frame rate: exact for constant-rate video
-    //!   without gaps, otherwise possibly another frame (with no error). seek() by time is exact.
+    //! @note Exact with a frame index (FileOptions::frameIndex): frame 'index' of the first video stream. Without
+    //!   one, an estimate from the stream's start time and average frame rate: exact for constant-rate video without
+    //!   gaps, otherwise possibly another frame (with no error). seek() by time is exact.
     VideoResult<void> seekToIndex(int64_t index) override;
 
     //! Get a specific frame by its unique ID
@@ -127,7 +128,8 @@ namespace Ravl2::Video
     //! Check if the iterator can seek
     [[nodiscard]] bool canSeek() const override;
 
-    //! Get the current position as a frame/chunk index
+    //! Get the current position as a frame/chunk index: with a frame index (FileOptions::frameIndex), the current
+    //! video frame's number; otherwise the number of next() calls since the start (not kept by seeks).
     [[nodiscard]] int64_t positionIndex() const override;
 
     //! Get the data element type held in the frames
@@ -325,6 +327,9 @@ namespace Ravl2::Video
     //! Seek the demuxer to 'target' (us) as 'flags' say (to a keyframe at or after it for Next, else at or before
     //! it), flush the decoders, and read the first frame there.
     VideoResult<void> seekAndRead(int64_t target, SeekFlags flags);
+
+    //! The frame times of the first stream the container has a frame index for, and its local index; null if none.
+    [[nodiscard]] const std::vector<MediaTime> *indexedFrameTimes(std::size_t &localIndex) const;
 
     //! What readPacket() returns when a capture device has stopped delivering.
     static constexpr int StalledDevice = std::numeric_limits<int>::min();

@@ -821,6 +821,7 @@ namespace Ravl2::Video
     FfmpegMediaContainer::FileOptions options;
     options.hardwareDecode = false;
     options.deliverRgb = true;
+    options.frameIndex = true;
     auto container = FfmpegMediaContainer::openFile(path.string(), options);
     REQUIRE(container.isSuccess());
     auto made = container.value()->createIterator(0);
@@ -839,12 +840,19 @@ namespace Ravl2::Video
       (void)it->next();
     }
     REQUIRE(times.size() == std::size_t(count));
+    // The index lists the times frames are delivered with (B-frames and the edit list they bring included).
+    const auto *indexed = std::dynamic_pointer_cast<FfmpegMediaContainer>(container.value())->frameTimes(0);
+    REQUIRE(indexed);
+    CHECK(*indexed == times);
 
     // Every frame, in an order that jumps back and forth across GOPs.
     for(int k = 0; k < count; ++k) {
       const int n = (k * 7) % count;
       REQUIRE(it->seek(times[std::size_t(n)], SeekFlags::Precise).isSuccess());
       CHECK(it->currentFrame()->timestamp() == times[std::size_t(n)]);
+      CHECK(frameNumber() == n);
+      CHECK(it->positionIndex() == n);
+      REQUIRE(it->seekToIndex(n).isSuccess());
       CHECK(frameNumber() == n);
     }
     // Back from the last frame, one at a time.
@@ -883,9 +891,66 @@ namespace Ravl2::Video
       REQUIRE(it->seekToIndex(n).isSuccess());
       auto *rgb = dynamic_cast<FrameData<Array<PixelRGB8, 2>> *>(it->currentFrame().get());
       REQUIRE(rgb);
-      CHECK(int(rgb->data()[24][32].get<ImageChannel::Green>()) == 20 + 6 * n);
+      CHECK(std::lround((rgb->data()[24][32].get<ImageChannel::Green>() - 20.0) / 6.0) == n);
     }
     container.value()->close();
+    std::filesystem::remove(path);
+  }
+  TEST_CASE("With a frame index seekToIndex goes to exactly frame n", "[Video][IO]")
+  {
+    // Uneven spacing and a 1 s gap: without the index, the frame rate estimate misses most frames.
+    const auto path = temporaryVideoPath(".mkv");
+    const int count = 30;
+    std::vector<MediaTime> written;
+    {
+      auto writer = FfmpegMediaWriter::open(path.string(), {{"fps", 30}, {"timeOrigin", 0}});
+      REQUIRE(writer.isSuccess());
+      int64_t time = 2000000;
+      for(int n = 0; n < count; ++n) {
+        Array<PixelRGB8, 2> image({48, 64});
+        const auto grey = static_cast<uint8_t>(20 + 6 * n);
+        fill(image, PixelRGB8(grey, grey, grey));
+        REQUIRE(writer.value()->writeVideo(image, MediaTime(time)));
+        written.emplace_back(time);
+        time += (n == 12) ? 1000000 : (n % 3 == 0 ? 20000 : 50000);
+      }
+      REQUIRE(writer.value()->close());
+    }
+    FfmpegMediaContainer::FileOptions options;
+    options.deliverRgb = true;
+    options.frameIndex = true;
+    auto container = FfmpegMediaContainer::openFile(path.string(), options);
+    REQUIRE(container.isSuccess());
+    auto it = container.value()->createIterator(0).value();
+    const auto *times = std::dynamic_pointer_cast<FfmpegMediaContainer>(container.value())->frameTimes(0);
+    REQUIRE(times);
+    CHECK(times->size() == std::size_t(count));
+    for(int k = 0; k < count; ++k) {
+      const int n = (k * 11) % count;
+      REQUIRE(it->seekToIndex(n).isSuccess());
+      auto *rgb = dynamic_cast<FrameData<Array<PixelRGB8, 2>> *>(it->currentFrame().get());
+      REQUIRE(rgb);
+      CHECK(std::lround((rgb->data()[24][32].get<ImageChannel::Green>() - 20.0) / 6.0) == n);
+      CHECK(it->positionIndex() == n);
+    }
+    (void)it->next();
+    CHECK(it->positionIndex() == ((11 * (count - 1)) % count) + 1);
+    // Past the last frame: the end.
+    CHECK(it->seekToIndex(count).error() == VideoErrorCode::EndOfStream);
+    CHECK_FALSE(it->currentFrame());
+    container.value()->close();
+
+    // Through RavlIO, with the load hint.
+    {
+      auto stream = openInputStream<Array<PixelRGB8, 2>>(path.string(), nlohmann::json {{"frameIndex", true}});
+      REQUIRE(stream.valid());
+      int n = 0;
+      for(auto &image : stream) {
+        CHECK(std::lround((image[24][32].get<ImageChannel::Green>() - 20.0) / 6.0) == n);
+        ++n;
+      }
+      CHECK(n == count);
+    }
     std::filesystem::remove(path);
   }
 } // namespace Ravl2::Video

@@ -338,6 +338,13 @@ namespace Ravl2::Video
             throw std::invalid_argument("Load hint 'decodeThreads' must be a whole number, 0 or more");
           fileOptions.decodeThreads = value.get<int>();
         }
+        // Load hint "frameIndex": true indexes every frame's time, so seeking to frame n is exact (see FileOptions).
+        if (ctx.mFormatHint.contains("frameIndex")) {
+          const auto &value = ctx.mFormatHint["frameIndex"];
+          if (!value.is_boolean())
+            throw std::invalid_argument("Load hint 'frameIndex' must be true or false");
+          fileOptions.frameIndex = value.get<bool>();
+        }
         // Asked for RGB8 (or timestamped RGB8): let swscale convert, in one SIMD pass with the file's matrix,
         // rather than delivering YCbCr for RAVL2 to convert pixel by pixel.
         {

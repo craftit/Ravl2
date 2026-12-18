@@ -48,7 +48,9 @@
 
 5. **Performance Optimizations**:
     - Prefetching of frames via priority queue for B-frame reordering and temporal ordering
-    - Keyframe index built lazily on first seek for byte-position seeking
+    - Files decode with FFmpeg's threads, one per core (`FileOptions::decodeThreads`, load hint `"decodeThreads"`)
+    - Seeks by time go through the demuxer's own index, decoding forward from the keyframe before the target
+      (further back in open-GOP video, where frames shown before a keyframe are stored after it)
     - Zero-copy video frame delivery using shared_ptr aliasing to FFmpeg frame buffers
     - Audio frames are copied out of FFmpeg buffers (allowing immediate buffer reuse)
     - Each frame has a unique identifier (integer) for persistent referencing within a stream
@@ -91,7 +93,11 @@
 - Everything: `openInputStream<std::shared_ptr<Video::Frame>>(...)` gives every video and audio stream's frames in
   time order, each in its decoded type.
 - Stream positions are frame (or chunk) indices: a stream can be read again from `begin()`, and a position seeks.
-  Live devices ignore positions.
+  Live devices ignore positions. Going to a position estimates the frame's time from the average frame rate, which
+  is exact only for constant-rate video without gaps; the load hint `"frameIndex": true` (`FileOptions::frameIndex`)
+  indexes every frame's time as the file opens, so a position is exactly that frame. The index is built in the
+  background by reading the file once without decoding (a 455 MB 4K clip: 0.1 s from the page cache; from disk, as
+  long as reading it), and the first seek waits for it.
 
 ## Colour
 

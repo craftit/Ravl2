@@ -7,6 +7,7 @@
 #include "Ravl2/Video/MediaContainer.hh"
 #include <atomic>
 #include <map>
+#include <optional>
 #include <string>
 #include <memory>
 #include <vector>
@@ -61,6 +62,11 @@ namespace Ravl2::Video
       //! threading), 1 decodes on the reading thread. Fewer suit many files decoded at once. Through RavlIO: the
       //! load hint "decodeThreads".
       int decodeThreads = 0;
+      //! Build an index of every video frame's time, so seekToIndex() goes to exactly frame n and positionIndex()
+      //! is the frame's number, whatever the frame rate or gaps. Built in the background as the file opens, on its
+      //! own demuxer, by reading the file once without decoding (a large file takes as long as reading it); the
+      //! first use waits for it. Through RavlIO: the load hint "frameIndex": true.
+      bool frameIndex = false;
     };
 
     //! Open a media file with options. Through RavlIO: the load hint "hwDecode": "auto" (default) or "none".
@@ -201,7 +207,17 @@ namespace Ravl2::Video
     };
     std::unique_ptr<Interrupt> m_interrupt;
 
+    //! FileOptions::frameIndex: the frame times, built in the background.
+    struct FrameIndex;
+    std::shared_ptr<FrameIndex> m_frameIndex;
+
   public:
+    //! The times of video stream 'streamIndex''s frames in presentation order (the times its frames are delivered
+    //! with), from the frame index, waiting for it if it's still being built. Null if no index was asked for
+    //! (FileOptions::frameIndex), it couldn't be built (e.g. frames without timestamps), or the stream isn't video.
+    //! Thread-safe.
+    [[nodiscard]] const std::vector<MediaTime> *frameTimes(std::size_t streamIndex) const;
+
     //! True for a container opened from a capture device (openDevice()).
     [[nodiscard]] bool isLiveDevice() const { return m_isLiveDevice; }
 

@@ -865,8 +865,35 @@ namespace Ravl2::Video
     return VideoResult<void>();
   }
 
+  const std::vector<MediaTime> *FfmpegMultiStreamIterator::indexedFrameTimes(std::size_t &localIndex) const
+  {
+    for (std::size_t i = 0; i < m_streamIndices.size(); ++i)
+      if (const auto *times = ffmpegContainer().frameTimes(m_streamIndices[i]))
+      {
+        localIndex = i;
+        return times;
+      }
+    return nullptr;
+  }
+
   VideoResult<void> FfmpegMultiStreamIterator::seekToIndex(int64_t index)
   {
+    // With a frame index (FileOptions::frameIndex): exactly frame 'index' of the first indexed video stream.
+    std::size_t indexed = 0;
+    if (const auto *times = indexedFrameTimes(indexed))
+    {
+      if (index < 0)
+        return VideoResult<void>(VideoErrorCode::InvalidArgument);
+      if (times->empty() || static_cast<std::size_t>(index) >= times->size())
+      {
+        // Past the last frame: at the end, as seeking past it by time leaves the iterator.
+        if (!times->empty())
+          (void)seek(times->back() + MediaTime(1), SeekFlags::Precise);
+        return VideoResult<void>(VideoErrorCode::EndOfStream);
+      }
+      return seek((*times)[static_cast<std::size_t>(index)], SeekFlags::Precise);
+    }
+
     // Try timestamp-based seeking if we know the frame rate (much faster than frame-by-frame)
     for (size_t i = 0; i < m_streams.size(); ++i)
     {
@@ -1136,6 +1163,10 @@ namespace Ravl2::Video
 
   int64_t FfmpegMultiStreamIterator::positionIndex() const
   {
+    // With a frame index: the current frame's number in its stream.
+    std::size_t indexed = 0;
+    if (const auto *times = indexedFrameTimes(indexed); times && currentFrame() && m_currentStreamIndex == indexed)
+      return std::lower_bound(times->begin(), times->end(), currentFrame()->timestamp()) - times->begin();
     return m_frameCounter;
   }
 
