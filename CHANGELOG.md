@@ -27,6 +27,11 @@ may have relied on or worked around: check code that uses them.
 
 ### Changed
 
+- Video read from files is converted when a frame becomes the current one, not when it's decoded: frames read ahead
+  (32 or more) and frames a seek passes over on the way to its target are never converted. A 4K HEVC clip: a precise
+  seek 955 -> 168 ms, `previous()` 1735 -> 307 ms. Planes whose samples don't move when chroma is relocated
+  (`moveChromaSamples`, `moveOrigin`) are shared or copied rather than interpolated, and the rest are interpolated
+  row by row: 45 -> 15 ms for a 4K frame, the same values. EnkiAnnotate found these took most of a seek's time.
 - Video files decode with FFmpeg's threads (one per core) instead of one thread: a 1080p H.264 clip went from 3.0 to
   0.3 ms a frame (EnkiAnnotate measured 59 to 5.6 ms for 4K HEVC). `FileOptions::decodeThreads` (load hint
   `"decodeThreads"`) sets the number; 1 is the old behaviour, which may suit many files decoded at once. Live devices

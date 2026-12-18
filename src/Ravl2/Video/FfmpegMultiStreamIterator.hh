@@ -331,6 +331,52 @@ namespace Ravl2::Video
     //! The frame times of the first stream the container has a frame index for, and its local index; null if none.
     [[nodiscard]] const std::vector<MediaTime> *indexedFrameTimes(std::size_t &localIndex) const;
 
+    //! A video frame decoded but not yet converted (a reference to the decoder's buffers): converted when it
+    //! becomes the current frame. A seek passing over frames before its target leaves them so.
+    class PendingVideoFrame final : public Frame
+    {
+    public:
+      PendingVideoFrame(StreamItemId id, MediaTime timestamp, std::size_t localIndex, int64_t following, std::shared_ptr<AVFrame> frame)
+          : Frame(id, timestamp, StreamType::Video), mLocalIndex(localIndex), mFollowing(following), mFrame(std::move(frame))
+      {}
+      [[nodiscard]] bool isValid() const override { return false; }
+      [[nodiscard]] std::any frameData() const override { return {}; }
+      [[nodiscard]] const std::type_info &dataType() const override { return typeid(void); }
+      [[nodiscard]] std::size_t localIndex() const { return mLocalIndex; }
+      [[nodiscard]] const std::shared_ptr<AVFrame> &frame() const { return mFrame; }
+      //! The time (stream time base) a frame without its own would have followed on from.
+      [[nodiscard]] int64_t following() const { return mFollowing; }
+
+    private:
+      std::size_t mLocalIndex;
+      int64_t mFollowing;
+      std::shared_ptr<AVFrame> mFrame;
+    };
+
+    //! The Frame for a decoded frame: a PendingVideoFrame for video from a file, else converted now.
+    std::shared_ptr<Frame> decodedFrameFor(AVFrame *frame, std::size_t localIndex, StreamItemId id);
+
+    //! Convert a pending frame, with the time it was decoded with. Null if that fails.
+    std::shared_ptr<Frame> convertPending(const PendingVideoFrame &pending);
+
+    //! Frames earlier than this are left unconverted by next() (PendingVideoFrame): set by PassOver.
+    std::optional<MediaTime> m_passOverBefore;
+
+    //! Passes over frames before 'before' while it lives; at the end of the outermost, a current frame left
+    //! unconverted is converted.
+    class PassOver
+    {
+    public:
+      PassOver(FfmpegMultiStreamIterator &iterator, MediaTime before);
+      ~PassOver();
+      PassOver(const PassOver &) = delete;
+      PassOver &operator=(const PassOver &) = delete;
+
+    private:
+      FfmpegMultiStreamIterator &mIterator;
+      std::optional<MediaTime> mPrevious;
+    };
+
     //! What readPacket() returns when a capture device has stopped delivering.
     static constexpr int StalledDevice = std::numeric_limits<int>::min();
 

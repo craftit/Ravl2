@@ -708,6 +708,20 @@ namespace Ravl2::Video
       m_lastDeliveredPts = nextPacket.pts;
 #endif
 
+      // Video from a file is converted as it becomes the current frame, not as it's decoded: frames read ahead
+      // that are never delivered (a seek's, the queue's) cost no conversion. A seek passing over frames before its
+      // target only needs their times, so it leaves them unconverted.
+      if (auto *pending = dynamic_cast<PendingVideoFrame *>(nextPacket.frame.get());
+          pending && !(m_passOverBefore && pending->timestamp() < *m_passOverBefore))
+      {
+        nextPacket.frame = convertPending(*pending);
+        if (!nextPacket.frame)
+        {
+          setCurrentFrame(nullptr);
+          return VideoResult<void>(VideoErrorCode::DecodingError);
+        }
+      }
+
       // Update the current frame and stream index
       setCurrentFrame(nextPacket.frame);
       if (nextPacket.frame)
@@ -749,7 +763,9 @@ namespace Ravl2::Video
 
     std::optional<MediaTime> before;
     // Normally the first keyframe at or before current - 1 us has frames before 'current' after it; go further back
-    // if not (unusual timestamps).
+    // if not (unusual timestamps). Only the times of the frames before 'current' are needed: they aren't converted.
+    std::optional<PassOver> passOver;
+    passOver.emplace(*this, current);
     for (MediaTime window(1);; window *= 8)
     {
       const MediaTime target = std::max(MediaTime(0), current - window);
@@ -764,6 +780,7 @@ namespace Ravl2::Video
       if (before || target == MediaTime(0))
         break;
     }
+    passOver.reset();
     if (!before)
     {
       // Already on the first frame: stay there.
@@ -771,6 +788,23 @@ namespace Ravl2::Video
       return VideoResult<void>(VideoErrorCode::InvalidOperation);
     }
     return seek(*before, SeekFlags::Precise);
+  }
+
+  FfmpegMultiStreamIterator::PassOver::PassOver(FfmpegMultiStreamIterator &iterator, MediaTime before)
+      : mIterator(iterator), mPrevious(iterator.m_passOverBefore)
+  {
+    iterator.m_passOverBefore = before;
+  }
+
+  FfmpegMultiStreamIterator::PassOver::~PassOver()
+  {
+    mIterator.m_passOverBefore = mPrevious;
+    if (mPrevious)
+      return;
+    // An unconverted frame never reaches the caller: convert one left current (a seek that ended on a frame before
+    // its target, which a failed one can).
+    if (auto *pending = dynamic_cast<PendingVideoFrame *>(mIterator.currentFrame().get()))
+      mIterator.setCurrentFrame(mIterator.convertPending(*pending));
   }
 
   VideoResult<void> FfmpegMultiStreamIterator::seek(MediaTime timestamp, SeekFlags flags)
@@ -782,8 +816,12 @@ namespace Ravl2::Video
       return VideoResult<void>(VideoErrorCode::InvalidOperation);
     }
     const int64_t target = timestamp.count();
+    if (flags != SeekFlags::Precise)
+      return seekAndRead(target, flags);
+    // Frames before the target are passed over unconverted (a 4K frame's conversion cost more than its decoding).
+    const PassOver passOver(*this, timestamp);
     auto result = seekAndRead(target, flags);
-    if (!result.isSuccess() || flags != SeekFlags::Precise)
+    if (!result.isSuccess())
       return result;
 
     // Precise. The first frame out can be later than the target when the target is one of the frames an open GOP
@@ -1364,7 +1402,7 @@ namespace Ravl2::Video
         }
 
         const StreamItemId id = generateUniqueFrameId(frame, localIndex);
-        auto decodedFrame = convertFrameToFrame(frame, localIndex, id);
+        auto decodedFrame = decodedFrameFor(frame, localIndex, id);
         av_frame_unref(frame);
         if (!decodedFrame)
         {
@@ -1422,6 +1460,35 @@ namespace Ravl2::Video
     return VideoResult<std::vector<std::shared_ptr<Frame>>>(std::move(decodedFrames));
   }
 
+
+  std::shared_ptr<Frame> FfmpegMultiStreamIterator::decodedFrameFor(AVFrame *frame, std::size_t localIndex, StreamItemId id)
+  {
+    // Live devices convert at once (they read no frames ahead, and their buffers go back to the device).
+    if (ffmpegContainer().isLiveDevice() || localIndex >= m_streamIndices.size()
+        || ffmpegContainer().streamType(m_streamIndices[localIndex]) != StreamType::Video)
+      return convertFrameToFrame(frame, localIndex, id);
+    AVFramePtr reference(av_frame_clone(frame));// a reference to the decoder's buffers, not a copy
+    if (!reference)
+      return nullptr;
+    const int64_t following = m_nextFrameTime[localIndex];// what frameTime() goes on from, for convertPending()
+    const MediaTime time = frameTime(frame, localIndex);
+    return std::make_shared<PendingVideoFrame>(id, time, localIndex, following,
+                                               std::shared_ptr<AVFrame>(reference.release(), [](AVFrame *f) { av_frame_free(&f); }));
+  }
+
+  std::shared_ptr<Frame> FfmpegMultiStreamIterator::convertPending(const PendingVideoFrame &pending)
+  {
+    const std::size_t localIndex = pending.localIndex();
+    // convertFrameToFrame() works the time out again (the frame's own, else following on from the previous one):
+    // as it was when decoded.
+    const int64_t now = m_nextFrameTime[localIndex];
+    m_nextFrameTime[localIndex] = pending.following();
+    auto frame = convertFrameToFrame(pending.frame().get(), localIndex, pending.id());
+    m_nextFrameTime[localIndex] = now;
+    if (!frame)
+      SPDLOG_WARN("Failed to convert frame to Frame");
+    return frame;
+  }
 
   MediaTime FfmpegMultiStreamIterator::frameTime(const AVFrame *frame, std::size_t localIndex)
   {
@@ -2135,7 +2202,7 @@ namespace Ravl2::Video
                 }
 
                 const StreamItemId id = generateUniqueFrameId(m_frames[localIndex].get(), localIndex);
-                auto decodedFrame = convertFrameToFrame(m_frames[localIndex].get(), localIndex, id);
+                auto decodedFrame = decodedFrameFor(m_frames[localIndex].get(), localIndex, id);
                 if (decodedFrame)
                 {
                   m_packetQueue.push(PacketInfo {

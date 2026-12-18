@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <climits>
+
 #include <optional>
 #include <memory>
 #include <tuple>
@@ -1469,22 +1471,53 @@ namespace Ravl2
             const float from = actual.has_value() ? (*actual)[d] * float(PlaneT::getScale(d) - 1) : PlaneT::sampleOffset(d);
             taps[d].push_back(detail::interpolationTaps(at, PlaneT::getScale(d), from, src.range(d).min(), src.range(d).max()));
           }
+        using ValueT = typename PlaneT::value_type;
+        // Samples that don't move (luma always; chroma where it already is): copied, or shared when the range is the
+        // same. A 4K frame's luma was interpolated sample by sample.
+        std::array<int, 2> offset {0, 0};
+        auto unmoved = [&](unsigned d) {
+          std::size_t k = 0;
+          for(int p : dst.range(d)) {
+            const auto &t = taps[d][k++];
+            const int at = t[0].weight == 1.0f && t[1].weight == 0.0f ? t[0].index : (t[1].weight == 1.0f && t[0].weight == 0.0f ? t[1].index : INT_MIN);
+            if(at == INT_MIN || (k > 1 && at - p != offset[d]))
+              return false;
+            offset[d] = at - p;
+          }
+          return true;
+        };
+        if(unmoved(0) && unmoved(1)) {
+          if(offset[0] == 0 && offset[1] == 0 && dst.range() == src.range()) {
+            dst = src;
+            return;
+          }
+          for(int r : dst.range(0))
+            std::copy_n(&src[r + offset[0]][dst.range(1).min() + offset[1]], dst.range(1).size(), &dst[r][dst.range(1).min()]);
+          return;
+        }
+        // Separable: each output row from its (up to two) source rows, then along the row.
+        const int srcMin = src.range(1).min();
+        std::vector<float> row(std::size_t(src.range(1).size()));
         std::size_t i = 0;
         for(int r : dst.range(0)) {
           const auto &rt = taps[0][i++];
+          std::fill(row.begin(), row.end(), 0.0f);
+          for(const auto &a : rt) {
+            if(a.weight == 0.0f)
+              continue;
+            const ValueT *in = &src[a.index][srcMin];
+            for(std::size_t x = 0; x < row.size(); ++x)
+              row[x] += a.weight * float(in[x]);
+          }
           std::size_t j = 0;
-          for(int c : dst.range(1)) {
+          ValueT *out = &dst[r][dst.range(1).min()];
+          for(int c = dst.range(1).min(); c <= dst.range(1).max(); ++c) {
             const auto &ct = taps[1][j++];
-            float sum = 0.0f;
-            for(const auto &a : rt)
-              for(const auto &b : ct)
-                if(a.weight * b.weight != 0.0f)
-                  sum += a.weight * b.weight * float(src[a.index][b.index]);
-            using ValueT = typename PlaneT::value_type;
+            const float sum = ct[0].weight * row[std::size_t(ct[0].index - srcMin)] + ct[1].weight * row[std::size_t(ct[1].index - srcMin)];
             if constexpr(std::is_integral_v<ValueT>)
-              dst[r][c] = ValueT(std::clamp(std::floor(sum + 0.5f), float(std::numeric_limits<ValueT>::lowest()), float(std::numeric_limits<ValueT>::max())));
+              out[c - dst.range(1).min()] = ValueT(std::clamp(std::floor(sum + 0.5f), float(std::numeric_limits<ValueT>::lowest()), float(std::numeric_limits<ValueT>::max())));
             else
-              dst[r][c] = ValueT(sum);
+              out[c - dst.range(1).min()] = ValueT(sum);
           }
         }
       };
