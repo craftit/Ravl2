@@ -322,7 +322,9 @@ namespace Ravl2::Video
     //! Fill the packet queue with decoded frames in presentation order
     //! Reads and decodes packets from all streams until the queue reaches m_minQueueSize.
     //! Frames are sorted by their presentation timestamp (frame PTS) to handle B-frame reordering.
-    VideoResult<void> fillPacketQueue();
+    //! Read packets until frontIsReady(), or with 'topUp' just one (reading ahead).
+    VideoResult<void> fillPacketQueue(bool topUp = false);
+
 
     //! Seek the demuxer to 'target' (us) as 'flags' say (to a keyframe at or after it for Next, else at or before
     //! it), flush the decoders, and read the first frame there.
@@ -412,6 +414,22 @@ namespace Ravl2::Video
 
     //! Priority queue for presentation ordering (min-heap by PTS)
     std::priority_queue<PacketInfo, std::vector<PacketInfo>, PacketInfoComparator> m_packetQueue;
+
+    //! The earliest queued frame is known to come next: every other stream delivering frames has reached its time,
+    //! the queue is at its depth, or the input has ended.
+    [[nodiscard]] bool frontIsReady() const;
+
+    //! Stream 'localIndex' delivers frames (it has a decoder, or is GoPro metadata).
+    [[nodiscard]] bool deliversFrames(std::size_t localIndex) const;
+
+    //! Queue a frame, noting how far its stream has reached.
+    void queueFrame(const PacketInfo &info);
+
+    //! Empty the queue (after a seek or reset).
+    void clearPacketQueue();
+
+    //! The latest time (us) queued from each stream since the queue was last cleared.
+    std::vector<int64_t> m_streamReached;
 
     //! The minimum buffer size for presentation ordering
     //! Must be large enough to contain all frames needed for temporal reordering (including B-frames)

@@ -371,6 +371,46 @@ namespace Ravl2::Video
     INFO("Saw frames from " << seenStreamIndices.size() << " different streams");
   }
 
+  TEST_CASE("Video and audio read together come out in time order with none lost", "[Video]")
+  {
+    // Frames are delivered as soon as every stream has reached their time, not after a fixed read-ahead.
+    initIO();
+    const std::string fn = RAVL_SOURCE_DIR "/../data/sample-5s.mp4";
+    auto count = [&](std::size_t stream) {
+      auto c = FfmpegMediaContainer::openFile(fn).value();
+      auto it = c->createIterator(stream).value();
+      std::size_t n = 0;
+      while(it->currentFrame()) {
+        ++n;
+        (void)it->next();
+      }
+      return n;
+    };
+    auto container = std::dynamic_pointer_cast<FfmpegMediaContainer>(FfmpegMediaContainer::openFile(fn).value());
+    REQUIRE(container->streamCount() == 2);
+    const std::size_t expected[2] = {count(0), count(1)};
+    FfmpegMultiStreamIterator it(container);
+    for(MediaTime start : {MediaTime(-1), MediaTime(2000000)}) {
+      if(start >= MediaTime(0))
+        REQUIRE(it.seek(start, SeekFlags::Precise).isSuccess());
+      std::size_t seen[2] = {0, 0};
+      MediaTime last(-1);
+      while(it.currentFrame()) {
+        CHECK(it.currentFrame()->timestamp() >= last);
+        last = it.currentFrame()->timestamp();
+        ++seen[it.currentStreamIndex()];
+        (void)it.next();
+      }
+      if(start < MediaTime(0)) {
+        CHECK(seen[0] == expected[0]);
+        CHECK(seen[1] == expected[1]);
+      } else {
+        CHECK(seen[0] > 0);
+        CHECK(seen[1] > 0);
+      }
+    }
+  }
+
   TEST_CASE("FfmpegMultiStreamIterator_Successive_Frame_Timecodes", "[Video]")
   {
     initIO();

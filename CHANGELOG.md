@@ -32,6 +32,10 @@ may have relied on or worked around: check code that uses them.
   seek 955 -> 168 ms, `previous()` 1735 -> 307 ms. Planes whose samples don't move when chroma is relocated
   (`moveChromaSamples`, `moveOrigin`) are shared or copied rather than interpolated, and the rest are interpolated
   row by row: 45 -> 15 ms for a 4K frame, the same values. EnkiAnnotate found these took most of a seek's time.
+- `FfmpegMultiStreamIterator::next()` returns a frame as soon as it's known to come next (its stream's decoder gives
+  frames in order; with several streams, once every other one has reached its time), instead of first filling the
+  read-ahead queue to its depth (32 or more frames). The queue still fills, a packet a call, so frames are decoded
+  ahead. A seek in 4K HEVC: 169 -> 67 ms; `previous()` 172 -> 54 ms.
 - `previous()` keeps the frame before the current one as it decodes forward to find it, instead of seeking to it
   again and decoding the same frames twice: 307 -> 172 ms on a 4K HEVC clip.
 - Video files decode with FFmpeg's threads (one per core) instead of one thread: a 1080p H.264 clip went from 3.0 to

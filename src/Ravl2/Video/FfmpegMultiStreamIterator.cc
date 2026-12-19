@@ -630,8 +630,7 @@ namespace Ravl2::Video
     // This ensures Frame objects (which may hold references to FFmpeg data)
     // are destroyed before we free the underlying FFmpeg resources
     {
-      std::priority_queue<PacketInfo, std::vector<PacketInfo>, PacketInfoComparator> emptyQueue;
-      m_packetQueue.swap(emptyQueue);
+      clearPacketQueue();
     }
 
     // m_frames and m_packet release themselves; they're destroyed after the queue cleared above.
@@ -668,9 +667,9 @@ namespace Ravl2::Video
 
     try
     {
-      // Ensure the priority queue has enough frames for proper temporal ordering
-      // Fill the queue if it's empty or below the minimum threshold
-      if (m_packetQueue.empty() || (!m_isAtEnd && m_packetQueue.size() < m_minQueueSize))
+      // Read until the earliest frame queued is known to come next (see frontIsReady()), not until the queue is
+      // full: reading ahead doesn't hold back a frame. The queue is topped up a packet a call, below.
+      if (!frontIsReady())
       {
         auto fillResult = fillPacketQueue();
 
@@ -736,6 +735,14 @@ namespace Ravl2::Video
 
       // Increment frame counter
       m_frameCounter++;
+
+      // Read ahead a packet, so frames are decoded and waiting, up to the queue's depth.
+      if (!m_isAtEnd && m_packetQueue.size() < m_minQueueSize)
+      {
+        auto topUp = fillPacketQueue(true);
+        if (!topUp.isSuccess() && topUp.error() != VideoErrorCode::EndOfStream)
+          SPDLOG_DEBUG("Reading ahead: {}", toString(topUp.error()));
+      }
 
       return VideoResult<void>();
     }
@@ -887,8 +894,7 @@ namespace Ravl2::Video
     m_wasSeekOperation = true;
     m_isAtEnd = false;
     {
-      std::priority_queue<PacketInfo, std::vector<PacketInfo>, PacketInfoComparator> emptyQueue;
-      m_packetQueue.swap(emptyQueue);
+      clearPacketQueue();
     }
 #ifndef NDEBUG
     m_lastDeliveredPts = -1;
@@ -1115,8 +1121,7 @@ namespace Ravl2::Video
 
     // Clear packet queue to discard stale frames from before reset
     {
-      std::priority_queue<PacketInfo, std::vector<PacketInfo>, PacketInfoComparator> emptyQueue;
-      m_packetQueue.swap(emptyQueue);
+      clearPacketQueue();
     }
 
     // Reset frame ID counters
@@ -2163,14 +2168,58 @@ namespace Ravl2::Video
     return result;
   }
 
-  VideoResult<void> FfmpegMultiStreamIterator::fillPacketQueue()
+  bool FfmpegMultiStreamIterator::frontIsReady() const
+  {
+    if (m_packetQueue.empty())
+      return false;
+    if (m_isAtEnd || m_packetQueue.size() >= m_minQueueSize)
+      return true;
+    // Each decoder gives its stream's frames in order, so the earliest queued frame comes next once every other
+    // stream that delivers frames has reached its time. (The queue's depth bounds the wait for a sparse stream.)
+    const PacketInfo &front = m_packetQueue.top();
+    for (std::size_t i = 0; i < m_streamIndices.size(); ++i)
+    {
+      if (i == front.streamIndex || !deliversFrames(i))
+        continue;
+      if (i >= m_streamReached.size() || m_streamReached[i] < front.pts)
+        return false;
+    }
+    return true;
+  }
+
+  bool FfmpegMultiStreamIterator::deliversFrames(std::size_t localIndex) const
+  {
+    if (localIndex < m_codecContexts.size() && m_codecContexts[localIndex] != nullptr)
+      return true;
+#ifdef WITH_GPMF
+    if (localIndex < m_streams.size() && m_streams[localIndex] && m_streams[localIndex]->codecpar->codec_type == AVMEDIA_TYPE_DATA)
+      return m_streams[localIndex]->codecpar->codec_tag == MKTAG('g', 'p', 'm', 'd');
+#endif
+    return false;
+  }
+
+  void FfmpegMultiStreamIterator::queueFrame(const PacketInfo &info)
+  {
+    if (m_streamReached.size() <= info.streamIndex)
+      m_streamReached.resize(info.streamIndex + 1, std::numeric_limits<int64_t>::min());
+    m_streamReached[info.streamIndex] = std::max(m_streamReached[info.streamIndex], info.pts);
+    m_packetQueue.push(info);
+  }
+
+  void FfmpegMultiStreamIterator::clearPacketQueue()
+  {
+    std::priority_queue<PacketInfo, std::vector<PacketInfo>, PacketInfoComparator> empty;
+    m_packetQueue.swap(empty);
+    m_streamReached.clear();
+  }
+
+  VideoResult<void> FfmpegMultiStreamIterator::fillPacketQueue(bool topUp)
   {
     // Clear any existing items in the queue if we just did a seek operation
     if (m_wasSeekOperation)
     {
       // Empty the queue after a seek operation
-      std::priority_queue<PacketInfo, std::vector<PacketInfo>, PacketInfoComparator> emptyQueue;
-      m_packetQueue.swap(emptyQueue);
+      clearPacketQueue();
 
       // Reset the seek flag after handling it
       m_wasSeekOperation = false;
@@ -2183,8 +2232,8 @@ namespace Ravl2::Video
       return VideoResult<void>(VideoErrorCode::EndOfStream);
     }
 
-    // Keep reading packets until we have enough in the queue
-    while (m_packetQueue.size() < m_minQueueSize)
+    // Read until the earliest frame can be delivered or, topping up, one packet.
+    for (bool first = true; topUp ? (first && m_packetQueue.size() < m_minQueueSize) : !frontIsReady(); first = false)
     {
       // Clear any previous packet data
       av_packet_unref(m_packet.get());
@@ -2224,7 +2273,7 @@ namespace Ravl2::Video
                 auto decodedFrame = decodedFrameFor(m_frames[localIndex].get(), localIndex, id);
                 if (decodedFrame)
                 {
-                  m_packetQueue.push(PacketInfo {
+                  queueFrame(PacketInfo {
                     decodedFrame,
                     localIndex,
                     decodedFrame->timestamp().count(),
@@ -2322,7 +2371,7 @@ namespace Ravl2::Video
               pts, // Presentation timestamp
               m_queueSequence++ // Arrival order, which breaks ties between equal timestamps
             };
-            m_packetQueue.push(packetInfo);
+            queueFrame(packetInfo);
           }
         }
         else if (frameResult.error() == VideoErrorCode::NeedMoreData)
@@ -2569,8 +2618,7 @@ namespace Ravl2::Video
 
     // Clear the packet queue - it contains stale frames from before index building
     {
-      std::priority_queue<PacketInfo, std::vector<PacketInfo>, PacketInfoComparator> emptyQueue;
-      m_packetQueue.swap(emptyQueue);
+      clearPacketQueue();
     }
 
     SPDLOG_DEBUG("Keyframe index built with {} keyframes across {} streams",
