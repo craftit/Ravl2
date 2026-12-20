@@ -131,16 +131,19 @@ namespace Ravl2
 
   //! @brief The Sampson distance of a match from a fundamental matrix: to first order, how far the two points
   //! are from the nearest pair that satisfies it exactly. In pixels, signed.
-  //! @param J If not null, the Jacobian with respect to a step of F (Manifold<FundamentalMatrix>).
+  //! Also the residual for an essential matrix, with points on the normalised image plane (EssentialMatrix.hh).
+  //! @tparam N The degrees of freedom of the matrix: 7 for a fundamental matrix.
+  //! @param J If not null, the Jacobian with respect to a step of the matrix.
   //! @param F The matrix, as from FundamentalMatrix::matrix().
   //! @param dF The derivative of the matrix for each element of a step; see fundamentalStepDerivatives().
   //!        Not read when J is null.
   //! @param first The point in the first image, (row, col).
   //! @param second Its match in the second image.
   //! @return The residual.
-  [[nodiscard]] inline double sampsonResidual(Matrix<double, 1, 7> *J,
-                                              const Matrix<double, 3, 3> &F,
-                                              const std::array<Matrix<double, 3, 3>, 7> &dF,
+  template <int N>
+  [[nodiscard]] double sampsonResidual(Matrix<double, 1, N> *J,
+                                       const Matrix<double, 3, 3> &F,
+                                       const std::array<Matrix<double, 3, 3>, static_cast<size_t>(N)> &dF,
                                               const Point<double, 2> &first,
                                               const Point<double, 2> &second)
   {
@@ -152,7 +155,7 @@ namespace Ravl2
     const double d2 = a[0] * a[0] + a[1] * a[1] + b[0] * b[0] + b[1] * b[1];
     const double d = std::sqrt(d2);
     if(J != nullptr) {
-      for(size_t k = 0; k < 7; k++) {
+      for(size_t k = 0; k < static_cast<size_t>(N); k++) {
         const Vector<double, 3> da = dF[k] * x1;
         const Vector<double, 3> db = dF[k].transpose() * x2;
         const double de = x2.dot(da);
@@ -182,7 +185,7 @@ namespace Ravl2
   //! @brief The Sampson distance of a match from a fundamental matrix, in pixels, signed.
   [[nodiscard]] inline double sampsonResidual(const FundamentalMatrix<double> &F, const Point<double, 2> &first, const Point<double, 2> &second)
   {
-    return sampsonResidual(nullptr, F.matrix(), {}, first, second);
+    return sampsonResidual<7>(nullptr, F.matrix(), {}, first, second);
   }
 
   //! @brief Fit a fundamental matrix to eight or more matches by the normalised eight-point method.

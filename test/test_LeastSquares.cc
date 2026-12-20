@@ -687,13 +687,16 @@ TEST_CASE("fitRobust finds a homography when a third of the matches are wrong")
   std::vector<Point<RealT, 2>> newPos;
   size_t wrong = 0;
   for(int i = 0; i < 150; i++) {
-    const Point<RealT, 2> p(static_cast<RealT>(240.0 + 240.0 * unit(data)), static_cast<RealT>(320.0 + 320.0 * unit(data)));
+    // One draw to a statement, so every compiler makes the same data.
+    const Vector<double, 2> place = unit2(data);
+    const Vector<double, 2> offset = unit2(data);
+    const Point<RealT, 2> p(static_cast<RealT>(240.0 + 240.0 * place[0]), static_cast<RealT>(320.0 + 320.0 * place[1]));
     Point<RealT, 2> q = truth(p);
     if(i % 3 == 0) {
-      q += Point<RealT, 2>(static_cast<RealT>(100.0 * unit(data)), static_cast<RealT>(100.0 * unit(data)));
+      q += (offset * 100.0).cast<RealT>();
       wrong++;
     } else {
-      q += Point<RealT, 2>(static_cast<RealT>(0.3 * unit(data)), static_cast<RealT>(0.3 * unit(data)));
+      q += (offset * 0.3).cast<RealT>();
     }
     org.push_back(p);
     newPos.push_back(q);

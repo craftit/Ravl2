@@ -539,6 +539,10 @@ may have relied on or worked around: check code that uses them.
 - `LeastSquares/FundamentalMatrix.hh`: `FundamentalMatrix` (rank 2 by construction, with a `Manifold`),
   `fitFundamental()` (normalised eight-point), `fitRobust()` for it (RANSAC, then the Sampson distances refined)
   and `sampsonResidual()`.
+- `LeastSquares/EssentialMatrix.hh`: `EssentialMatrix` (the rotation and direction of translation between two
+  calibrated views, with a `Manifold`), `fitEssential()`, and `fitRobust()` for it from rays or from the image
+  points of two cameras.
+- Examples `exRobustFit`, `exTwoView`, `exCalibrate` and `exMeshOffsets`.
 - `LeastSquares/CameraIntrinsics.hh`: the pinhole cameras (`PinholeCamera0`, `1`, `3`, `4`, `Fisheye`) as
   unknowns of a fit, `intrinsics()`, and a `reprojectionResidual()` with the Jacobian with respect to the camera,
   for calibration.

@@ -17,18 +17,21 @@ and `SparseLM` for bundle adjustment. What `SparseLM` still lacks is listed unde
 | `FitRobust.hh` | `refinePose()`, `fitRobust(Projection<RealT,2>&, ...)` |
 | `SparseLM.hh` | `SparseLM`: blocks of unknowns, Schur elimination, dense or sparse factorisation |
 | `FundamentalMatrix.hh` | `FundamentalMatrix` (always rank 2), `fitFundamental()`, `fitRobust()`, `sampsonResidual()` |
+| `EssentialMatrix.hh` | `EssentialMatrix` (a rotation and a direction), `fitEssential()`, `fitRobust()` from rays or from two cameras' image points |
 | `CameraIntrinsics.hh` | Cameras as unknowns (`Manifold`), `intrinsics()`, `reprojectionResidual()` with a camera Jacobian |
 
-**Examples.** Two programs that run on synthetic data and print what they find:
+**Examples.** Programs that run on synthetic data, need no files, and print what they find:
 
-- `examples/exFitPose.cc`: `solveLM` three ways. A pose from image points with wrong matches (kernel, report,
-  covariance); a pose and a depth bias together (a tuple of unknowns, two term groups); a circle (an unknown of
-  your own type, with its `Manifold`).
-- `examples/exBundleAdjust.cc`: `SparseLM` on cameras and points (blocks, Schur elimination, holding the gauge,
-  kernel, report and timings).
+| Program | Shows |
+|---|---|
+| `examples/exFitPose.cc` | `solveLM` three ways: a pose from image points with wrong matches (kernel, report, covariance); a pose and a depth bias together (a tuple of unknowns, two term groups); a circle (an unknown of your own type, with its `Manifold`) |
+| `examples/exRobustFit.cc` | `ransac()` with a model of your own (a line), and `fitRobust()` for a homography |
+| `examples/exTwoView.cc` | `fitRobust()` for a fundamental matrix (epipolar lines, epipole) and for an essential matrix (the relative pose of two calibrated cameras) |
+| `examples/exBundleAdjust.cc` | `SparseLM` on cameras and points: blocks, Schur elimination, holding the gauge, kernel, report and timings |
+| `examples/exCalibrate.cc` | Camera calibration from chart views with `SparseLM`: the camera as a block, a prior to hold a parameter, each parameter with its standard deviation |
+| `examples/exMeshOffsets.cc` | `Eliminate::Sparse`: thousands of heights linked to their neighbours, beside a few scan offsets; covariances of both |
 
-The mesh case (`Eliminate::Sparse`) is worked through in `test/SyntheticMesh.hh`, and each header has a short
-snippet at its top.
+Each header also has a short snippet at its top.
 
 Not yet written: a manifold for camera intrinsics (with the calibration work), and an epipolar residual (with
 the fundamental matrix).
@@ -346,6 +349,13 @@ rank 2 by construction and 7 degrees of freedom; its `Manifold` steps U, V and s
 normalised eight-point fit, `fitRobust(F, second, first, options, rng)` is RANSAC over it followed by a
 refinement of the Sampson distances on the inliers, and `sampsonResidual()` is the term for your own problems.
 Image points are (row, col), and p2ᵀ F p1 = 0.
+
+**Essential matrix** (`EssentialMatrix.hh`). For calibrated cameras: `EssentialMatrix` holds the rotation and
+the direction of translation between two views (5 degrees of freedom; the distance cannot be found).
+`fitRobust(E, camera2, second, camera1, first, options, rng)` takes image points and thresholds in pixels, and
+`E.pose()` is the pose from the first camera's frame to the second's with a translation of length 1. Samples
+are of eight matches (there is no five-point solver), and of the four poses a matrix allows it takes the one
+with the points in front of both cameras. Views that differ only by a rotation give no direction.
 
 **Camera intrinsics** (`CameraIntrinsics.hh`). Including it makes `PinholeCamera0`, `1`, `3`, `4` (OpenCV's
 model) and `PinholeCameraFisheye` usable as unknowns: a step adds to (fx, fy, cx, cy, coefficients...).

@@ -6,6 +6,7 @@
 #include "Ravl2/3D/PinholeCamera4.hh"
 #include "Ravl2/LeastSquares/CameraIntrinsics.hh"
 #include "Ravl2/LeastSquares/CheckJacobian.hh"
+#include "Ravl2/LeastSquares/EssentialMatrix.hh"
 #include "Ravl2/LeastSquares/FundamentalMatrix.hh"
 #include "Ravl2/LeastSquares/SparseLM.hh"
 
@@ -151,6 +152,60 @@ TEST_CASE("fitRobust finds a fundamental matrix when a quarter of the matches ar
   FundamentalMatrix<double> again;
   REQUIRE(fitRobust(again, std::span<const Point<double, 2>>(views.second), std::span<const Point<double, 2>>(views.first), options, againRng).has_value());
   CHECK((again.matrix() - F.matrix()).norm() == 0.0);
+}
+
+TEST_CASE("EssentialMatrix: its residual's Jacobian agrees with numerical differences and a pose goes there and back")
+{
+  const Isometry3<double> pose(Quaternion<double>::fromRotationVector({0.05, -0.25, 0.1}), {0.5, 0.1, 0.2});
+  const auto E = EssentialMatrix<double>::fromPose(pose);
+  CHECK(E.pose().translation().norm() == Approx(1.0));
+  CHECK((E.pose().translation() - pose.translation().normalized()).norm() < 1e-12);
+  // A point seen from both satisfies it.
+  const Vector<double, 3> X1(0.2, -0.3, 2.0);
+  const Vector<double, 3> X2 = pose.transform(X1);
+  CHECK(std::abs(X2.dot(E.matrix() * X1)) < 1e-12);
+  CHECK(std::abs(sampsonResidual(E, X1, X2)) < 1e-12);
+
+  const Point<double, 2> p1(0.11, -0.2);
+  const Point<double, 2> p2(0.3, 0.05);
+  const double worst = checkJacobian<1>(E, [&](Vector<double, 1> &r, Matrix<double, 1, 5> *J, const EssentialMatrix<double> &state) {
+    r[0] = sampsonResidual<5>(J, state.matrix(), essentialStepDerivatives(state), p1, p2);
+  });
+  CHECK(worst < 1e-6);
+}
+
+TEST_CASE("fitRobust finds the relative pose of two cameras when a quarter of the matches are wrong")
+{
+  std::mt19937 rng(14);
+  const PinholeCamera0<double> camera(700.0, Point<double, 2>(240.0, 320.0), IndexRange<2>({{0, 479}, {0, 639}}));
+  const Isometry3<double> pose1(Quaternion<double>(), {0.0, 0.0, 2.0});
+  const Isometry3<double> pose2(Quaternion<double>::fromRotationVector({0.05, -0.25, 0.1}), {0.5, 0.1, 2.2});
+  // The first camera's frame to the second's.
+  const Isometry3<double> relative = pose2 * pose1.inverse();
+  const double noise = 0.3;
+  TwoViews views = makeTwoViews(200, noise, rng);
+  for(size_t i = 0; i < views.first.size(); i += 4) {
+    const double a = unit(rng);
+    const double b = unit(rng);
+    views.second[i] += Point<double, 2>(80.0 * a, 80.0 * b);
+  }
+  RobustFitOptions options;
+  options.ransac.inlierThreshold = 1.5;
+  options.ransac.maxIterations = 2000;
+  std::mt19937 fitRng(5);
+  EssentialMatrix<double> E;
+  const auto fit = fitRobust(E, camera, std::span<const Point<double, 2>>(views.second), camera, std::span<const Point<double, 2>>(views.first), options, fitRng);
+  REQUIRE(fit.has_value());
+  INFO(toString(fit->report));
+  CHECK(fit->inliers.size() >= 140);
+  CHECK(fit->inliers.size() <= 165);
+  CHECK(fit->rms < 1.0);
+  // The rotation to a fraction of a degree, and the direction of the translation to a few degrees.
+  const double turn = (E.rotation() * relative.rotation().inverse()).rotationVector().norm();
+  const double cosine = E.direction().vector().dot(relative.translation().normalized());
+  CAPTURE(turn, cosine);
+  CHECK(turn < 0.01);
+  CHECK(cosine > 0.995);
 }
 
 TEST_CASE("Camera intrinsics are read and set in the documented order")

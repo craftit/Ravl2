@@ -23,6 +23,18 @@ target_link_libraries(exFitPose PRIVATE Ravl2LeastSquares Ravl2x3D fmt::fmt)
 add_executable(exBundleAdjust exBundleAdjust.cc)
 target_link_libraries(exBundleAdjust PRIVATE Ravl2LeastSquares Ravl2x3D CLI11::CLI11 fmt::fmt)
 
+add_executable(exRobustFit exRobustFit.cc)
+target_link_libraries(exRobustFit PRIVATE Ravl2LeastSquares fmt::fmt)
+
+add_executable(exTwoView exTwoView.cc)
+target_link_libraries(exTwoView PRIVATE Ravl2LeastSquares Ravl2x3D fmt::fmt)
+
+add_executable(exCalibrate exCalibrate.cc)
+target_link_libraries(exCalibrate PRIVATE Ravl2LeastSquares Ravl2x3D fmt::fmt)
+
+add_executable(exMeshOffsets exMeshOffsets.cc)
+target_link_libraries(exMeshOffsets PRIVATE Ravl2LeastSquares CLI11::CLI11 fmt::fmt)
+
 add_executable(exRandomSearchOptimise exRandomSearchOptimise.cc)
 target_link_libraries (exRandomSearchOptimise PUBLIC Ravl2Optimise CLI11::CLI11)
 

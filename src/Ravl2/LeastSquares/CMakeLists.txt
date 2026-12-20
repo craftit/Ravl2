@@ -10,6 +10,7 @@ add_library (Ravl2LeastSquares
   CheckJacobian.hh
   Ransac.hh
   FundamentalMatrix.hh
+  EssentialMatrix.hh
   CameraIntrinsics.hh
   FitRobust.hh
 )

@@ -35,7 +35,8 @@ in `src/Ravl2/LeastSquares/ReadMe.md`.
   run-time size. Left: marginalising removed blocks into a prior automatically.
 - **Done:** the fundamental matrix (new type, rank 2 by construction; eight-point fit, robust fit, Sampson
   residual) and camera intrinsics as unknowns (calibration from chart views with `SparseLM`). Left for
-  calibration: detecting the chart and finding starting poses. An essential matrix is not written.
+  calibration: detecting the chart and finding starting poses. The essential matrix is written too (eight-point
+  samples; no five-point solver).
 - EnkiVision's photometric and outline terms on `SparseLM`, tested on its synthetic scenes
   (`Reconstruction/SyntheticScenes`).
 - A homography fitted from 1D edge offsets (EnkiVision's plan): terms for it fit `solveLM` as it is.
