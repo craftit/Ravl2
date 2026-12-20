@@ -116,6 +116,9 @@ the range). The fast DCT classes still need a zero-origin power-of-two square (G
 - [x] **IMG-15** *(found while fixing)* `Image/MatchPatch.hh:54-55` — `rat = LocatePeakSubPixel(...)` is
   immediately overwritten by `rat = minAt`, so the sub-pixel result is discarded. Neither this nor
   `searchMinAbsDifference` (which compared against the whole image) had ever compiled; both fixed and tested.
+- [ ] **TEST-2** *(observed once; not reproduced)* `RealSense depth aligned to colour` failed once in a full
+  `ctest -j16` run on dragon (2026-12-19) and passed 5 times alone and in the next full run. It uses librealsense's
+  software device, not FFmpeg; the failure's message wasn't captured. Reopen with the output if it's seen again.
 - [x] **TEST-1** *(observed; not reproduced)* `VideoStreamIO` and `FfmpegMultiStreamIterator_Successive_Frame_Timecodes`
   failed once under `ctest -j16`. After the video fixes (seek, EOF, iterator start) it didn't recur in 5 full
   parallel runs plus 15 parallel runs of the video tests. Cause unconfirmed; reopen if it's seen again.
@@ -132,6 +135,18 @@ the range). The fast DCT classes still need a zero-origin power-of-two square (G
 - [x] **VID-10** `FfmpegMediaWriter.cc:200,773` — sws_scale reads past unpadded buffer. *(verified, valgrind)*
 - [x] **VID-11** `FfmpegMultiStreamIterator.hh` `PacketInfoComparator` — frames with equal times (all 0 in raw H.264) left the presentation heap out of order; no times were synthesised. *(verified, EnkiVision-People report, 2026-12-12)*
 - [x] **VID-12** `FfmpegMediaContainer.cc` `openDevice` — macOS: rates inside a camera's range but below its top refused (FFmpeg avfoundation matches `maxFrameRate` only). Now opened faster and thinned. *(EnkiVision_Mac report, 2026-12-12; not yet run on the Mac.)* Then a native AVFoundation driver, `AVFoundationCapture`, which sets the camera's frame duration itself; FFmpeg with frame dropping stays as `RAVL2_MACOS_CAPTURE=ffmpeg`. *(Written on dragon, which can't build it: not yet compiled or run on the Mac.)*
+- [x] **VID-13** `FfmpegMultiStreamIterator.cc` `seek`, `previous`, `seekToIndex` — open-GOP video (x264 open-gop,
+  x265's default): a precise seek to a frame shown before its GOP's keyframe returned success 1 to 3 frames late, and
+  `previous()` stuck there; `seekToIndex()` was an unflagged estimate (280 of 300 wrong across a 1 s gap, 293 for a
+  file starting at 5 s). Fixed in `6be1074` (seek starts further back) and `7c9f6c3` (`FileOptions::frameIndex`, exact).
+  *(EnkiAnnotate report, 2026-12-18; 0 wrong of 300 per clip on its 11 test clips, Mac, at `fecdeae`.)*
+- [x] **VID-14** Video file reading speed: decoders ran on one thread; every decoded frame (32+ read ahead, and
+  those a seek passes over) was converted, and `moveChromaSamples` interpolated even unmoved planes; `next()` filled
+  the read-ahead queue before returning. Fixed in `6be1074`, `fecdeae`, `80a0ed9`, `e8d594f`. GoPro 4K HEVC (11.9 GB)
+  on the Mac at `fecdeae`: `next()` 59 -> 6 ms, seek 2.6 s -> 0.32 s, `previous()` 5.8 s -> 0.72 s; the last two
+  commits not yet measured there (on dragon: seek 169 -> 67 ms, `previous()` 307 -> 54 ms on a 4K HEVC clip).
+- [x] **VID-15** `latest=1` cameras decoded every frame on the reader thread; MJPEG and raw YUYV through FFmpeg now
+  decode only the frames taken (`dc030a0`). Frood: 640x480 MJPEG read 4 times a second, 5.8% -> 1.6% of a core.
 - [x] **GOPRO-1** `GoPro/GpmfParser.cc:151,725-756` — GPS5 uses one SCAL for all fields; SCAL read as uint32 for int16 data.
 
 Video notes: VID-8 and GOPRO-1 were checked by reading only (macOS capture, and no GoPro sample file). Fixing

@@ -47,7 +47,9 @@
     - Graceful degradation when frames are missing
 
 5. **Performance Optimizations**:
-    - Prefetching of frames via priority queue for B-frame reordering and temporal ordering
+    - Frames of several streams merged in time order by a priority queue, which reads ahead (decoded, not yet
+      converted) but delivers a frame as soon as every other stream has reached its time; video is converted when
+      a frame becomes current
     - Files decode with FFmpeg's threads, one per core (`FileOptions::decodeThreads`, load hint `"decodeThreads"`)
     - Seeks by time go through the demuxer's own index, decoding forward from the keyframe before the target
       (further back in open-GOP video, where frames shown before a keyframe are stored after it)
