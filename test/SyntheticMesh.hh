@@ -142,8 +142,10 @@ namespace Ravl2::Test
   //! @brief Register the problem's unknowns with a solver and solve it. The first pose is held.
   //! @param heights How the vertex offsets are treated: Eliminate::Sparse, or Eliminate::No to keep them in the
   //!        reduced system (for checking one against the other).
+  //! @param covarianceOk If not null, computeCovariance() is called after the solve and its result put here.
   //! Term groups: 0 depth, 1 position, 2 photometric, 3 smoothness.
-  inline SolveReport solveMesh(SparseLM &solver, MeshProblem &problem, Eliminate heights, const LMOptions &options)
+  //! Blocks are registered in the order: heights, poses, gains, then the depth bias last.
+  inline SolveReport solveMesh(SparseLM &solver, MeshProblem &problem, Eliminate heights, const LMOptions &options, bool *covarianceOk = nullptr)
   {
     MeshState &state = problem.state;
     solver.clearBlocks();
@@ -162,7 +164,7 @@ namespace Ravl2::Test
 
     const Vector<double, 3> normal {0.0, 0.0, 1.0};
     const size_t W = problem.width;
-    return solver.solve(options, [&](auto &acc) {
+    auto terms = [&](auto &acc) {
       const bool jac = acc.wantsJacobian();
       const Matrix<double, 1, 1> one = Matrix<double, 1, 1>::Identity();
       for(const MeshTerm &term : problem.terms) {
@@ -225,7 +227,11 @@ namespace Ravl2::Test
                   acc.block(heightIds[v - W], quarter), acc.block(heightIds[v + W], quarter));
         }
       }
-    });
+    };
+    const SolveReport report = solver.solve(options, terms);
+    if(covarianceOk != nullptr)
+      *covarianceOk = solver.computeCovariance(terms);
+    return report;
   }
 
   //! The largest error of a state against the truth: heights, poses (radians plus metres), gains, bias.

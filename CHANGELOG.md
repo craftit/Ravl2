@@ -311,6 +311,8 @@ may have relied on or worked around: check code that uses them.
 
 ### Fixed
 
+- `Quaternion<double>::fromMatrix()` used float constants, which lost precision and did not compile with
+  `-Wdouble-promotion -Werror`.
 - `SparseLM` (added in this release, in 8661e95): a term linking a block of one degree of freedom to a larger
   block registered before it (a scalar bias after the poses) put the link in the wrong place when the reduced
   system was dense. The system could become indefinite, and the solve crawled or stopped short. Results from
@@ -530,6 +532,10 @@ may have relied on or worked around: check code that uses them.
   factorisation, leaving a small dense system. `SparseLMTimings::interior` is the time it takes.
 - Examples `exFitPose` (`solveLM`: robust pose fit, several unknowns, an unknown of your own type) and
   `exBundleAdjust` (`SparseLM`).
+- `SparseLM::computeCovariance()` and `covariance()`: the marginal covariance of kept blocks (poses, biases)
+  after a solve, and between two of them.
+- `DampingScale::MeanDiagonal` for `solveLM` and `SparseLM`: every direction damped alike, by the mean of the
+  normal matrix's diagonal. For problems where the data may leave some directions open.
 - CMake option `RAVL2_WITH_CHOLMOD` (off by default): use CHOLMOD from SuiteSparse for `SparseLM`'s sparse
   factorisation. Its supernodal module is GPL; see `LeastSquares/ReadMe.md`.
 - `Quaternion::fromRotationVector()` and `rotationVector()`: the exponential and log maps of rotations.

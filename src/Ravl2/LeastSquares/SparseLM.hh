@@ -276,6 +276,47 @@ namespace Ravl2
       return m_timings;
     }
 
+    //! @brief Work out how well the kept blocks are known at the current state, for covariance().
+    //!
+    //! Calls the term function once for Jacobians and factorises the reduced system without damping. What
+    //! covariance() then gives is the marginal covariance: the other blocks, eliminated ones included, are
+    //! free to move, not held. It is the inverse of the sum of w J^T J, with residuals divided by their sigmas
+    //! and w the kernels' weights: right when the sigmas given to add() are the measurements' real noise.
+    //!
+    //! @code
+    //! if(problem.solve(options, terms).usable() && problem.computeCovariance(terms)) {
+    //!   const Eigen::MatrixXd cov = problem.covariance(poseIds[7]);   // 6 x 6: rotation, then translation
+    //!   const double positionSd = std::sqrt(cov.diagonal().tail<3>().sum());
+    //! }
+    //! @endcode
+    //!
+    //! With a dense reduced system the whole inverse is worked out here (8 bytes for each pair of kept
+    //! unknowns, and about three times a factorisation in time) and covariance() is then a copy. With a
+    //! sparse one each call of covariance() solves for the columns of its second block.
+    //! @param terms The term function, as given to solve().
+    //! @return False if the system is singular (a gauge left free, a block no term fixes) or there are no
+    //!         kept blocks; covariance() must not then be called.
+    template <typename TermsT>
+    bool computeCovariance(TermsT &&terms);
+
+    //! Is there a covariance to read? Set by computeCovariance(); cleared by solve() and by any change of blocks.
+    [[nodiscard]] bool hasCovariance() const
+    {
+      return m_covarianceValid && m_layoutValid;
+    }
+
+    //! @brief The covariance of a kept block's step, after computeCovariance().
+    //! @return A square matrix of the block's degrees of freedom, in the step of its Manifold. Zero for a block
+    //!         that is held fixed.
+    [[nodiscard]] Eigen::MatrixXd covariance(Block block) const
+    {
+      return covariance(block, block);
+    }
+
+    //! @brief The covariance between the steps of two kept blocks, after computeCovariance().
+    //! @return A matrix with a row for each degree of freedom of 'a' and a column for each of 'b'.
+    [[nodiscard]] Eigen::MatrixXd covariance(Block a, Block b) const;
+
     //! @brief Minimise the cost of the terms over the registered blocks.
     //! @param options Limits and tolerances. reportConditioning is not supported here (the report's figures
     //!        stay NaN).
@@ -350,6 +391,7 @@ namespace Ravl2
     void startLinearise();
     void finishLinearise();
     bool eliminateAndSolve(double damping, DampingScale scale);
+    bool invertReduced();
     template <typename DampingT>
     bool eliminateInterior(const DampingT &dampingOf);
     void rebuildSparsePattern();
@@ -435,6 +477,8 @@ namespace Ravl2
     double m_fill = 1.0;
     bool m_preferSparse = false;//!< The fill was measured and is low: store in blocks.
     bool m_fillMeasured = false;
+    bool m_covarianceValid = false;
+    Eigen::MatrixXd m_covariance;//!< The inverse of the reduced system, when that is dense.
     bool m_switchToSparse = false;//!< Set by eliminateAndSolve(): lay out again in blocks and repeat.
     size_t m_n = 0;//!< Unknowns in the reduced system.
     size_t m_elimCount = 0;
@@ -687,8 +731,39 @@ namespace Ravl2
   }
 
   template <typename TermsT>
+  bool SparseLM::computeCovariance(TermsT &&terms)
+  {
+    m_covarianceValid = false;
+    if(!m_layoutValid)
+      layout();
+    // Twice at most: the first pass of a solver that has not solved yet may find the system should be sparse.
+    for(int pass = 0; pass < 2; pass++) {
+      startLinearise();
+      m_current.clear(m_groups.size());
+      {
+        Accumulator acc(*this, m_current, true);
+        terms(acc);
+      }
+      finishLinearise();
+      if(m_current.notFinite || m_current.terms == 0 || m_n == 0)
+        return false;
+      const bool solved = eliminateAndSolve(0.0, DampingScale::Identity);
+      if(m_switchToSparse) {
+        m_switchToSparse = false;
+        layout();
+        continue;
+      }
+      if(!solved)
+        return false;
+      return invertReduced();
+    }
+    return false;
+  }
+
+  template <typename TermsT>
   SolveReport SparseLM::solve(const LMOptions &options, TermsT &&terms)
   {
+    m_covarianceValid = false;
     using ClockT = std::chrono::steady_clock;
     constexpr double maxDamping = 1e16;
     constexpr double minDamping = 1e-12;

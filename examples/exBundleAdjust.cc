@@ -89,9 +89,12 @@ int main(int argc, char **argv)
   // The starting guess: poses a degree or so out, points a centimetre out.
   std::vector<Isometry3<double>> poses = truePoses;
   std::vector<Vector<double, 3>> points = truePoints;
-  for(size_t v = 2; v < viewCount; v++)
-    poses[v] = Isometry3<double>(Quaternion<double>::fromRotationVector(unit3(rng) * 0.02) * truePoses[v].rotation(),
-                                 truePoses[v].translation() + unit3(rng) * 0.005);
+  for(size_t v = 2; v < viewCount; v++) {
+    // One draw to a statement: the order of draws within one expression differs between compilers.
+    const Vector<double, 3> turn = unit3(rng) * 0.02;
+    const Vector<double, 3> shift = unit3(rng) * 0.005;
+    poses[v] = Isometry3<double>(Quaternion<double>::fromRotationVector(turn) * truePoses[v].rotation(), truePoses[v].translation() + shift);
+  }
   for(auto &X : points)
     X += unit3(rng) * 0.01;
 

@@ -350,6 +350,143 @@ TEST_CASE("SparseLM links a scalar block to a larger block added before it")
   CHECK(s == Approx(sTrue).margin(1e-6));
 }
 
+TEST_CASE("SparseLM gives the marginal covariance of kept blocks")
+{
+  SECTION("Independent measurements of a vector and a scalar: the variances are the measurements'")
+  {
+    Vector<double, 3> x = Vector<double, 3>::Zero();
+    double s = 0.0;
+    SparseLM solver;
+    const SparseLM::Block xId = solver.addBlock(x);
+    const SparseLM::Block sId = solver.addBlock(s);
+    const Matrix<double, 3, 3> I3 = Matrix<double, 3, 3>::Identity();
+    const Matrix<double, 1, 1> one = Matrix<double, 1, 1>::Identity();
+    auto terms = [&](auto &acc) {
+      // Four readings of x at sigma 0.2, one of s at sigma 0.5.
+      for(int i = 0; i < 4; i++)
+        acc.add(0, x - Vector<double, 3>(1.0, 2.0, 3.0), 0.2, acc.block(xId, I3));
+      acc.add(0, s - 4.0, 0.5, acc.block(sId, one));
+    };
+    CHECK_FALSE(solver.hasCovariance());
+    REQUIRE(solver.solve(LMOptions(), terms).converged());
+    CHECK_FALSE(solver.hasCovariance());
+    REQUIRE(solver.computeCovariance(terms));
+    CHECK(solver.hasCovariance());
+    const Eigen::MatrixXd cx = solver.covariance(xId);
+    REQUIRE(cx.rows() == 3);
+    REQUIRE(cx.cols() == 3);
+    CHECK((cx - Eigen::MatrixXd::Identity(3, 3) * (0.04 / 4.0)).norm() < 1e-12);
+    CHECK(solver.covariance(sId)(0, 0) == Approx(0.25));
+    CHECK(solver.covariance(xId, sId).norm() < 1e-12);
+    // Holding a block: nothing to report for it, and the others are unchanged.
+    solver.setFixed(sId, true);
+    CHECK_FALSE(solver.hasCovariance());
+    REQUIRE(solver.computeCovariance(terms));
+    CHECK(solver.covariance(sId)(0, 0) == 0.0);
+    CHECK(solver.covariance(xId)(1, 1) == Approx(0.01));
+  }
+  SECTION("Bundle adjustment: eliminating the points, or storing sparsely, does not change a pose's covariance")
+  {
+    BundleSettings settings;
+    settings.pixelNoise = 0.5;
+    LMOptions options;
+    options.maxIterations = 30;
+    std::array<Eigen::MatrixXd, 3> own;
+    std::array<Eigen::MatrixXd, 3> cross;
+    for(size_t variant = 0; variant < 3; variant++) {
+      BundleProblem problem = Test::makeBundleProblem(settings);
+      SparseLM solver;
+      if(variant == 2)
+        solver.setDenseLimits(0, 2.0);
+      // As solveBundle(), keeping the block ids and the term function.
+      std::vector<SparseLM::Block> poseIds;
+      std::vector<SparseLM::Block> pointIds;
+      for(auto &pose : problem.poses)
+        poseIds.push_back(solver.addBlock(pose));
+      for(auto &point : problem.points)
+        pointIds.push_back(solver.addBlock(point, variant == 0 ? Eliminate::No : Eliminate::Schur));
+      problem.poses[0] = problem.truePoses[0];
+      problem.poses[1] = problem.truePoses[1];
+      solver.setFixed(poseIds[0], true);
+      solver.setFixed(poseIds[1], true);
+      auto terms = [&](auto &acc) {
+        const bool jac = acc.wantsJacobian();
+        for(const auto &obs : problem.observations) {
+          Vector<double, 2> r;
+          Matrix<double, 2, 6> Jpose;
+          Matrix<double, 2, 3> Jpoint;
+          if(reprojectionResidual(r, jac ? &Jpose : nullptr, jac ? &Jpoint : nullptr, problem.camera, problem.poses[obs.view],
+                                  problem.points[obs.point], obs.image))
+            acc.add(0, r, 0.5, acc.block(poseIds[obs.view], Jpose), acc.block(pointIds[obs.point], Jpoint));
+        }
+      };
+      REQUIRE(solver.solve(options, terms).converged());
+      REQUIRE(solver.computeCovariance(terms));
+      CHECK(solver.isDense() == (variant != 2));
+      own[variant] = solver.covariance(poseIds[5]);
+      cross[variant] = solver.covariance(poseIds[5], poseIds[9]);
+      CHECK((solver.covariance(poseIds[9], poseIds[5]) - cross[variant].transpose()).norm() <= 1e-9 * cross[variant].norm());
+      CHECK(solver.covariance(poseIds[0]).norm() == 0.0);
+      // Seen with half a pixel of noise from about a metre: known to well under a degree and a centimetre.
+      CHECK(own[variant](0, 0) > 0.0);
+      CHECK(std::sqrt(own[variant].diagonal().head<3>().maxCoeff()) < 0.01);
+      CHECK(std::sqrt(own[variant].diagonal().tail<3>().maxCoeff()) < 0.01);
+    }
+    for(size_t variant = 1; variant < 3; variant++) {
+      CAPTURE(variant);
+      CHECK((own[variant] - own[0]).norm() < 1e-3 * own[0].norm());
+      CHECK((cross[variant] - cross[0]).norm() < 1e-3 * own[0].norm());
+    }
+  }
+  SECTION("Mesh offsets eliminated sparsely: the same covariance as keeping them")
+  {
+    Test::MeshSettings settings;
+    settings.noise = 0.0002;
+    LMOptions options;
+    options.maxIterations = 60;
+    std::array<double, 2> biasVariance {};
+    for(size_t variant = 0; variant < 2; variant++) {
+      Test::MeshProblem problem = Test::makeMeshProblem(settings);
+      SparseLM solver;
+      bool covarianceOk = false;
+      REQUIRE(Test::solveMesh(solver, problem, variant == 0 ? Eliminate::No : Eliminate::Sparse, options, &covarianceOk).usable());
+      REQUIRE(covarianceOk);
+      // The bias is the last block registered by solveMesh().
+      biasVariance[variant] = solver.covariance(SparseLM::Block {static_cast<uint32_t>(solver.blockCount() - 1)})(0, 0);
+    }
+    CHECK(biasVariance[0] > 0.0);
+    CHECK(biasVariance[1] == Approx(biasVariance[0]).epsilon(1e-3));
+  }
+  SECTION("A gauge left free: no covariance")
+  {
+    BundleProblem problem = Test::makeBundleProblem(BundleSettings());
+    SparseLM solver;
+    std::vector<SparseLM::Block> poseIds;
+    std::vector<SparseLM::Block> pointIds;
+    for(auto &pose : problem.poses)
+      poseIds.push_back(solver.addBlock(pose));
+    for(auto &point : problem.points)
+      pointIds.push_back(solver.addBlock(point, Eliminate::Schur));
+    auto terms = [&](auto &acc) {
+      const bool jac = acc.wantsJacobian();
+      for(const auto &obs : problem.observations) {
+        Vector<double, 2> r;
+        Matrix<double, 2, 6> Jpose;
+        Matrix<double, 2, 3> Jpoint;
+        if(reprojectionResidual(r, jac ? &Jpose : nullptr, jac ? &Jpoint : nullptr, problem.camera, problem.poses[obs.view],
+                                problem.points[obs.point], obs.image))
+          acc.add(0, r, 1.0, acc.block(poseIds[obs.view], Jpose), acc.block(pointIds[obs.point], Jpoint));
+      }
+    };
+    if(solver.computeCovariance(terms)) {
+      // Rounding can let a singular system through the factorisation: the variances are then enormous.
+      CHECK(solver.covariance(poseIds[3]).diagonal().maxCoeff() > 1.0);
+    } else {
+      CHECK_FALSE(solver.hasCovariance());
+    }
+  }
+}
+
 TEST_CASE("SparseLM reports problems it cannot solve")
 {
   SparseLM solver;

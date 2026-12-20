@@ -304,9 +304,17 @@ for each view, one depth bias; 875 kept unknowns), one thread, on dragon while i
 | 5,476 | 2 million | 0.17 s | 0.26 s | 0.01 s |
 | 19,881 | 7 million | 0.87 s | 1.1 s | 0.02 s |
 
+### Covariance
+
+After a solve, `computeCovariance(terms)` factorises the reduced system without damping, and `covariance(block)`
+or `covariance(a, b)` gives the marginal covariance of kept blocks in the steps of their manifolds. It is the
+same whether or not other blocks were eliminated. It returns false when the system is singular, such as when no
+pose is held to fix the gauge. Use: the weakest views of a reconstruction are those whose poses have the
+largest covariance.
+
 ### Still to do
 
-- Marginal covariances of blocks.
+- Covariances of eliminated blocks (points, mesh offsets); kept blocks have them, see below.
 - Reuse across a sliding window (blocks added and dropped without laying everything out again).
 - `Eliminate::Sparse` with a sparse reduced system (many poses, each offset seen by few of them): the reduced
   system is always dense with it at present.

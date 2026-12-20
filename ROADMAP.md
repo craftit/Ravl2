@@ -31,7 +31,8 @@ in `src/Ravl2/LeastSquares/ReadMe.md`.
 - **Mesh offsets, done:** `Eliminate::Sparse` eliminates a mesh's vertex offsets by sparse factorisation onto a
   small dense system of poses and global values, the pattern EnkiVision measured on its turntable meshes. About
   2 s an iteration at 20,000 vertices and 110 views, on Eigen alone (no CHOLMOD, no GPL).
-- **Stage 3:** marginal covariances, reuse across a sliding window, blocks of run-time size.
+- **Stage 3:** reuse across a sliding window, blocks of run-time size, covariances of eliminated blocks.
+  (Marginal covariances of kept blocks are done.)
 - EnkiVision's photometric and outline terms on `SparseLM`, tested on its synthetic scenes
   (`Reconstruction/SyntheticScenes`).
 - Fundamental matrix fitting on stage 1 (new type; RAVL's `FundamentalMatrix2d` as a reference for what it should

@@ -235,8 +235,21 @@ namespace Ravl2
     if(m_ni > 0)
       largest = std::max(largest, m_interiorDiag.maxCoeff());
     const double floor = std::max(largest * 1e-9, 1e-300);
+    double uniform = damping;
+    if(scale == DampingScale::MeanDiagonal) {
+      // Over every unknown: kept and eliminated alike.
+      double sum = m_n > 0 ? m_diag.sum() : 0.0;
+      size_t count = m_n + m_ni;
+      for(size_t e = 0; e < m_elimCount; e++) {
+        sum += m_elimDiag[e].sum();
+        count += m_blocks[m_elimBlocks[e]].size;
+      }
+      if(m_ni > 0)
+        sum += m_interiorDiag.sum();
+      uniform = count > 0 ? damping * sum / static_cast<double>(count) : damping;
+    }
     auto dampingOf = [&](double diagonal) {
-      return scale == DampingScale::Diagonal ? damping * std::max(diagonal, floor) : damping;
+      return scale == DampingScale::Diagonal ? damping * std::max(diagonal, floor) : uniform;
     };
 
     m_reduced = m_base;
@@ -574,6 +587,42 @@ namespace Ravl2
                     (slot.rows - firstRow) * sizeof(double));
       }
     }
+  }
+
+  bool SparseLM::invertReduced()
+  {
+    // eliminateAndSolve() has just factorised the reduced system without damping.
+    if(m_dense || m_factorDense) {
+      const auto n = static_cast<Eigen::Index>(m_n);
+      const Eigen::Map<const Eigen::MatrixXd> L(m_dense ? m_reduced.data() : m_denseWork.data(), n, n);
+      m_covariance.setIdentity(n, n);
+      L.triangularView<Eigen::Lower>().solveInPlace(m_covariance);
+      L.transpose().triangularView<Eigen::Upper>().solveInPlace(m_covariance);
+      if(!m_covariance.allFinite())
+        return false;
+    }
+    m_covarianceValid = true;
+    return true;
+  }
+
+  Eigen::MatrixXd SparseLM::covariance(Block a, Block b) const
+  {
+    RavlAssertMsg(hasCovariance(), "SparseLM::covariance: call computeCovariance() first, and check what it returns.");
+    const BlockInfo &ia = m_blocks[a.index];
+    const BlockInfo &ib = m_blocks[b.index];
+    RavlAssertMsg(!ia.eliminated && !ib.eliminated && !ia.interior && !ib.interior,
+                  "SparseLM::covariance: only for blocks that are kept (Eliminate::No).");
+    const auto na = static_cast<Eigen::Index>(ia.size);
+    const auto nb = static_cast<Eigen::Index>(ib.size);
+    if(ia.fixed || ib.fixed || !hasCovariance())
+      return Eigen::MatrixXd::Zero(na, nb);
+    if(m_dense || m_factorDense)
+      return m_covariance.block(static_cast<Eigen::Index>(ia.offset), static_cast<Eigen::Index>(ib.offset), na, nb);
+    Eigen::MatrixXd columns = Eigen::MatrixXd::Zero(static_cast<Eigen::Index>(m_n), nb);
+    for(Eigen::Index k = 0; k < nb; k++)
+      columns(static_cast<Eigen::Index>(ib.offset) + k, k) = 1.0;
+    const Eigen::MatrixXd solved = m_sparseLLT.solve(columns);
+    return solved.middleRows(static_cast<Eigen::Index>(ia.offset), na);
   }
 
   void SparseLM::rebuildSparsePattern()

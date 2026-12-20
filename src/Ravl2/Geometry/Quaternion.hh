@@ -82,31 +82,31 @@ namespace Ravl2
       RealT trace = m(0, 0) + m(1, 1) + m(2, 2);
       Vector<RealT,4> q;
       if(trace > 0) {
-	RealT s = 0.5f / std::sqrt(trace + 1.0f);
-	q[0] = 0.25f / s;
-	q[1] = (m(2, 1) - m(1, 2)) * s;
-	q[2] = (m(0, 2) - m(2, 0)) * s;
-	q[3] = (m(1, 0) - m(0, 1)) * s;
+        RealT s = RealT(0.5) / std::sqrt(trace + RealT(1.0));
+        q[0] = RealT(0.25) / s;
+        q[1] = (m(2, 1) - m(1, 2)) * s;
+        q[2] = (m(0, 2) - m(2, 0)) * s;
+        q[3] = (m(1, 0) - m(0, 1)) * s;
       } else {
-	if(m(0, 0) > m(1, 1) && m(0, 0) > m(2, 2)) {
-	  RealT s = 2.0f * std::sqrt(1.0f + m(0, 0) - m(1, 1) - m(2, 2));
-	  q[0] = (m(2, 1) - m(1, 2)) / s;
-	  q[1] = 0.25f * s;
-	  q[2] = (m(0, 1) + m(1, 0)) / s;
-	  q[3] = (m(0, 2) + m(2, 0)) / s;
-	} else if(m(1, 1) > m(2, 2)) {
-	  RealT s = 2.0f * std::sqrt(1.0f + m(1, 1) - m(0, 0) - m(2, 2));
-	  q[0] = (m(0, 2) - m(2, 0)) / s;
-	  q[1] = (m(0, 1) + m(1, 0)) / s;
-	  q[2] = 0.25f * s;
-	  q[3] = (m(1, 2) + m(2, 1)) / s;
-	} else {
-	  RealT s = 2.0f * std::sqrt(1.0f + m(2, 2) - m(0, 0) - m(1, 1));
-	  q[0] = (m(1, 0) - m(0, 1)) / s;
-	  q[1] = (m(0, 2) + m(2, 0)) / s;
-	  q[2] = (m(1, 2) + m(2, 1)) / s;
-	  q[3] = 0.25f * s;
-	}
+        if(m(0, 0) > m(1, 1) && m(0, 0) > m(2, 2)) {
+          RealT s = RealT(2.0) * std::sqrt(RealT(1.0) + m(0, 0) - m(1, 1) - m(2, 2));
+          q[0] = (m(2, 1) - m(1, 2)) / s;
+          q[1] = RealT(0.25) * s;
+          q[2] = (m(0, 1) + m(1, 0)) / s;
+          q[3] = (m(0, 2) + m(2, 0)) / s;
+        } else if(m(1, 1) > m(2, 2)) {
+          RealT s = RealT(2.0) * std::sqrt(RealT(1.0) + m(1, 1) - m(0, 0) - m(2, 2));
+          q[0] = (m(0, 2) - m(2, 0)) / s;
+          q[1] = (m(0, 1) + m(1, 0)) / s;
+          q[2] = RealT(0.25) * s;
+          q[3] = (m(1, 2) + m(2, 1)) / s;
+        } else {
+          RealT s = RealT(2.0) * std::sqrt(RealT(1.0) + m(2, 2) - m(0, 0) - m(1, 1));
+          q[0] = (m(1, 0) - m(0, 1)) / s;
+          q[1] = (m(0, 2) + m(2, 0)) / s;
+          q[2] = (m(1, 2) + m(2, 1)) / s;
+          q[3] = RealT(0.25) * s;
+        }
       }
       // A rotation matrix maps to a UNIT quaternion, but float error (or a slightly
       // non-orthonormal input from e.g. an Umeyama fit) leaves it a hair off — enough to

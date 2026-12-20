@@ -72,6 +72,14 @@ namespace
 
 TEST_CASE("Quaternion rotation vectors go there and back")
 {
+  // fromMatrix in double (it must build with -Wdouble-promotion) and in each of its four branches.
+  for(const Vector<double, 3> &w : {Vector<double, 3>(0.3, -0.2, 0.5), Vector<double, 3>(3.0, 0.1, 0.2), Vector<double, 3>(0.1, 3.0, 0.2),
+                                    Vector<double, 3>(0.2, 0.1, 3.0)}) {
+    const auto q = Quaternion<double>::fromRotationVector(w);
+    const auto back = Quaternion<double>::fromMatrix(q.toMatrix());
+    CHECK((back * q.inverse()).rotationVector().norm() < 1e-12);
+  }
+
   const Vector<double, 3> w = GENERATE(Vector<double, 3>(0.3, -0.2, 0.5), Vector<double, 3>(1e-7, 2e-7, -1e-7),
                                        Vector<double, 3>(0, 0, 0), Vector<double, 3>(2.0, 1.5, -1.0));
   const auto q = Quaternion<double>::fromRotationVector(w);
@@ -363,6 +371,65 @@ TEST_CASE("Depth on one flat face leaves directions unfixed and the report says 
   // The fixed parts are found all the same.
   CHECK(pose.translation()[2] == Approx(2.0).margin(1e-6));
   CHECK(pose.rotation().rotate(normal)[2] == Approx(1.0).margin(1e-9));
+}
+
+TEST_CASE("Directions the terms do not hold: every damping scale solves and mean-diagonal damping moves them least")
+{
+  // A flat face seen square on, 0.1 too near: sliding in the plane and turning about its normal cost nothing, and
+  // nothing asks for them. The only right move is along the normal. Damping gives the first step a slight tilt
+  // (the points are not centred), which is taken out again at another depth: that leaves the translation moved
+  // sideways a little. The less the damping distorts the step, the less it moves.
+  std::mt19937 rng(4);
+  std::vector<Vector<double, 3>> points;
+  for(int i = 0; i < 50; i++)
+    points.emplace_back(unit(rng) * 0.2, unit(rng) * 0.2, 0.0);
+  const Vector<double, 3> normal {0, 0, 1};
+  const Vector<double, 3> onPlane {0, 0, 2.0};
+  const Isometry3<double> start(Quaternion<double>(), {0.013, -0.021, 1.9});
+
+  auto run = [&](DampingScale scale, int iterations, SolveReport &report) {
+    LMWorkspace<Isometry3<double>> ws;
+    Isometry3<double> pose = start;
+    LMOptions options;
+    options.dampingScale = scale;
+    options.maxIterations = iterations;
+    report = solveLM(pose, ws, options, [&](auto &acc, const Isometry3<double> &T) {
+      for(const auto &p : points) {
+        Matrix<double, 1, 6> J;
+        const double r = pointToPlaneResidual(acc.wantsJacobian() ? &J : nullptr, T, p, onPlane, normal);
+        acc.add(0, r, J, 0.001);
+      }
+    });
+    return pose;
+  };
+  // How far the centre of the face slid in its plane.
+  auto slide = [&](const Isometry3<double> &pose) {
+    const Vector<double, 3> moved = pose.translation() - start.translation();
+    return std::hypot(moved[0], moved[1]);
+  };
+
+  const int iterations = GENERATE(1, 30);
+  CAPTURE(iterations);
+  SolveReport marquardt;
+  SolveReport mean;
+  const Isometry3<double> byMarquardt = run(DampingScale::Diagonal, iterations, marquardt);
+  const Isometry3<double> byMean = run(DampingScale::MeanDiagonal, iterations, mean);
+  INFO(toString(marquardt));
+  INFO(toString(mean));
+  CHECK(marquardt.usable());
+  CHECK(mean.usable());
+  CAPTURE(slide(byMean), slide(byMarquardt));
+  CHECK(slide(byMean) < 1e-4);
+  CHECK(slide(byMean) < slide(byMarquardt));
+  CHECK(slide(byMarquardt) < 1e-3);
+  CHECK(mean.finalCost < mean.initialCost * 1e-3);
+  if(iterations > 1) {
+    // Both find what the terms do hold.
+    CHECK(mean.converged());
+    CHECK(marquardt.converged());
+    CHECK(byMean.translation()[2] == Approx(2.0).margin(1e-6));
+    CHECK(byMarquardt.translation()[2] == Approx(2.0).margin(1e-6));
+  }
 }
 
 TEST_CASE("Several unknowns together: a pose and a depth bias")

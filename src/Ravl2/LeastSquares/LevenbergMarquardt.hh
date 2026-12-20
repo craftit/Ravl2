@@ -73,11 +73,25 @@ namespace Ravl2
   //! The name of a stop reason.
   [[nodiscard]] std::string_view toString(StopReason reason);
 
-  //! What multiplies the damping.
+  //! @brief What multiplies the damping.
+  //!
+  //! Diagonal is the default. It damps each direction in proportion to how strongly the terms hold it, so the
+  //! result does not depend on the units of the unknowns; but a direction the terms hold barely or not at all
+  //! (sliding along a flat face seen square on) is barely damped. MeanDiagonal damps every direction alike, so
+  //! such a direction is held as firmly as the rest, at the price of depending on the relative units of the
+  //! unknowns. Prefer it when some directions may be left open by the data.
+  //!
+  //! The failure to expect from Diagonal in that case: once a step has changed the state slightly, an open
+  //! direction's diagonal is tiny but not zero (1e-12 to 1e-5 of the largest), so it gets next to no damping,
+  //! and its tiny gradient gives a large step. The step is kept, since moving along an open direction barely
+  //! changes the cost, and over a few solves the state slides away (a pose slides along the flat face it is
+  //! being fitted to until the face leaves the data). The reports say nothing is wrong. LMOptions::
+  //! reportConditioning shows the open direction beforehand.
   enum class DampingScale : uint8_t
   {
     Diagonal,//!< The diagonal of the normal matrix (Marquardt). Does not depend on the units of the unknowns.
-    Identity//!< The identity (Levenberg).
+    Identity,//!< The identity (Levenberg). The damping is then in the units of the normal matrix.
+    MeanDiagonal//!< The identity times the mean of the normal matrix's diagonal: every direction damped alike.
   };
 
   //! Settings of a solve.
@@ -460,8 +474,9 @@ namespace Ravl2
           for(int i = 0; i < N; i++)
             A(i, i) += m_damping * std::max(m_current.H(i, i), floor);
         } else {
+          const double each = options.dampingScale == DampingScale::MeanDiagonal ? m_damping * m_current.H.diagonal().mean() : m_damping;
           for(int i = 0; i < N; i++)
-            A(i, i) += m_damping;
+            A(i, i) += each;
         }
         const Eigen::LLT<MatrixNT> llt(A);
         VectorNT delta = VectorNT::Zero();
