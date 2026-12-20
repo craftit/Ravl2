@@ -1,0 +1,275 @@
+#include <cstring>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include "Ravl2/LeastSquares/Residuals.hh"
+#include "Ravl2/LeastSquares/SparseLM.hh"
+#include "SyntheticBundle.hh"
+
+namespace
+{
+  using namespace Ravl2;
+  using Catch::Approx;
+  using Ravl2::Test::BundleProblem;
+  using Ravl2::Test::BundleSettings;
+
+  //! Register a bundle problem's blocks and solve it. The first two poses are held, which fixes the frame and scale.
+  SolveReport solveBundle(SparseLM &solver, BundleProblem &problem, Eliminate points, const LMOptions &options)
+  {
+    std::vector<SparseLM::Block> poseIds;
+    std::vector<SparseLM::Block> pointIds;
+    solver.clearBlocks();
+    for(auto &pose : problem.poses)
+      poseIds.push_back(solver.addBlock(pose));
+    for(auto &point : problem.points)
+      pointIds.push_back(solver.addBlock(point, points));
+    problem.poses[0] = problem.truePoses[0];
+    problem.poses[1] = problem.truePoses[1];
+    solver.setFixed(poseIds[0], true);
+    solver.setFixed(poseIds[1], true);
+    return solver.solve(options, [&](auto &acc) {
+      const bool jac = acc.wantsJacobian();
+      for(const auto &obs : problem.observations) {
+        Vector<double, 2> r;
+        Matrix<double, 2, 6> Jpose;
+        Matrix<double, 2, 3> Jpoint;
+        if(reprojectionResidual(r, jac ? &Jpose : nullptr, jac ? &Jpoint : nullptr, problem.camera, problem.poses[obs.view],
+                                problem.points[obs.point], obs.image))
+          acc.add(0, r, 1.0, acc.block(poseIds[obs.view], Jpose), acc.block(pointIds[obs.point], Jpoint));
+      }
+    });
+  }
+
+  double worstPointError(const BundleProblem &problem)
+  {
+    double worst = 0;
+    for(size_t i = 0; i < problem.points.size(); i++)
+      worst = std::max(worst, (problem.points[i] - problem.truePoints[i]).norm());
+    return worst;
+  }
+
+  double meanPointError(const BundleProblem &problem)
+  {
+    double sum = 0;
+    for(size_t i = 0; i < problem.points.size(); i++)
+      sum += (problem.points[i] - problem.truePoints[i]).norm();
+    return sum / static_cast<double>(problem.points.size());
+  }
+
+  double worstPoseError(const BundleProblem &problem)
+  {
+    double worst = 0;
+    for(size_t i = 0; i < problem.poses.size(); i++) {
+      worst = std::max(worst, (problem.poses[i].rotation() * problem.truePoses[i].rotation().inverse()).rotationVector().norm()
+                                + (problem.poses[i].translation() - problem.truePoses[i].translation()).norm());
+    }
+    return worst;
+  }
+}// namespace
+
+TEST_CASE("Bundle adjustment recovers poses and points")
+{
+  BundleSettings settings;
+  settings.viewsPerOrbit = 15;
+  settings.points = 200;
+  settings.pixelNoise = 0.0;
+  settings.outlierShare = 0.0;
+  LMOptions options;
+  options.maxIterations = 50;
+
+  SECTION("Exact data: the truth is found, by dense and by sparse factorisation alike")
+  {
+    const bool sparse = GENERATE(false, true);
+    CAPTURE(sparse);
+    BundleProblem problem = Test::makeBundleProblem(settings);
+    SparseLM solver;
+    if(sparse)
+      solver.setDenseLimits(0, 2.0);
+    const SolveReport report = solveBundle(solver, problem, Eliminate::Schur, options);
+    INFO(toString(report));
+    CHECK(report.converged());
+    CHECK(solver.isDense() == !sparse);
+    CHECK(solver.reducedSize() == 13 * 6);
+    CHECK(report.finalCost < 1e-10);
+    CHECK(worstPointError(problem) < 1e-6);
+    CHECK(worstPoseError(problem) < 1e-6);
+    CHECK(solver.groupReport(0).terms == problem.observations.size());
+    CHECK(solver.initialGroupReport(0).rms() > 1.0);
+  }
+  SECTION("Eliminating the points gives the same answer as solving for everything at once")
+  {
+    settings.pixelNoise = 0.5;
+    BundleProblem a = Test::makeBundleProblem(settings);
+    BundleProblem b = a;
+    SparseLM solverA;
+    SparseLM solverB;
+    const SolveReport reportA = solveBundle(solverA, a, Eliminate::Schur, options);
+    const SolveReport reportB = solveBundle(solverB, b, Eliminate::No, options);
+    CHECK(reportA.converged());
+    CHECK(reportB.converged());
+    CHECK(solverB.reducedSize() == 13 * 6 + 200 * 3);
+    CHECK(reportA.finalCost == Approx(reportB.finalCost).epsilon(1e-6));
+    for(size_t i = 0; i < a.poses.size(); i++)
+      CHECK((a.poses[i].translation() - b.poses[i].translation()).norm() < 1e-5);
+    // Noise of half a pixel leaves the points within a millimetre or so on average (those seen from three
+    // neighbouring views are weaker).
+    CHECK(meanPointError(a) < 0.002);
+  }
+  SECTION("Wrong matches: a kernel keeps the answer, and repeated runs give the same bits")
+  {
+    settings.pixelNoise = 0.5;
+    settings.outlierShare = 0.05;
+    const bool sparse = GENERATE(false, true);
+    BundleProblem plain = Test::makeBundleProblem(settings);
+    BundleProblem robust = plain;
+    BundleProblem again = plain;
+    SparseLM solver;
+    if(sparse)
+      solver.setDenseLimits(0, 2.0);
+    REQUIRE(solveBundle(solver, plain, Eliminate::Schur, options).usable());
+    solver.group(0).kernel = RobustKernel::huber(1.5);
+    solver.setDamping(0);
+    const SolveReport report = solveBundle(solver, robust, Eliminate::Schur, options);
+    INFO(toString(report));
+    CHECK(report.converged());
+    // A point seen three times with one of them wrong can't be saved, so judge by the poses and the mean.
+    INFO("poses " << worstPoseError(robust) << " plain " << worstPoseError(plain) << " points " << meanPointError(robust) << " plain "
+                  << meanPointError(plain));
+    CHECK(worstPoseError(robust) < 0.005);
+    CHECK(worstPoseError(robust) < 0.5 * worstPoseError(plain));
+    CHECK(meanPointError(robust) < 0.5 * meanPointError(plain));
+    CHECK(solver.groupReport(0).inlierShare() < 0.97);
+
+    SparseLM second;
+    if(sparse)
+      second.setDenseLimits(0, 2.0);
+    second.group(0).kernel = RobustKernel::huber(1.5);
+    solveBundle(second, again, Eliminate::Schur, options);
+    CHECK(std::memcmp(again.points.data(), robust.points.data(), again.points.size() * sizeof(again.points[0])) == 0);
+  }
+}
+
+TEST_CASE("SparseLM picks dense or sparse factorisation by size and fill")
+{
+  // 40 poses: 228 unknowns in the reduced system, most of it in use.
+  BundleSettings settings;
+  settings.viewsPerOrbit = 40;
+  settings.points = 400;
+  LMOptions options;
+  options.maxIterations = 3;
+  BundleProblem problem = Test::makeBundleProblem(settings);
+  SparseLM solver;
+  CAPTURE(SparseLM::sparseBackend());
+  SECTION("Small systems are always dense")
+  {
+    solveBundle(solver, problem, Eliminate::Schur, options);
+    CHECK(solver.isDense());
+  }
+  SECTION("Above the always-dense size a full system stays dense and its fill is reported")
+  {
+    solver.setDenseLimits(100, 0.5);
+    solveBundle(solver, problem, Eliminate::Schur, options);
+    CHECK(solver.isDense());
+    CHECK(solver.reducedFill() > 0.5);
+    CHECK(solver.reducedFill() <= 1.0);
+  }
+  SECTION("A fill limit it does not reach makes it sparse")
+  {
+    solver.setDenseLimits(100, 1.5);
+    solveBundle(solver, problem, Eliminate::Schur, options);
+    CHECK_FALSE(solver.isDense());
+  }
+  SECTION("So does being too large for a dense matrix")
+  {
+    solver.setDenseLimits(100, 0.5, 200);
+    solveBundle(solver, problem, Eliminate::Schur, options);
+    CHECK_FALSE(solver.isDense());
+    CHECK(solver.reducedFill() > 0.5);
+  }
+}
+
+TEST_CASE("SparseLM handles blocks of mixed sizes linked in a chain")
+{
+  // A row of heights, each measured with noise and tied to its neighbours by a smoothness term, with one bias
+  // shared by all the measurements and held by a prior. Solved sparsely: the chain is a band, and the bias
+  // links to every height.
+  const size_t count = 400;
+  std::mt19937 rng(4);
+  std::vector<double> truth(count);
+  std::vector<double> measured(count);
+  std::vector<double> heights(count, 0.0);
+  const double trueBias = 0.3;
+  for(size_t i = 0; i < count; i++) {
+    truth[i] = std::sin(static_cast<double>(i) * 0.05);
+    measured[i] = truth[i] + trueBias + 0.01 * Test::bundleUnit(rng);
+  }
+  double bias = 0.0;
+  const bool sparse = GENERATE(false, true);
+  SparseLM solver;
+  // Sparse here by measurement: it starts dense, finds almost none of the matrix in use, and changes over.
+  if(sparse)
+    solver.setDenseLimits(0, 0.5);
+  solver.setGroupCount(3);
+  std::vector<SparseLM::Block> ids;
+  for(auto &h : heights)
+    ids.push_back(solver.addBlock(h));
+  const SparseLM::Block biasId = solver.addBlock(bias);
+  const Matrix<double, 1, 1> one = Matrix<double, 1, 1>::Identity();
+  const Matrix<double, 1, 1> minusOne = -one;
+  LMOptions options;
+  const SolveReport report = solver.solve(options, [&](auto &acc) {
+    for(size_t i = 0; i < count; i++)
+      acc.add(0, heights[i] + bias - measured[i], 0.01, acc.block(ids[i], one), acc.block(biasId, one));
+    for(size_t i = 0; i + 1 < count; i++)
+      acc.add(1, heights[i + 1] - heights[i], 0.1, acc.block(ids[i + 1], one), acc.block(ids[i], minusOne));
+    acc.add(2, bias - trueBias, 0.001, acc.block(biasId, one));
+  });
+  INFO(toString(report));
+  CHECK(report.converged());
+  CHECK(solver.isDense() == !sparse);
+  CHECK(solver.reducedSize() == count + 1);
+  if(sparse)
+    CHECK(solver.reducedFill() < 0.05);
+  CHECK(bias == Approx(trueBias).margin(0.002));
+  double worst = 0;
+  for(size_t i = 0; i < count; i++)
+    worst = std::max(worst, std::abs(heights[i] - truth[i]));
+  CHECK(worst < 0.03);
+  CHECK(solver.groupReport(1).terms == count - 1);
+  // It is a linear problem: a few steps get there as the damping falls.
+  CHECK(report.accepted <= 6);
+}
+
+TEST_CASE("SparseLM reports problems it cannot solve")
+{
+  SparseLM solver;
+  double x = 1.0;
+  const SparseLM::Block id = solver.addBlock(x);
+  const Matrix<double, 1, 1> one = Matrix<double, 1, 1>::Identity();
+  SECTION("No terms")
+  {
+    CHECK(solver.solve(LMOptions(), [](auto &) {}).reason == StopReason::NoTerms);
+  }
+  SECTION("Every block fixed leaves nothing to solve")
+  {
+    solver.setFixed(id, true);
+    const SolveReport report = solver.solve(LMOptions(), [&](auto &acc) { acc.add(0, x - 3.0, 1.0, acc.block(id, one)); });
+    CHECK(report.reason == StopReason::NoTerms);
+    CHECK(x == 1.0);
+  }
+  SECTION("A Tukey cut that excludes everything")
+  {
+    solver.group(0).kernel = RobustKernel::tukey(0.5);
+    const SolveReport report = solver.solve(LMOptions(), [&](auto &acc) { acc.add(0, x - 3.0, 1.0, acc.block(id, one)); });
+    CHECK(report.reason == StopReason::AllOutliers);
+    CHECK(x == 1.0);
+  }
+  SECTION("Freeing a block again lets it move")
+  {
+    solver.setFixed(id, true);
+    solver.setFixed(id, false);
+    const SolveReport report = solver.solve(LMOptions(), [&](auto &acc) { acc.add(0, x - 3.0, 1.0, acc.block(id, one)); });
+    CHECK(report.converged());
+    CHECK(x == Approx(3.0));
+  }
+}

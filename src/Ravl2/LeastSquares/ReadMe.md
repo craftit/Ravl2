@@ -3,7 +3,8 @@
 New code (MIT), written for Ravl2 types. Nothing here is taken from the original RAVL `Math/Optimisation`; see
 `ROADMAP.md` for why.
 
-**Status.** Stage 1, the fixed-size solver for real-time use, is implemented (library `Ravl2LeastSquares`):
+**Status.** Both solvers are implemented (library `Ravl2LeastSquares`): the fixed-size one for real-time use,
+and `SparseLM` for bundle adjustment. What `SparseLM` still lacks is listed under "The large solver".
 
 | Header | Holds |
 |---|---|
@@ -14,10 +15,10 @@ New code (MIT), written for Ravl2 types. Nothing here is taken from the original
 | `CheckJacobian.hh` | `checkJacobian()` for unit tests |
 | `Ransac.hh` | `ransac()`, seeded and repeatable |
 | `FitRobust.hh` | `refinePose()`, `fitRobust(Projection<RealT,2>&, ...)` |
+| `SparseLM.hh` | `SparseLM`: blocks of unknowns, Schur elimination, dense or sparse factorisation |
 
-The large sparse solver (`SparseLM`, below) is design only. Also not yet written: a manifold for camera
-intrinsics (with the calibration work), an epipolar residual (with the fundamental matrix), and unknowns of
-run-time size (with `SparseLM`).
+Not yet written: a manifold for camera intrinsics (with the calibration work), and an epipolar residual (with
+the fundamental matrix).
 
 Measured on dragon (GCC 13, release, machine under load): refining a pose from 30 image points takes about 9 µs
 and from 200 about 50 µs (6 iterations); 12 iterations of point-to-plane on 5,000 points take about 1.8 ms.
@@ -207,28 +208,69 @@ is reported, not thrown.
 
 ## The large solver
 
-Same accumulator idea, with blocks known at run time:
+`SparseLM` uses the same accumulator idea, with blocks known at run time. A block is an object of the caller's,
+registered by reference and moved in place:
 
 ```cpp
-SparseLM problem;                                  // keeps its workspace between solves
-auto p = problem.addBlock(poses[i]);               // any type with a Manifold
-auto x = problem.addBlock(points[j], Eliminate::Schur);
-problem.setFixed(p, true);                         // gauge; can change between solves
+SparseLM problem;
+for(auto &pose : poses) poseIds.push_back(problem.addBlock(pose));              // any type with a Manifold
+for(auto &point : points) pointIds.push_back(problem.addBlock(point, Eliminate::Schur));
+problem.setFixed(poseIds[0], true);                // gauge; can change between solves
+problem.group(0).kernel = RobustKernel::huber(1.5);
 
 SolveReport report = problem.solve(options, [&](auto &acc) {
-  // ...
-  acc.add(group, r, acc.block(p, Jpose), acc.block(x, Jpoint), sigma);
+  for(const auto &obs : observations) {
+    // ... r, Jpose, Jpoint from reprojectionResidual() ...
+    acc.add(0, r, sigma, acc.block(poseIds[obs.view], Jpose), acc.block(pointIds[obs.point], Jpoint));
+  }
 });
-auto cov = problem.marginalCovariance(p);
 ```
 
-- No Jacobian is stored: each `add` goes straight into block-sparse normal equations.
-- Blocks marked `Eliminate::Schur` (points) must not share a term with each other; this is checked. They are
-  eliminated first.
-- Everything else (poses, mesh vertex offsets with their smoothness terms, calibration, per-keyframe gain) stays
-  in a sparse reduced system.
-- The sparsity analysis is kept while the pattern is unchanged and redone when it changes.
-- The linear solver is a replaceable part (`Eigen::SimplicialLDLT` first; dense for small windows).
+- No Jacobian is stored: each `add` goes straight into the normal equations, kept in blocks.
+- Blocks marked `Eliminate::Schur` (points; up to 3 degrees of freedom) are eliminated first. A term may depend
+  on only one of them; this is checked.
+- Everything else (poses, scalars such as biases and mesh vertex offsets with their smoothness terms,
+  calibration) stays in the reduced system, in blocks of any size. A term may link any number of them.
+- The reduced system is factorised densely when it is small (up to 1,500 unknowns) or mostly full, and
+  sparsely otherwise; the solver measures how full it is and chooses (`setDenseLimits()`, `isDense()`,
+  `reducedFill()`). The sparse ordering is kept while the pattern of blocks is unchanged.
+- `timings()` says where a solve's time went.
+
+### Sparse factorisation and CHOLMOD
+
+Eigen's own sparse Cholesky is good for very empty systems (chains, grids) and poor for fuller ones: on a
+bundle adjustment of 600 poses, whose reduced system is 36% full, it takes 11 s an iteration against 0.6 s
+for a dense factorisation. So without CHOLMOD, systems that are at least 10% full and have up to 6,000 unknowns
+are factorised densely.
+
+Building with `-DRAVL2_WITH_CHOLMOD=ON` (off by default) uses CHOLMOD's supernodal factorisation from SuiteSparse
+for everything above the always-dense size. Two things to know before turning it on:
+
+- **Licence.** CHOLMOD's supernodal module is GPL (the rest of CHOLMOD is LGPL). A program linked with it has to
+  be distributed under the GPL.
+- **Repeatability.** The arithmetic is done by the BLAS CHOLMOD was built on. For the same bits on each run,
+  keep it to one thread (`OPENBLAS_NUM_THREADS=1`); results can differ between processors.
+
+### Measured against Ceres
+
+The same synthetic problem (`test/SyntheticBundle.hh`), residual function and Huber kernel, one thread, on
+dragon (GCC 13, release; Ceres 2.2 from Ubuntu with SuiteSparse and OpenBLAS). Both reach the same cost and
+pose error.
+
+| Problem | `SparseLM` | with CHOLMOD | Ceres dense Schur | Ceres sparse Schur |
+|---|---|---|---|---|
+| 15 poses, 300 points | 6.9 ms | same | 11.5 ms | 11.8 ms |
+| 50 poses, 1,500 points | 61 ms | same | 90 ms | 93 ms |
+| 600 poses, 20,000 points | 9.3 s | 5.4 s | 10.3 s | 4.6 s |
+
+### Still to do
+
+- Marginal covariances of blocks.
+- Reuse across a sliding window (blocks added and dropped without laying everything out again).
+- A full-size test with mesh vertex offsets: thousands of linked scalars beside the poses. Without CHOLMOD that
+  system is too large to factorise densely and too full for Eigen's sparse Cholesky, so it needs CHOLMOD or a
+  block Cholesky of our own.
+- Blocks of run-time size (`VectorT`).
 
 ## Extending it
 
@@ -240,17 +282,10 @@ auto cov = problem.marginalCovariance(p);
 | A new constraint | A prior term, a fixed block, or a manifold |
 | A new linear solver | Implement the solver concept of `SparseLM` |
 
-## Stages
+## Ceres
 
-1. **Fixed-size solver (done):** manifolds, kernels, groups, `solveLM`, the residual library, `checkJacobian`, a
-   seeded RANSAC, and wrappers (robust homography, pose refinement). The fundamental matrix is to follow.
-2. **Checkpoint:** a synthetic bundle adjustment test, timed against Ceres 2.2. If the native sparse solver is
-   within about twice Ceres at the sizes above, go on; otherwise model building calls Ceres directly and stage 1
-   stands unchanged.
-3. **`SparseLM`:** Schur elimination, marginal covariances, sliding window reuse.
-
-This design does not sit on top of Ceres (which wants stored cost functions); Ceres would be an alternative for
-one problem, not a backend.
+Ceres is not used. The design does not sit on top of it (Ceres wants stored cost functions), the small solves
+are faster natively, and the large ones are on a par (table above).
 
 ## Threading
 

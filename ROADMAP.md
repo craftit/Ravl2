@@ -24,11 +24,14 @@ in `src/Ravl2/LeastSquares/ReadMe.md`.
 
 - **Stage 1, done:** the fixed-size solver (`solveLM`), manifolds, robust kernels, residual functions with
   Jacobian checks, seeded RANSAC, pose refinement and a robust homography (`fitRobust`).
-- **Stage 2:** a synthetic bundle adjustment test timed against Ceres 2.2, to decide whether the large solver is
-  written natively or model building calls Ceres. EnkiVision has test scenes ready
+- **Stage 2, done:** `SparseLM`, the large solver (blocks, Schur elimination of points, dense or sparse
+  factorisation), timed against Ceres 2.2 on synthetic bundle adjustments: faster than Ceres at 15 and 50 poses,
+  level with its dense solver at 600 and, with the optional CHOLMOD backend (`RAVL2_WITH_CHOLMOD`, GPL), close to
+  its sparse one. So the large solver stays native and Ceres is not used.
+- **Stage 3:** marginal covariances, reuse across a sliding window, blocks of run-time size, and a full-size test
+  with mesh vertex offsets (which needs CHOLMOD, or a block Cholesky of our own to stay free of the GPL).
+- EnkiVision's photometric and outline terms on `SparseLM`, tested on its synthetic scenes
   (`Reconstruction/SyntheticScenes`).
-- **Stage 3:** `SparseLM`: blocks of run-time size, Schur elimination of points, mesh vertex offsets and
-  calibration in a sparse reduced system, marginal covariances.
 - Fundamental matrix fitting on stage 1 (new type; RAVL's `FundamentalMatrix2d` as a reference for what it should
   offer), with an epipolar residual. EnkiVision uses `cv::findFundamentalMat`/`findEssentialMat` today.
 - A homography fitted from 1D edge offsets (EnkiVision's plan): terms for it fit `solveLM` as it is.

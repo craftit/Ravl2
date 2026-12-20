@@ -62,8 +62,8 @@ The library is organized into modules under `src/Ravl2/`:
 - **Image**: Image processing, segmentation, boundaries, region growing
 - **IO**: File handling and input/output operations
 - **Math**: Linear algebra, statistics, optimization algorithms
-- **LeastSquares**: Non-linear least squares for real-time use: `solveLM`, manifolds, robust kernels, residuals
-  with Jacobians, RANSAC, robust fits; see `src/Ravl2/LeastSquares/ReadMe.md`
+- **LeastSquares**: Non-linear least squares: `solveLM` (fixed size, real time), `SparseLM` (bundle adjustment),
+  manifolds, robust kernels, residuals with Jacobians, RANSAC, robust fits; see `src/Ravl2/LeastSquares/ReadMe.md`
 - **OpenCV**: Interoperability with OpenCV (primary external dependency)
 - **OpenGL**: OpenGL rendering utilities
 - **Optimise**: Optimization algorithms (Bayesian, particle swarm, random search)
@@ -199,6 +199,8 @@ Key CMake options in `ProjectOptions.cmake`:
 - `RAVL2_ENABLE_CACHE`: Use ccache (default ON)
 - `RAVL2_MIN_DEPS`: Minimal dependencies build (default OFF)
 - `RAVL2_ENABLE_DISPLAY_STACK`: Enable SDL2+bgfx+ImGui display (default ON)
+- `RAVL2_WITH_CHOLMOD`: Use CHOLMOD for `SparseLM`'s sparse factorisation (default OFF: its supernodal module is
+  GPL; in `src/Ravl2/LeastSquares/CMakeLists.txt`)
 - `RAVL2_WITH_REALSENSE`: Build RealSense support if librealsense2 is found (default ON; in `src/Ravl2/CMakeLists.txt`)
 
 ## Key Files

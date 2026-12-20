@@ -517,6 +517,12 @@ may have relied on or worked around: check code that uses them.
   the same bits on every run. With it: residual functions with Jacobians (`Residuals.hh`), `checkJacobian()`,
   a seeded `ransac()`, `refinePose()` and `fitRobust()` for a homography among wrong matches. See
   `src/Ravl2/LeastSquares/ReadMe.md`.
+- **`SparseLM`** (`LeastSquares/SparseLM.hh`): Levenberg-Marquardt for large sparse problems such as bundle
+  adjustment. Unknowns are blocks of the caller's objects; points are eliminated by Schur complement; the reduced
+  system is factorised densely or sparsely by its size and fill. On a par with Ceres in speed (figures in
+  `LeastSquares/ReadMe.md`).
+- CMake option `RAVL2_WITH_CHOLMOD` (off by default): use CHOLMOD from SuiteSparse for `SparseLM`'s sparse
+  factorisation. Its supernodal module is GPL; see `LeastSquares/ReadMe.md`.
 - `Quaternion::fromRotationVector()` and `rotationVector()`: the exponential and log maps of rotations.
 
 - Exact frame numbers for video files: `FfmpegMediaContainer::FileOptions::frameIndex` (load hint

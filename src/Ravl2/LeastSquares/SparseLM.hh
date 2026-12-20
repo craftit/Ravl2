@@ -1,0 +1,718 @@
+//! @file
+//! @brief Levenberg-Marquardt for large sparse problems, such as bundle adjustment.
+//!
+//! The unknowns are blocks: objects of the caller's (poses, points, biases), each of any type with a Manifold.
+//! As with solveLM(), the problem is a function that visits its terms; here each term names the blocks it
+//! depends on:
+//!
+//! @code
+//! SparseLM problem;
+//! for(auto &pose : poses) poseIds.push_back(problem.addBlock(pose));
+//! for(auto &point : points) pointIds.push_back(problem.addBlock(point, Eliminate::Schur));
+//! problem.setFixed(poseIds[0], true);
+//! problem.group(0).kernel = RobustKernel::huber(2.0);
+//! SolveReport report = problem.solve(options, [&](auto &acc) {
+//!   for(const auto &obs : observations) {
+//!     Vector<double, 2> r;
+//!     Matrix<double, 2, 6> Jpose;
+//!     Matrix<double, 2, 3> Jpoint;
+//!     const bool jac = acc.wantsJacobian();
+//!     if(reprojectionResidual(r, jac ? &Jpose : nullptr, jac ? &Jpoint : nullptr, camera, poses[obs.view], points[obs.point], obs.image))
+//!       acc.add(0, r, obs.sigma, acc.block(poseIds[obs.view], Jpose), acc.block(pointIds[obs.point], Jpoint));
+//!   }
+//! });
+//! @endcode
+//!
+//! Method. No Jacobian is stored: each term adds straight into the normal equations, which are kept in blocks.
+//! Blocks marked Eliminate::Schur (the points of a bundle adjustment) are removed first: a term may depend on at
+//! most one of them, so their part of the normal matrix is block diagonal and is inverted block by block. What is
+//! left, the reduced system over the other blocks (poses, calibration, linked offsets), is factorised by
+//! Cholesky: densely when it is small or mostly full, sparsely (with its ordering kept while the pattern of
+//! blocks is unchanged) when it is large and mostly empty. The sparse factorisation is Eigen's SimplicialLLT,
+//! or CHOLMOD's supernodal one if Ravl2 was built with RAVL2_WITH_CHOLMOD (see sparseBackend()): CHOLMOD is
+//! several times faster on systems that are not very empty, so with it everything above the always-dense size
+//! is factorised sparsely. The eliminated blocks are then found by back-substitution. Damping,
+//! step acceptance, robust kernels and stopping are as in solveLM() (LevenbergMarquardt.hh).
+//!
+//! Rules for the term function are those of solveLM(): the same terms in the same order on each call within one
+//! solve, and Jacobians with respect to each block's step (Manifold.hh). It reads the current state from the
+//! caller's own objects, which the solver moves in place.
+//!
+//! The order of the add() calls and of addBlock() fixes the order of every sum: a solve gives the same bits each
+//! time it is run on the same build. It is single-threaded. (With CHOLMOD the factorisation is done by the BLAS
+//! it was built on, which may use threads of its own and choose its code by processor: for the same bits each
+//! run, keep the BLAS to one thread, e.g. OPENBLAS_NUM_THREADS=1.)
+//!
+//! Thread safety: one thread at a time for a SparseLM and the objects registered with it.
+
+#pragma once
+
+#include <chrono>
+#include <cstring>
+#include <vector>
+#include "Ravl2/LeastSquares/LevenbergMarquardt.hh"
+
+#pragma GCC diagnostic push
+#if !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wuseless-cast"
+#pragma GCC diagnostic ignored "-Wduplicated-branches"
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
+#pragma GCC diagnostic ignored "-Wold-style-cast"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wnull-dereference"
+#pragma GCC diagnostic ignored "-Wfloat-conversion"
+#pragma GCC diagnostic ignored "-Wshadow"
+#include <Eigen/SparseCholesky>
+#ifdef RAVL2_HAVE_CHOLMOD
+#include <Eigen/CholmodSupport>
+#endif
+#pragma GCC diagnostic pop
+
+namespace Ravl2
+{
+  //! Whether a block is removed from the system before it is factorised.
+  enum class Eliminate : uint8_t
+  {
+    No,//!< Kept in the reduced system (poses, calibration, anything linked to several others).
+    Schur//!< Eliminated first. A term may depend on only one such block. At most 3 degrees of freedom.
+  };
+
+  //! Where the time of the last solve went, in seconds.
+  struct SparseLMTimings {
+    double linearise = 0;//!< Calling the term function for Jacobians and filling the normal equations.
+    double cost = 0;//!< Calling the term function for costs only.
+    double eliminate = 0;//!< Forming the reduced system.
+    double factorise = 0;//!< Factorising and solving it.
+    double total = 0;
+  };
+
+  //! @brief Levenberg-Marquardt over blocks of unknowns, with Schur elimination. See the top of this file.
+  class SparseLM
+  {
+  public:
+    //! A handle on a registered block.
+    struct Block {
+      uint32_t index = 0xffffffffu;
+    };
+
+    //! A block together with a term's Jacobian with respect to it; made by Accumulator::block().
+    template <typename JacobianT>
+    struct BlockJacobian {
+      Block block;
+      const JacobianT &jacobian;
+    };
+
+    class Accumulator;
+
+    SparseLM()
+    {
+      m_groups.resize(1);
+    }
+
+    //! @brief Register an unknown.
+    //! The solver keeps a pointer to x and moves it in place: it must stay where it is until the solver is
+    //! cleared or destroyed (take care with vectors that grow).
+    //! @param x The unknown; any type with a Manifold that can be copied as bytes (numbers, fixed-size Eigen
+    //!        vectors, Quaternion, Isometry3 and the like: no pointers or handles).
+    //! @param eliminate Eliminate::Schur for blocks no term shares with another such block (points).
+    template <FixedManifold StateT>
+    Block addBlock(StateT &x, Eliminate eliminate = Eliminate::No)
+    {
+      // Fixed-size Eigen types are plain data but not formally trivially copyable, so this is the test used.
+      static_assert(std::is_trivially_destructible_v<StateT>, "Blocks are saved and restored as bytes.");
+      constexpr int n = Manifold<StateT>::tangentSize;
+      static_assert(n <= 255, "Block too large.");
+      RavlAssertMsg(eliminate == Eliminate::No || n <= 3, "An eliminated block can have at most 3 degrees of freedom.");
+      BlockInfo info;
+      info.state = &x;
+      info.retract = [](void *state, const double *delta) {
+        const Vector<double, n> step = Eigen::Map<const Vector<double, n>>(delta);
+        Manifold<StateT>::retract(*static_cast<StateT *>(state), step);
+      };
+      info.size = static_cast<uint8_t>(n);
+      info.bytes = static_cast<uint32_t>(sizeof(StateT));
+      info.eliminated = eliminate == Eliminate::Schur;
+      m_blocks.push_back(info);
+      invalidateLayout();
+      return Block {static_cast<uint32_t>(m_blocks.size() - 1)};
+    }
+
+    //! Hold a block where it is (true) or let it move (false). Can be changed between solves.
+    void setFixed(Block block, bool fixed)
+    {
+      BlockInfo &info = m_blocks.at(block.index);
+      if(info.fixed != fixed) {
+        info.fixed = fixed;
+        invalidateLayout();
+      }
+    }
+
+    //! Is a block held fixed?
+    [[nodiscard]] bool isFixed(Block block) const
+    {
+      return m_blocks.at(block.index).fixed;
+    }
+
+    //! The number of blocks registered.
+    [[nodiscard]] size_t blockCount() const
+    {
+      return m_blocks.size();
+    }
+
+    //! Forget every block. Term groups and their kernels are kept.
+    void clearBlocks()
+    {
+      m_blocks.clear();
+      invalidateLayout();
+    }
+
+    //! Set how many term groups there are (1 to start with).
+    void setGroupCount(size_t count)
+    {
+      m_groups.resize(count);
+    }
+
+    //! A term group's kernel and weight. They can be changed between solves.
+    [[nodiscard]] TermGroup &group(size_t index)
+    {
+      return m_groups.at(index);
+    }
+
+    //! What a group came to at the final state of the last solve.
+    [[nodiscard]] const GroupReport &groupReport(size_t index) const
+    {
+      return m_current.stats.at(index);
+    }
+
+    //! What a group came to at the starting state of the last solve.
+    [[nodiscard]] const GroupReport &initialGroupReport(size_t index) const
+    {
+      return m_initialStats.at(index);
+    }
+
+    //! The damping the next solve starts with; 0 means LMOptions::initialDamping.
+    [[nodiscard]] double damping() const
+    {
+      return m_damping;
+    }
+    void setDamping(double damping)
+    {
+      m_damping = damping;
+    }
+
+    //! @brief Set when the reduced system is factorised densely.
+    //! Up to 'always' unknowns it is always dense. Above that, it is dense if at least 'fill' of its matrix is
+    //! in use and it has no more than 'atMost' unknowns; otherwise it is stored in blocks and factorised
+    //! sparsely. The defaults are 1500, 0.1 and 6000; with CHOLMOD the default fill is above 1, which no
+    //! system reaches, so only the first rule applies. A dense system of n unknowns takes 16 n^2 bytes (two
+    //! copies), and one of up to 'atMost' unknowns starts dense until its fill has been measured.
+    void setDenseLimits(size_t always, double fill = 0.1, size_t atMost = 6000)
+    {
+      m_denseLimit = always;
+      m_denseFill = fill;
+      m_denseMost = atMost;
+      invalidateLayout();
+    }
+
+    //! What factorises sparse systems in this build: "CHOLMOD" or "Eigen".
+    [[nodiscard]] static std::string_view sparseBackend()
+    {
+#ifdef RAVL2_HAVE_CHOLMOD
+      return "CHOLMOD";
+#else
+      return "Eigen";
+#endif
+    }
+
+    //! The number of unknowns in the reduced system of the last solve.
+    [[nodiscard]] size_t reducedSize() const
+    {
+      return m_n;
+    }
+
+    //! Was the reduced system of the last solve factorised densely?
+    [[nodiscard]] bool isDense() const
+    {
+      return m_dense || m_factorDense;
+    }
+
+    //! The share of the reduced system's matrix in use in the last solve (1 if it was too small to be worth
+    //! measuring).
+    [[nodiscard]] double reducedFill() const
+    {
+      return m_fill;
+    }
+
+    //! Where the time of the last solve went.
+    [[nodiscard]] const SparseLMTimings &timings() const
+    {
+      return m_timings;
+    }
+
+    //! @brief Minimise the cost of the terms over the registered blocks.
+    //! @param options Limits and tolerances. reportConditioning is not supported here (the report's figures
+    //!        stay NaN).
+    //! @param terms Called as terms(acc) with a SparseLM::Accumulator; it adds every residual.
+    //! @return Why it stopped and the cost before and after.
+    template <typename TermsT>
+    SolveReport solve(const LMOptions &options, TermsT &&terms);
+
+  private:
+    struct BlockInfo {
+      void *state = nullptr;
+      void (*retract)(void *, const double *) = nullptr;
+      uint32_t bytes = 0;
+      uint32_t offset = 0;//!< Reduced: first unknown in the reduced system. Eliminated: index among those.
+      uint32_t slot = 0;//!< Reduced: the slot of its diagonal block.
+      uint32_t backup = 0;//!< Where its saved bytes are.
+      uint8_t size = 0;
+      bool eliminated = false;
+      bool fixed = false;
+    };
+
+    //! A block of the reduced system's matrix: rows of block 'row', columns of block 'col', row >= col.
+    struct Slot {
+      uint32_t row = 0;//!< Reduced offset of the row block.
+      uint32_t col = 0;
+      uint32_t values = 0;//!< Sparse storage: where its values start.
+      uint32_t csc = 0;//!< Sparse storage: where its per-column positions start in m_cscStart.
+      uint8_t rows = 0;
+      uint8_t cols = 0;
+    };
+
+    struct Sums {
+      double cost = 0;
+      size_t terms = 0;
+      bool notFinite = false;
+      std::vector<GroupReport> stats;
+      void clear(size_t groups)
+      {
+        cost = 0;
+        terms = 0;
+        notFinite = false;
+        stats.assign(groups, GroupReport());
+      }
+    };
+
+    using Matrix3T = Matrix<double, 3, 3>;
+    using Vector3T = Vector<double, 3>;
+    using StridedT = Eigen::OuterStride<>;
+
+    void layout();
+    void startLinearise();
+    void finishLinearise();
+    bool eliminateAndSolve(double damping, DampingScale scale);
+    void rebuildSparsePattern();
+    void scatterToDense();
+    void measureDenseFill();
+    void invalidateLayout()
+    {
+      m_layoutValid = false;
+      m_preferSparse = false;
+      m_fillMeasured = false;
+    }
+    void applyStep();
+    void saveStates();
+    void restoreStates();
+    [[nodiscard]] double gradientMax() const;
+    [[nodiscard]] double stepNorm() const;
+
+    //! Where a block of the reduced matrix is stored (in m_base, and the same place in m_reduced).
+    //! @return The slot index, inserting it if need be.
+    uint32_t slotFor(const BlockInfo &rowBlock, const BlockInfo &colBlock);
+
+    //! The values of the block of the reduced matrix with the rows of one block and the columns of another
+    //! (the row block being the later of the two).
+    [[nodiscard]] double *pairValues(std::vector<double> &store, const BlockInfo &rowBlock, const BlockInfo &colBlock, Eigen::Index &stride)
+    {
+      if(m_dense) {
+        stride = static_cast<Eigen::Index>(m_n);
+        return store.data() + (static_cast<size_t>(colBlock.offset) * m_n + rowBlock.offset);
+      }
+      const uint32_t slotIndex = slotFor(rowBlock, colBlock);// May grow the store.
+      const Slot &slot = m_slots[slotIndex];
+      stride = slot.rows;
+      return store.data() + slot.values;
+    }
+    [[nodiscard]] uint32_t findSlot(uint64_t key) const;
+    void insertSlot(uint64_t key, uint32_t slot);
+    [[nodiscard]] double *slotValues(std::vector<double> &store, const Slot &slot, Eigen::Index &stride)
+    {
+      if(m_dense) {
+        stride = static_cast<Eigen::Index>(m_n);
+        return store.data() + (static_cast<size_t>(slot.col) * m_n + slot.row);
+      }
+      stride = slot.rows;
+      return store.data() + slot.values;
+    }
+
+    template <typename JA, typename JB>
+    void addHessian(Block a, const JA &Ja, Block b, const JB &Jb, double scale, bool same);
+    template <typename JA, typename ResidualT>
+    void addGradient(Block a, const JA &Ja, const ResidualT &r, double scale);
+
+    std::vector<BlockInfo> m_blocks;
+    std::vector<TermGroup> m_groups;
+    Sums m_current;
+    Sums m_trial;
+    std::vector<GroupReport> m_initialStats;
+    double m_damping = 0;
+    size_t m_denseLimit = 1500;
+#ifdef RAVL2_HAVE_CHOLMOD
+    double m_denseFill = 2.0;
+#else
+    double m_denseFill = 0.1;
+#endif
+    size_t m_denseMost = 6000;
+    SparseLMTimings m_timings;
+
+    // Layout of the unknowns.
+    bool m_layoutValid = false;
+    bool m_dense = true;//!< The reduced system is stored as one dense matrix.
+    bool m_factorDense = false;//!< It is stored in blocks, but full enough to factorise densely.
+    double m_fill = 1.0;
+    bool m_preferSparse = false;//!< The fill was measured and is low: store in blocks.
+    bool m_fillMeasured = false;
+    bool m_switchToSparse = false;//!< Set by eliminateAndSolve(): lay out again in blocks and repeat.
+    size_t m_n = 0;//!< Unknowns in the reduced system.
+    size_t m_elimCount = 0;
+    std::vector<uint32_t> m_reducedBlocks;//!< Block indices, in order of offset.
+    std::vector<uint32_t> m_elimBlocks;
+
+    // The reduced system: m_base as the terms left it, m_reduced after damping and elimination.
+    std::vector<Slot> m_slots;
+    std::vector<double> m_base;
+    std::vector<double> m_reduced;
+    std::vector<uint64_t> m_hashKeys;
+    std::vector<uint32_t> m_hashSlots;
+    size_t m_hashUsed = 0;
+    bool m_patternChanged = true;
+    Eigen::VectorXd m_g;//!< Gradient over the reduced unknowns.
+    Eigen::VectorXd m_diag;//!< What multiplies the damping, for each reduced unknown.
+    Eigen::VectorXd m_rhs;
+    Eigen::VectorXd m_delta;
+
+    // The eliminated blocks.
+    std::vector<Matrix3T> m_elimH;
+    std::vector<Matrix3T> m_elimInv;
+    std::vector<Vector3T> m_elimG;
+    std::vector<Vector3T> m_elimDiag;
+    std::vector<Vector3T> m_elimDelta;
+
+    // Links between reduced and eliminated blocks: one for each term that has both.
+    struct Edge {
+      uint32_t reducedBlock = 0;
+      uint32_t elim = 0;
+      uint32_t values = 0;
+    };
+    std::vector<Edge> m_edges;
+    std::vector<double> m_edgeValues;
+    std::vector<uint32_t> m_edgeStart;//!< For each eliminated block, where its edges start in m_edgeOrder.
+    std::vector<uint32_t> m_edgeOrder;
+    std::vector<uint32_t> m_cursor;//!< Scratch for grouping the links.
+    std::vector<uint32_t> m_scaledAt;//!< Scratch: where each link's scaled block is in m_edgeScaled.
+    std::vector<double> m_edgeScaled;//!< Scratch: an edge's block times the inverse of its eliminated block.
+    double m_predicted = 0;//!< The fall in cost the normal equations promise for the last step solved.
+
+    // Factorisation.
+    Eigen::MatrixXd m_denseWork;
+    Eigen::SparseMatrix<double> m_sparse;
+#ifdef RAVL2_HAVE_CHOLMOD
+    Eigen::CholmodSupernodalLLT<Eigen::SparseMatrix<double>, Eigen::Lower> m_sparseLLT;
+#else
+    Eigen::SimplicialLLT<Eigen::SparseMatrix<double>, Eigen::Lower> m_sparseLLT;
+#endif
+    std::vector<uint32_t> m_cscStart;
+
+    std::vector<uint8_t> m_backup;
+  };
+
+  //! @brief What a term function adds its residuals to, for SparseLM.
+  class SparseLM::Accumulator
+  {
+  public:
+    Accumulator(SparseLM &solver, Sums &sums, bool jacobian)
+        : m_solver(solver),
+          m_sums(sums),
+          m_jacobian(jacobian)
+    {}
+
+    //! Are Jacobians wanted on this pass? When false, the Jacobians given to add() are not read.
+    [[nodiscard]] bool wantsJacobian() const
+    {
+      return m_jacobian;
+    }
+
+    //! Pair a block with a term's Jacobian with respect to it, for add().
+    //! @param jacobian A fixed-size M x n matrix of doubles, n being the block's degrees of freedom.
+    template <typename JacobianT>
+    [[nodiscard]] BlockJacobian<JacobianT> block(Block id, const JacobianT &jacobian) const
+    {
+      return {id, jacobian};
+    }
+
+    //! @brief Add a vector residual that depends on one or more blocks.
+    //! @param group Which term group it belongs to.
+    //! @param r The residual, a fixed-size vector of M doubles.
+    //! @param sigma The standard deviation of the measurement.
+    //! @param blocks Each block it depends on with its Jacobian, from block(). A block held fixed is skipped.
+    //!        At most one may be an eliminated block.
+    template <typename ResidualT, typename... JacobianTs>
+    void add(size_t group, const Eigen::MatrixBase<ResidualT> &r, double sigma, const BlockJacobian<JacobianTs> &...blocks)
+    {
+      constexpr int M = ResidualT::RowsAtCompileTime;
+      static_assert(M > 0 && ResidualT::ColsAtCompileTime == 1, "The residual must be a fixed-size vector.");
+      static_assert(((JacobianTs::RowsAtCompileTime == M) && ...), "Each Jacobian must have a row for each element of the residual.");
+      const double inv = 1.0 / sigma;
+      const Vector<double, M> rd = r * inv;
+      const double w = note(group, rd.squaredNorm());
+      if(!m_jacobian || !(w > 0))
+        return;
+      (m_solver.addGradient(blocks.block, blocks.jacobian, rd, w * inv), ...);
+      addPairs(w * inv * inv, blocks...);
+    }
+
+    //! @brief Add a scalar residual that depends on one or more blocks. Its Jacobians are 1 x n.
+    template <std::floating_point ResidualT, typename... JacobianTs>
+    void add(size_t group, ResidualT r, double sigma, const BlockJacobian<JacobianTs> &...blocks)
+    {
+      const Vector<double, 1> rv {static_cast<double>(r)};
+      add(group, rv, sigma, blocks...);
+    }
+
+  private:
+    template <typename FirstT, typename... RestTs>
+    void addPairs(double scale, const BlockJacobian<FirstT> &first, const BlockJacobian<RestTs> &...rest)
+    {
+      m_solver.addHessian(first.block, first.jacobian, first.block, first.jacobian, scale, true);
+      (m_solver.addHessian(first.block, first.jacobian, rest.block, rest.jacobian, scale, false), ...);
+      if constexpr(sizeof...(RestTs) > 0)
+        addPairs(scale, rest...);
+    }
+
+    double note(size_t group, double squaredError)
+    {
+      RavlAssertMsg(group < m_sums.stats.size(), "Term group {} out of range, the solver has {}.", group, m_sums.stats.size());
+      if(!std::isfinite(squaredError)) {
+        m_sums.notFinite = true;
+        return 0.0;
+      }
+      const TermGroup &termGroup = m_solver.m_groups[group];
+      GroupReport &stats = m_sums.stats[group];
+      const double cost = 0.5 * termGroup.weight * termGroup.kernel.rho(squaredError);
+      stats.terms++;
+      if(termGroup.kernel.isInlier(squaredError))
+        stats.inliers++;
+      stats.cost += cost;
+      stats.sumSquares += squaredError;
+      m_sums.cost += cost;
+      m_sums.terms++;
+      return termGroup.weight * termGroup.kernel.weight(squaredError);
+    }
+
+    SparseLM &m_solver;
+    Sums &m_sums;
+    bool m_jacobian = true;
+  };
+
+  template <typename JA, typename ResidualT>
+  void SparseLM::addGradient(Block a, const JA &Ja, const ResidualT &r, double scale)
+  {
+    constexpr int na = JA::ColsAtCompileTime;
+    const BlockInfo &info = m_blocks[a.index];
+    RavlAssertMsg(info.size == na, "Jacobian has {} columns for a block of {} degrees of freedom.", na, info.size);
+    if(info.fixed)
+      return;
+    if(info.eliminated)
+      m_elimG[info.offset].template head<na>().noalias() += scale * (Ja.transpose() * r);
+    else
+      m_g.template segment<na>(info.offset).noalias() += scale * (Ja.transpose() * r);
+  }
+
+  template <typename JA, typename JB>
+  void SparseLM::addHessian(Block a, const JA &Ja, Block b, const JB &Jb, double scale, bool same)
+  {
+    constexpr int na = JA::ColsAtCompileTime;
+    constexpr int nb = JB::ColsAtCompileTime;
+    const BlockInfo &ia = m_blocks[a.index];
+    const BlockInfo &ib = m_blocks[b.index];
+    if(ia.fixed || ib.fixed)
+      return;
+    if(ia.eliminated && ib.eliminated) {
+      RavlAssertMsg(a.index == b.index, "A term may depend on only one eliminated block.");
+      m_elimH[ia.offset].template topLeftCorner<na, nb>().noalias() += scale * (Ja.transpose() * Jb);
+      if(!same)
+        m_elimH[ia.offset].template topLeftCorner<nb, na>().noalias() += scale * (Jb.transpose() * Ja);
+      return;
+    }
+    if(ia.eliminated != ib.eliminated) {
+      // A link between a reduced block (rows) and an eliminated one (columns).
+      const size_t at = m_edgeValues.size();
+      Edge edge;
+      edge.values = static_cast<uint32_t>(at);
+      if(ib.eliminated) {
+        edge.reducedBlock = a.index;
+        edge.elim = ib.offset;
+        m_edgeValues.resize(at + static_cast<size_t>(na * nb));
+        Eigen::Map<Matrix<double, na, nb>>(m_edgeValues.data() + at).noalias() = scale * (Ja.transpose() * Jb);
+      } else {
+        edge.reducedBlock = b.index;
+        edge.elim = ia.offset;
+        m_edgeValues.resize(at + static_cast<size_t>(na * nb));
+        Eigen::Map<Matrix<double, nb, na>>(m_edgeValues.data() + at).noalias() = scale * (Jb.transpose() * Ja);
+      }
+      m_edges.push_back(edge);
+      return;
+    }
+    // Both in the reduced system.
+    Eigen::Index stride = 0;
+    if(a.index == b.index) {
+      const Slot &slot = m_slots[ia.slot];
+      double *values = slotValues(m_base, slot, stride);
+      Eigen::Map<Matrix<double, na, nb>, 0, StridedT> H(values, StridedT(stride));
+      H.noalias() += scale * (Ja.transpose() * Jb);
+      if constexpr(na == nb) {
+        if(!same)
+          H.noalias() += scale * (Jb.transpose() * Ja);
+      }
+    } else if(ia.offset > ib.offset) {
+      double *values = pairValues(m_base, ia, ib, stride);
+      Eigen::Map<Matrix<double, na, nb>, 0, StridedT>(values, StridedT(stride)).noalias() += scale * (Ja.transpose() * Jb);
+    } else {
+      double *values = pairValues(m_base, ib, ia, stride);
+      Eigen::Map<Matrix<double, nb, na>, 0, StridedT>(values, StridedT(stride)).noalias() += scale * (Jb.transpose() * Ja);
+    }
+  }
+
+  template <typename TermsT>
+  SolveReport SparseLM::solve(const LMOptions &options, TermsT &&terms)
+  {
+    using ClockT = std::chrono::steady_clock;
+    constexpr double maxDamping = 1e16;
+    constexpr double minDamping = 1e-12;
+    auto seconds = [](ClockT::time_point from) { return std::chrono::duration<double>(ClockT::now() - from).count(); };
+
+    SolveReport report;
+    m_timings = SparseLMTimings();
+    const ClockT::time_point started = ClockT::now();
+    const ClockT::time_point deadline = options.timeBudget ? started + *options.timeBudget : ClockT::time_point();
+    if(!m_layoutValid)
+      layout();
+
+    auto linearise = [&]() {
+      const ClockT::time_point from = ClockT::now();
+      startLinearise();
+      m_current.clear(m_groups.size());
+      Accumulator acc(*this, m_current, true);
+      terms(acc);
+      finishLinearise();
+      m_timings.linearise += seconds(from);
+    };
+    auto finish = [&]() {
+      report.finalCost = m_current.cost;
+      m_timings.total = seconds(started);
+      return report;
+    };
+
+    linearise();
+    m_initialStats = m_current.stats;
+    report.initialCost = m_current.cost;
+    if(m_current.notFinite) {
+      report.reason = StopReason::NotFinite;
+      return finish();
+    }
+    if(m_current.terms == 0 || (m_n == 0 && m_elimCount == 0)) {
+      report.reason = StopReason::NoTerms;
+      return finish();
+    }
+    if(!(m_damping > 0))
+      m_damping = options.initialDamping;
+    double nu = 2.0;
+
+    report.reason = StopReason::MaxIterations;
+    while(report.iterations < options.maxIterations) {
+      const double gradient = gradientMax();
+      if(gradient <= options.gradientTolerance) {
+        // Terms with a cost and nothing pulling on any block: each has zero weight.
+        report.reason = (report.iterations == 0 && m_current.cost > 0 && gradient == 0) ? StopReason::AllOutliers
+                                                                                         : StopReason::GradientTolerance;
+        break;
+      }
+      if(options.timeBudget && ClockT::now() >= deadline) {
+        report.reason = StopReason::TimeBudget;
+        break;
+      }
+      report.iterations++;
+
+      bool solved = eliminateAndSolve(m_damping, options.dampingScale);
+      if(m_switchToSparse) {
+        // The reduced system turned out mostly empty: store it in blocks from here on.
+        m_switchToSparse = false;
+        layout();
+        linearise();
+        solved = eliminateAndSolve(m_damping, options.dampingScale);
+      }
+      if(!solved) {
+        m_damping *= nu;
+        nu *= 2.0;
+        if(m_damping > maxDamping) {
+          report.reason = StopReason::Singular;
+          break;
+        }
+        continue;
+      }
+
+      saveStates();
+      applyStep();
+      const ClockT::time_point costFrom = ClockT::now();
+      m_trial.clear(m_groups.size());
+      {
+        Accumulator acc(*this, m_trial, false);
+        terms(acc);
+      }
+      m_timings.cost += seconds(costFrom);
+
+      const double actual = m_current.cost - m_trial.cost;
+      const double step = stepNorm();
+      if(!m_trial.notFinite && m_trial.terms > 0 && actual > 0) {
+        const double predicted = m_predicted;
+        const double previousCost = m_current.cost;
+        report.accepted++;
+        const double gain = predicted > 0 ? actual / predicted : 1.0;
+        const double f = 2.0 * gain - 1.0;
+        m_damping = std::max(m_damping * std::max(1.0 / 3.0, 1.0 - f * f * f), minDamping);
+        nu = 2.0;
+        const bool converged = actual <= options.costTolerance * previousCost || step <= options.stepTolerance;
+        const bool last = converged || report.iterations >= options.maxIterations;
+        if(last && !options.finalLinearisation) {
+          m_current.cost = m_trial.cost;
+          m_current.terms = m_trial.terms;
+          m_current.stats = m_trial.stats;
+        } else {
+          linearise();
+        }
+        if(actual <= options.costTolerance * previousCost) {
+          report.reason = StopReason::CostTolerance;
+          break;
+        }
+        if(step <= options.stepTolerance) {
+          report.reason = StopReason::StepTolerance;
+          break;
+        }
+      } else {
+        restoreStates();
+        m_damping *= nu;
+        nu *= 2.0;
+        if(step <= options.stepTolerance || m_damping > maxDamping) {
+          m_damping = std::min(m_damping, maxDamping);
+          report.reason = StopReason::StepTolerance;
+          break;
+        }
+      }
+    }
+    return finish();
+  }
+
+}// namespace Ravl2

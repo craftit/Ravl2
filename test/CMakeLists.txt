@@ -100,6 +100,7 @@ add_executable(tests
         test_pixel_convention.cc
         test_vectordocument.cc
         test_LeastSquares.cc
+        test_SparseLM.cc
 )
 target_compile_definitions(tests PRIVATE -DRAVL_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_link_libraries(

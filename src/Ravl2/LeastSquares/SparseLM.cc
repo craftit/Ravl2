@@ -1,0 +1,505 @@
+#include <algorithm>
+#include <numeric>
+#include "Ravl2/LeastSquares/SparseLM.hh"
+
+namespace Ravl2
+{
+  namespace
+  {
+    //! Scramble a key for the hash table.
+    inline uint64_t mix(uint64_t key)
+    {
+      key ^= key >> 33;
+      key *= 0xff51afd7ed558ccdULL;
+      key ^= key >> 33;
+      return key;
+    }
+  }// namespace
+
+  void SparseLM::layout()
+  {
+    m_reducedBlocks.clear();
+    m_elimBlocks.clear();
+    size_t n = 0;
+    size_t backup = 0;
+    for(size_t i = 0; i < m_blocks.size(); i++) {
+      BlockInfo &info = m_blocks[i];
+      info.backup = static_cast<uint32_t>(backup);
+      backup += info.bytes;
+      if(info.fixed)
+        continue;
+      if(info.eliminated) {
+        info.offset = static_cast<uint32_t>(m_elimBlocks.size());
+        m_elimBlocks.push_back(static_cast<uint32_t>(i));
+      } else {
+        info.offset = static_cast<uint32_t>(n);
+        n += info.size;
+        m_reducedBlocks.push_back(static_cast<uint32_t>(i));
+      }
+    }
+    m_n = n;
+    m_elimCount = m_elimBlocks.size();
+    // A fill limit above 1 can never be met: don't start dense just to measure it.
+    m_dense = n <= m_denseLimit || (n <= m_denseMost && !m_preferSparse && m_denseFill <= 1.0);
+    m_factorDense = false;
+    if(!m_fillMeasured)
+      m_fill = 1.0;
+    m_backup.resize(backup);
+
+    // A slot for the diagonal block of each reduced block; others are added as terms and elimination need them.
+    m_slots.clear();
+    size_t arena = 0;
+    for(const uint32_t blockIndex : m_reducedBlocks) {
+      BlockInfo &info = m_blocks[blockIndex];
+      Slot slot;
+      slot.row = info.offset;
+      slot.col = info.offset;
+      slot.rows = info.size;
+      slot.cols = info.size;
+      slot.values = static_cast<uint32_t>(arena);
+      arena += static_cast<size_t>(info.size) * info.size;
+      info.slot = static_cast<uint32_t>(m_slots.size());
+      m_slots.push_back(slot);
+    }
+    const size_t storage = m_dense ? n * n : arena;
+    m_base.assign(storage, 0.0);
+    m_reduced.assign(storage, 0.0);
+    m_hashKeys.assign(m_dense ? 0 : 1024, 0);
+    m_hashSlots.assign(m_hashKeys.size(), 0);
+    m_hashUsed = 0;
+    m_patternChanged = true;
+
+    const auto size = static_cast<Eigen::Index>(n);
+    m_g.setZero(size);
+    m_diag.setZero(size);
+    m_rhs.setZero(size);
+    m_delta.setZero(size);
+    m_elimH.assign(m_elimCount, Matrix3T::Zero());
+    m_elimInv.assign(m_elimCount, Matrix3T::Zero());
+    m_elimG.assign(m_elimCount, Vector3T::Zero());
+    m_elimDiag.assign(m_elimCount, Vector3T::Zero());
+    m_elimDelta.assign(m_elimCount, Vector3T::Zero());
+    m_edgeStart.assign(m_elimCount + 1, 0);
+    m_layoutValid = true;
+  }
+
+  uint32_t SparseLM::findSlot(uint64_t key) const
+  {
+    const size_t mask = m_hashKeys.size() - 1;
+    for(size_t at = mix(key) & mask;; at = (at + 1) & mask) {
+      if(m_hashKeys[at] == key)
+        return m_hashSlots[at];
+      if(m_hashKeys[at] == 0)
+        return 0xffffffffu;
+    }
+  }
+
+  void SparseLM::insertSlot(uint64_t key, uint32_t slot)
+  {
+    if((m_hashUsed + 1) * 2 > m_hashKeys.size()) {
+      // Grow and put everything back.
+      std::vector<uint64_t> keys(m_hashKeys.size() * 2, 0);
+      std::vector<uint32_t> slots(keys.size(), 0);
+      const size_t mask = keys.size() - 1;
+      for(size_t i = 0; i < m_hashKeys.size(); i++) {
+        if(m_hashKeys[i] == 0)
+          continue;
+        size_t at = mix(m_hashKeys[i]) & mask;
+        while(keys[at] != 0)
+          at = (at + 1) & mask;
+        keys[at] = m_hashKeys[i];
+        slots[at] = m_hashSlots[i];
+      }
+      m_hashKeys.swap(keys);
+      m_hashSlots.swap(slots);
+    }
+    const size_t mask = m_hashKeys.size() - 1;
+    size_t at = mix(key) & mask;
+    while(m_hashKeys[at] != 0)
+      at = (at + 1) & mask;
+    m_hashKeys[at] = key;
+    m_hashSlots[at] = slot;
+    m_hashUsed++;
+  }
+
+  uint32_t SparseLM::slotFor(const BlockInfo &rowBlock, const BlockInfo &colBlock)
+  {
+    if(rowBlock.offset == colBlock.offset)
+      return rowBlock.slot;
+    const uint64_t key = ((static_cast<uint64_t>(rowBlock.offset) + 1) << 32) | colBlock.offset;
+    const uint32_t found = findSlot(key);
+    if(found != 0xffffffffu)
+      return found;
+    Slot slot;
+    slot.row = rowBlock.offset;
+    slot.col = colBlock.offset;
+    slot.rows = rowBlock.size;
+    slot.cols = colBlock.size;
+    slot.values = static_cast<uint32_t>(m_base.size());
+    const size_t count = static_cast<size_t>(slot.rows) * slot.cols;
+    m_base.resize(m_base.size() + count, 0.0);
+    m_reduced.resize(m_reduced.size() + count, 0.0);
+    const auto index = static_cast<uint32_t>(m_slots.size());
+    m_slots.push_back(slot);
+    insertSlot(key, index);
+    m_patternChanged = true;
+    return index;
+  }
+
+  void SparseLM::startLinearise()
+  {
+    std::fill(m_base.begin(), m_base.end(), 0.0);
+    m_g.setZero();
+    std::fill(m_elimH.begin(), m_elimH.end(), Matrix3T::Zero());
+    std::fill(m_elimG.begin(), m_elimG.end(), Vector3T::Zero());
+    m_edges.clear();
+    m_edgeValues.clear();
+  }
+
+  void SparseLM::finishLinearise()
+  {
+    // The diagonal, which the damping multiplies.
+    for(const uint32_t blockIndex : m_reducedBlocks) {
+      const BlockInfo &info = m_blocks[blockIndex];
+      Eigen::Index stride = 0;
+      const double *values = slotValues(m_base, m_slots[info.slot], stride);
+      for(Eigen::Index k = 0; k < info.size; k++)
+        m_diag[info.offset + k] = values[k * stride + k];
+    }
+    for(size_t e = 0; e < m_elimCount; e++) {
+      const int size = m_blocks[m_elimBlocks[e]].size;
+      Matrix3T &H = m_elimH[e];
+      for(int k = 0; k < 3; k++) {
+        if(k < size) {
+          m_elimDiag[e][k] = H(k, k);
+        } else {
+          // Unused rows of a smaller block: an identity, so the block can be inverted whole.
+          m_elimDiag[e][k] = 0.0;
+          H(k, k) = 1.0;
+        }
+      }
+    }
+    // Group the links by eliminated block, keeping the order they were added in.
+    std::fill(m_edgeStart.begin(), m_edgeStart.end(), 0u);
+    for(const Edge &edge : m_edges)
+      m_edgeStart[edge.elim + 1]++;
+    for(size_t e = 0; e < m_elimCount; e++)
+      m_edgeStart[e + 1] += m_edgeStart[e];
+    m_edgeOrder.resize(m_edges.size());
+    m_cursor.assign(m_edgeStart.begin(), m_edgeStart.end() - 1);
+    for(size_t i = 0; i < m_edges.size(); i++)
+      m_edgeOrder[m_cursor[m_edges[i].elim]++] = static_cast<uint32_t>(i);
+  }
+
+  bool SparseLM::eliminateAndSolve(double damping, DampingScale scale)
+  {
+    using ClockT = std::chrono::steady_clock;
+    const ClockT::time_point started = ClockT::now();
+    const auto n = static_cast<Eigen::Index>(m_n);
+
+    double largest = m_n > 0 ? m_diag.maxCoeff() : 0.0;
+    for(size_t e = 0; e < m_elimCount; e++)
+      largest = std::max(largest, m_elimDiag[e].maxCoeff());
+    const double floor = std::max(largest * 1e-9, 1e-300);
+    auto dampingOf = [&](double diagonal) {
+      return scale == DampingScale::Diagonal ? damping * std::max(diagonal, floor) : damping;
+    };
+
+    m_reduced = m_base;
+    for(const uint32_t blockIndex : m_reducedBlocks) {
+      const BlockInfo &info = m_blocks[blockIndex];
+      Eigen::Index stride = 0;
+      double *values = slotValues(m_reduced, m_slots[info.slot], stride);
+      for(Eigen::Index k = 0; k < info.size; k++)
+        values[k * stride + k] += dampingOf(m_diag[info.offset + k]);
+    }
+    m_rhs = -m_g;
+
+    using Block63T = Matrix<double, 6, 3>;
+    using Block66T = Matrix<double, 6, 6>;
+    using DynamicT = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, 0, Eigen::Dynamic, 3>;
+    for(size_t e = 0; e < m_elimCount; e++) {
+      const int de = m_blocks[m_elimBlocks[e]].size;
+      Matrix3T H = m_elimH[e];
+      for(int k = 0; k < de; k++)
+        H(k, k) += dampingOf(m_elimDiag[e][k]);
+      const Eigen::LLT<Matrix3T> llt(H);
+      if(llt.info() != Eigen::Success)
+        return false;
+      const Matrix3T inv = llt.solve(Matrix3T::Identity());
+      if(!inv.allFinite())
+        return false;
+      m_elimInv[e] = inv;
+
+      const uint32_t first = m_edgeStart[e];
+      const uint32_t last = m_edgeStart[e + 1];
+      if(first == last)
+        continue;
+      // Each link's block times the inverse.
+      size_t scratch = 0;
+      for(uint32_t i = first; i < last; i++)
+        scratch += static_cast<size_t>(m_blocks[m_edges[m_edgeOrder[i]].reducedBlock].size) * static_cast<size_t>(de);
+      m_edgeScaled.resize(scratch);
+      m_scaledAt.resize(last - first);
+      scratch = 0;
+      for(uint32_t i = first; i < last; i++) {
+        const Edge &edge = m_edges[m_edgeOrder[i]];
+        const BlockInfo &info = m_blocks[edge.reducedBlock];
+        m_scaledAt[i - first] = static_cast<uint32_t>(scratch);
+        if(info.size == 6 && de == 3) {
+          const Eigen::Map<const Block63T> W(m_edgeValues.data() + edge.values);
+          Eigen::Map<Block63T> T(m_edgeScaled.data() + scratch);
+          T.noalias() = W * inv;
+          m_rhs.segment<6>(info.offset).noalias() += T * m_elimG[e];
+        } else {
+          const Eigen::Map<const DynamicT> W(m_edgeValues.data() + edge.values, info.size, de);
+          Eigen::Map<DynamicT> T(m_edgeScaled.data() + scratch, info.size, de);
+          T.noalias() = W * inv.topLeftCorner(de, de);
+          m_rhs.segment(info.offset, info.size).noalias() += T * m_elimG[e].head(de);
+        }
+        scratch += static_cast<size_t>(info.size) * static_cast<size_t>(de);
+      }
+      // Take the eliminated block's effect off every pair of blocks linked to it.
+      for(uint32_t i = first; i < last; i++) {
+        const Edge &edgeA = m_edges[m_edgeOrder[i]];
+        const BlockInfo &a = m_blocks[edgeA.reducedBlock];
+        const double *scaledA = m_edgeScaled.data() + m_scaledAt[i - first];
+        for(uint32_t j = first; j < last; j++) {
+          const Edge &edgeB = m_edges[m_edgeOrder[j]];
+          const BlockInfo &b = m_blocks[edgeB.reducedBlock];
+          if(a.offset < b.offset)
+            continue;// The matrix is symmetric: only blocks on or below the diagonal are kept.
+          Eigen::Index stride = 0;
+          double *values = pairValues(m_reduced, a, b, stride);
+          if(a.size == 6 && b.size == 6 && de == 3) {
+            const Eigen::Map<const Block63T> T(scaledA);
+            const Eigen::Map<const Block63T> W(m_edgeValues.data() + edgeB.values);
+            Eigen::Map<Block66T, 0, StridedT>(values, StridedT(stride)).noalias() -= T * W.transpose();
+          } else {
+            const Eigen::Map<const DynamicT> T(scaledA, a.size, de);
+            const Eigen::Map<const DynamicT> W(m_edgeValues.data() + edgeB.values, b.size, de);
+            Eigen::Map<Eigen::MatrixXd, 0, StridedT>(values, a.size, b.size, StridedT(stride)).noalias() -= T * W.transpose();
+          }
+        }
+      }
+    }
+    if(m_dense && m_n > m_denseLimit && !m_fillMeasured) {
+      measureDenseFill();
+      if(m_fill < m_denseFill) {
+        m_preferSparse = true;
+        m_switchToSparse = true;
+        m_timings.eliminate += std::chrono::duration<double>(ClockT::now() - started).count();
+        return false;
+      }
+    }
+    const ClockT::time_point eliminated = ClockT::now();
+    m_timings.eliminate += std::chrono::duration<double>(eliminated - started).count();
+
+    if(m_n > 0) {
+      if(!m_dense && m_patternChanged)
+        rebuildSparsePattern();
+      if(m_dense || m_factorDense) {
+        // Factorised in place: the matrix is rebuilt from m_base for each solve anyway.
+        if(m_factorDense)
+          scatterToDense();
+        Eigen::Map<Eigen::MatrixXd> S(m_dense ? m_reduced.data() : m_denseWork.data(), n, n);
+        const Eigen::LLT<Eigen::Ref<Eigen::MatrixXd>> llt(S);
+        if(llt.info() != Eigen::Success)
+          return false;
+        m_delta = llt.solve(m_rhs);
+      } else {
+        double *out = m_sparse.valuePtr();
+        for(const Slot &slot : m_slots) {
+          const bool diagonal = slot.row == slot.col;
+          for(uint32_t c = 0; c < slot.cols; c++) {
+            const uint32_t firstRow = diagonal ? c : 0;
+            std::memcpy(out + m_cscStart[slot.csc + c],
+                        m_reduced.data() + slot.values + static_cast<size_t>(c) * slot.rows + firstRow,
+                        (slot.rows - firstRow) * sizeof(double));
+          }
+        }
+        m_sparseLLT.factorize(m_sparse);
+        if(m_sparseLLT.info() != Eigen::Success)
+          return false;
+        m_delta = m_sparseLLT.solve(m_rhs);
+      }
+      if(!m_delta.allFinite())
+        return false;
+    }
+
+    // The eliminated blocks follow from the others.
+    double predicted = m_n > 0 ? -0.5 * m_g.dot(m_delta) : 0.0;
+    if(m_n > 0) {
+      for(Eigen::Index k = 0; k < n; k++)
+        predicted += 0.5 * dampingOf(m_diag[k]) * m_delta[k] * m_delta[k];
+    }
+    for(size_t e = 0; e < m_elimCount; e++) {
+      const int de = m_blocks[m_elimBlocks[e]].size;
+      Vector3T v = -m_elimG[e];
+      for(uint32_t i = m_edgeStart[e]; i < m_edgeStart[e + 1]; i++) {
+        const Edge &edge = m_edges[m_edgeOrder[i]];
+        const BlockInfo &info = m_blocks[edge.reducedBlock];
+        if(info.size == 6 && de == 3) {
+          const Eigen::Map<const Block63T> W(m_edgeValues.data() + edge.values);
+          v.noalias() -= W.transpose() * m_delta.segment<6>(info.offset);
+        } else {
+          const Eigen::Map<const DynamicT> W(m_edgeValues.data() + edge.values, info.size, de);
+          v.head(de).noalias() -= W.transpose() * m_delta.segment(info.offset, info.size);
+        }
+      }
+      const Vector3T delta = m_elimInv[e] * v;
+      if(!delta.allFinite())
+        return false;
+      m_elimDelta[e] = delta;
+      predicted -= 0.5 * m_elimG[e].dot(delta);
+      for(int k = 0; k < de; k++)
+        predicted += 0.5 * dampingOf(m_elimDiag[e][k]) * delta[k] * delta[k];
+    }
+    m_predicted = predicted;
+    m_timings.factorise += std::chrono::duration<double>(ClockT::now() - eliminated).count();
+    return true;
+  }
+
+  void SparseLM::rebuildSparsePattern()
+  {
+    // Slots in the order of the matrix: by column block, then row block.
+    std::vector<uint32_t> order(m_slots.size());
+    std::iota(order.begin(), order.end(), 0u);
+    std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+      const Slot &sa = m_slots[a];
+      const Slot &sb = m_slots[b];
+      return sa.col != sb.col ? sa.col < sb.col : sa.row < sb.row;
+    });
+    size_t columns = 0;
+    size_t nonZeros = 0;
+    for(Slot &slot : m_slots) {
+      slot.csc = static_cast<uint32_t>(columns);
+      columns += slot.cols;
+      const size_t count = static_cast<size_t>(slot.rows) * slot.cols;
+      nonZeros += slot.row == slot.col ? (count + slot.rows) / 2 : count;
+    }
+    m_fill = static_cast<double>(nonZeros) / (0.5 * static_cast<double>(m_n) * static_cast<double>(m_n + 1));
+    m_fillMeasured = true;
+    m_factorDense = m_fill >= m_denseFill && m_n <= m_denseMost;
+    m_patternChanged = false;
+    if(m_factorDense) {
+      m_denseWork.resize(static_cast<Eigen::Index>(m_n), static_cast<Eigen::Index>(m_n));
+      return;
+    }
+    m_denseWork.resize(0, 0);
+    m_cscStart.resize(columns);
+    const auto n = static_cast<Eigen::Index>(m_n);
+    m_sparse.resize(n, n);
+    m_sparse.resizeNonZeros(static_cast<Eigen::Index>(nonZeros));
+    auto *outer = m_sparse.outerIndexPtr();
+    auto *inner = m_sparse.innerIndexPtr();
+    uint32_t at = 0;
+    for(size_t i = 0; i < order.size();) {
+      // All the slots of one column block.
+      size_t end = i;
+      while(end < order.size() && m_slots[order[end]].col == m_slots[order[i]].col)
+        end++;
+      const Slot &head = m_slots[order[i]];
+      for(uint32_t c = 0; c < head.cols; c++) {
+        outer[head.col + c] = static_cast<Eigen::SparseMatrix<double>::StorageIndex>(at);
+        for(size_t k = i; k < end; k++) {
+          const Slot &slot = m_slots[order[k]];
+          m_cscStart[slot.csc + c] = at;
+          const uint32_t firstRow = slot.row == slot.col ? c : 0;
+          for(uint32_t r = firstRow; r < slot.rows; r++)
+            inner[at++] = static_cast<Eigen::SparseMatrix<double>::StorageIndex>(slot.row + r);
+        }
+      }
+      i = end;
+    }
+    outer[n] = static_cast<Eigen::SparseMatrix<double>::StorageIndex>(at);
+    std::fill(m_sparse.valuePtr(), m_sparse.valuePtr() + nonZeros, 0.0);
+    m_sparseLLT.analyzePattern(m_sparse);
+  }
+
+  void SparseLM::measureDenseFill()
+  {
+    // How much of the lower triangle is in blocks that hold anything.
+    const size_t n = m_n;
+    size_t used = 0;
+    for(size_t i = 0; i < m_reducedBlocks.size(); i++) {
+      const BlockInfo &row = m_blocks[m_reducedBlocks[i]];
+      for(size_t j = 0; j <= i; j++) {
+        const BlockInfo &col = m_blocks[m_reducedBlocks[j]];
+        bool any = false;
+        for(size_t c = 0; c < col.size && !any; c++) {
+          const double *values = m_reduced.data() + (static_cast<size_t>(col.offset) + c) * n + row.offset;
+          for(size_t r = 0; r < row.size; r++) {
+            if(values[r] != 0.0) {
+              any = true;
+              break;
+            }
+          }
+        }
+        if(any)
+          used += i == j ? (static_cast<size_t>(row.size) * (row.size + 1u)) / 2 : static_cast<size_t>(row.size) * col.size;
+      }
+    }
+    m_fill = static_cast<double>(used) / (0.5 * static_cast<double>(n) * static_cast<double>(n + 1));
+    m_fillMeasured = true;
+  }
+
+  void SparseLM::scatterToDense()
+  {
+    m_denseWork.setZero();
+    const size_t n = m_n;
+    double *out = m_denseWork.data();
+    for(const Slot &slot : m_slots) {
+      for(uint32_t c = 0; c < slot.cols; c++) {
+        std::memcpy(out + (static_cast<size_t>(slot.col) + c) * n + slot.row,
+                    m_reduced.data() + slot.values + static_cast<size_t>(c) * slot.rows,
+                    slot.rows * sizeof(double));
+      }
+    }
+  }
+
+  void SparseLM::saveStates()
+  {
+    for(const BlockInfo &info : m_blocks) {
+      if(!info.fixed)
+        std::memcpy(m_backup.data() + info.backup, info.state, info.bytes);
+    }
+  }
+
+  void SparseLM::restoreStates()
+  {
+    for(const BlockInfo &info : m_blocks) {
+      if(!info.fixed)
+        std::memcpy(info.state, m_backup.data() + info.backup, info.bytes);
+    }
+  }
+
+  void SparseLM::applyStep()
+  {
+    for(const uint32_t blockIndex : m_reducedBlocks) {
+      const BlockInfo &info = m_blocks[blockIndex];
+      info.retract(info.state, m_delta.data() + info.offset);
+    }
+    for(size_t e = 0; e < m_elimCount; e++) {
+      const BlockInfo &info = m_blocks[m_elimBlocks[e]];
+      info.retract(info.state, m_elimDelta[e].data());
+    }
+  }
+
+  double SparseLM::gradientMax() const
+  {
+    double largest = m_n > 0 ? m_g.lpNorm<Eigen::Infinity>() : 0.0;
+    for(const Vector3T &g : m_elimG)
+      largest = std::max(largest, g.lpNorm<Eigen::Infinity>());
+    return largest;
+  }
+
+  double SparseLM::stepNorm() const
+  {
+    double sum = m_n > 0 ? m_delta.squaredNorm() : 0.0;
+    for(const Vector3T &delta : m_elimDelta)
+      sum += delta.squaredNorm();
+    return std::sqrt(sum);
+  }
+
+}// namespace Ravl2
