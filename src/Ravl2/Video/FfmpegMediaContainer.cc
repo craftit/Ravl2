@@ -161,7 +161,7 @@ namespace Ravl2::Video
       }
       if(cancel.load())
         return FrameTimesT(streams);
-      std::size_t frames = 0;
+      [[maybe_unused]] std::size_t frames = 0;
       for(auto &stream : times)
         if(stream) {
           std::sort(stream->begin(), stream->end());
