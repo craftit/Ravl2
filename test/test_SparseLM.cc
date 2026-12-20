@@ -393,6 +393,7 @@ TEST_CASE("SparseLM gives the marginal covariance of kept blocks")
     options.maxIterations = 30;
     std::array<Eigen::MatrixXd, 3> own;
     std::array<Eigen::MatrixXd, 3> cross;
+    std::array<Eigen::MatrixXd, 3> pointCov;
     for(size_t variant = 0; variant < 3; variant++) {
       BundleProblem problem = Test::makeBundleProblem(settings);
       SparseLM solver;
@@ -425,6 +426,9 @@ TEST_CASE("SparseLM gives the marginal covariance of kept blocks")
       CHECK(solver.isDense() == (variant != 2));
       own[variant] = solver.covariance(poseIds[5]);
       cross[variant] = solver.covariance(poseIds[5], poseIds[9]);
+      // A point's covariance, whether the point was kept or eliminated.
+      pointCov[variant] = solver.covariance(pointIds[17]);
+      REQUIRE(pointCov[variant].rows() == 3);
       CHECK((solver.covariance(poseIds[9], poseIds[5]) - cross[variant].transpose()).norm() <= 1e-9 * cross[variant].norm());
       CHECK(solver.covariance(poseIds[0]).norm() == 0.0);
       // Seen with half a pixel of noise from about a metre: known to well under a degree and a centimetre.
@@ -436,7 +440,9 @@ TEST_CASE("SparseLM gives the marginal covariance of kept blocks")
       CAPTURE(variant);
       CHECK((own[variant] - own[0]).norm() < 1e-3 * own[0].norm());
       CHECK((cross[variant] - cross[0]).norm() < 1e-3 * own[0].norm());
+      CHECK((pointCov[variant] - pointCov[0]).norm() < 1e-3 * pointCov[0].norm());
     }
+    CHECK(pointCov[0](0, 0) > 0.0);
   }
   SECTION("Mesh offsets eliminated sparsely: the same covariance as keeping them")
   {
@@ -445,6 +451,7 @@ TEST_CASE("SparseLM gives the marginal covariance of kept blocks")
     LMOptions options;
     options.maxIterations = 60;
     std::array<double, 2> biasVariance {};
+    std::array<double, 2> heightVariance {};
     for(size_t variant = 0; variant < 2; variant++) {
       Test::MeshProblem problem = Test::makeMeshProblem(settings);
       SparseLM solver;
@@ -453,7 +460,11 @@ TEST_CASE("SparseLM gives the marginal covariance of kept blocks")
       REQUIRE(covarianceOk);
       // The bias is the last block registered by solveMesh().
       biasVariance[variant] = solver.covariance(SparseLM::Block {static_cast<uint32_t>(solver.blockCount() - 1)})(0, 0);
+      // The heights are the first blocks: one in the middle of the mesh, kept in one solve and eliminated in the other.
+      heightVariance[variant] = solver.covariance(SparseLM::Block {static_cast<uint32_t>(problem.width * 5 + 6)})(0, 0);
     }
+    CHECK(heightVariance[0] > 0.0);
+    CHECK(heightVariance[1] == Approx(heightVariance[0]).epsilon(1e-3));
     CHECK(biasVariance[0] > 0.0);
     CHECK(biasVariance[1] == Approx(biasVariance[0]).epsilon(1e-3));
   }
@@ -485,6 +496,115 @@ TEST_CASE("SparseLM gives the marginal covariance of kept blocks")
       CHECK_FALSE(solver.hasCovariance());
     }
   }
+}
+
+TEST_CASE("SparseLM takes blocks whose size is known only at run time")
+{
+  // A polynomial of run-time degree through points whose heights share an unknown offset (a fixed-size block).
+  // Linear, so the answer is that of the same fit with fixed-size blocks.
+  const int degree = GENERATE(1, 4);
+  const Eliminate kind = GENERATE(Eliminate::No, Eliminate::Sparse);
+  const bool sparse = GENERATE(false, true);
+  CAPTURE(degree, static_cast<int>(kind), sparse);
+  const Eigen::Index count = degree + 1;
+  Eigen::VectorXd trueCoefficients(count);
+  for(Eigen::Index i = 0; i < count; i++)
+    trueCoefficients[i] = 0.5 - 0.3 * static_cast<double>(i);
+  const Vector<double, 2> trueShift {0.25, -1.5};
+
+  Eigen::VectorXd coefficients = Eigen::VectorXd::Zero(count);
+  Vector<double, 2> shift = Vector<double, 2>::Zero();
+  SparseLM solver;
+  if(sparse)
+    solver.setDenseLimits(0, 2.0);
+  const SparseLM::Block shiftId = solver.addBlock(shift);
+  const SparseLM::Block coefficientsId = solver.addBlock(coefficients, kind);
+  LMOptions options;
+  options.initialDamping = 1e-9;
+  auto terms = [&](auto &acc) {
+    for(int i = 0; i < 12; i++) {
+      const double t = -1.0 + 0.2 * static_cast<double>(i);
+      Matrix<double, 2, Eigen::Dynamic> Jc(2, count);
+      double power = 1.0;
+      Vector<double, 2> predicted = shift;
+      Vector<double, 2> measured = trueShift;
+      for(Eigen::Index k = 0; k < count; k++) {
+        // The polynomial goes into the first element, and with the other sign and half size into the second.
+        Jc(0, k) = power;
+        Jc(1, k) = -0.5 * power;
+        predicted[0] += coefficients[k] * power;
+        predicted[1] -= 0.5 * coefficients[k] * power;
+        measured[0] += trueCoefficients[k] * power;
+        measured[1] -= 0.5 * trueCoefficients[k] * power;
+        power *= t;
+      }
+      const Matrix<double, 2, 2> Js = Matrix<double, 2, 2>::Identity();
+      acc.add(0, predicted - measured, 0.1, acc.block(coefficientsId, Jc), acc.block(shiftId, Js));
+    }
+    // The first coefficient and the shift's first element add to the same thing: a prior separates them.
+    const Vector<double, 2> expected = trueShift;
+    const Matrix<double, 2, 2> I2 = Matrix<double, 2, 2>::Identity();
+    acc.add(0, shift - expected, 1.0, acc.block(shiftId, I2));
+  };
+  const SolveReport report = solver.solve(options, terms);
+  INFO(toString(report));
+  CHECK(report.converged());
+  CHECK(report.iterations <= 3);
+  CHECK((coefficients - trueCoefficients).norm() < 1e-6);
+  CHECK((shift - trueShift).norm() < 1e-6);
+  CHECK(solver.reducedSize() == (kind == Eliminate::No ? static_cast<size_t>(count) + 2 : size_t(2)));
+  // Its covariance has its run-time size.
+  REQUIRE(solver.computeCovariance(terms));
+  const Eigen::MatrixXd covariance = solver.covariance(coefficientsId);
+  CHECK(covariance.rows() == count);
+  CHECK(covariance(0, 0) > 0.0);
+  CHECK((covariance - covariance.transpose()).norm() < 1e-9 * covariance.norm());
+}
+
+TEST_CASE("SparseLM blocks can be removed and added between solves, as a window slides along a track")
+{
+  // Poses along a line, each tied to the next by a measured step, and the first of the window to where it was
+  // last found. The window holds five poses and moves along one at a time.
+  const size_t length = 12;
+  const size_t window = 5;
+  std::vector<Vector<double, 3>> truth;
+  for(size_t i = 0; i < length; i++)
+    truth.emplace_back(0.1 * static_cast<double>(i), 0.02 * std::sin(0.7 * static_cast<double>(i)), 1.0);
+  std::vector<Vector<double, 3>> estimate(length, Vector<double, 3>::Zero());
+  estimate[0] = truth[0];
+
+  SparseLM solver;
+  std::vector<SparseLM::Block> ids(length);
+  const Matrix<double, 3, 3> I3 = Matrix<double, 3, 3>::Identity();
+  const Matrix<double, 3, 3> minusI3 = -I3;
+  size_t first = 0;
+  size_t last = 0;// One past the newest in the window.
+  auto terms = [&](auto &acc) {
+    acc.add(0, estimate[first] - truth[first], 0.01, acc.block(ids[first], I3));
+    for(size_t i = first; i + 1 < last; i++)
+      acc.add(0, (estimate[i + 1] - estimate[i]) - (truth[i + 1] - truth[i]), 0.01, acc.block(ids[i + 1], I3), acc.block(ids[i], minusI3));
+  };
+  uint32_t highestHandle = 0;
+  for(size_t newest = 0; newest < length; newest++) {
+    ids[newest] = solver.addBlock(estimate[newest]);
+    highestHandle = std::max(highestHandle, ids[newest].index);
+    last = newest + 1;
+    if(last - first > window) {
+      solver.removeBlock(ids[first]);
+      first++;
+    }
+    CHECK(solver.blockCount() == last - first);
+    const SolveReport report = solver.solve(LMOptions(), terms);
+    INFO(toString(report));
+    REQUIRE(report.usable());
+    CHECK(solver.reducedSize() == 3 * (last - first));
+    for(size_t i = first; i < last; i++)
+      CHECK((estimate[i] - truth[i]).norm() < 1e-6);
+  }
+  // Handles were reused: no more were ever made than the window holds, plus the one being added.
+  CHECK(highestHandle <= window);
+  // A removed block's estimate is left as it was.
+  CHECK((estimate[0] - truth[0]).norm() < 1e-6);
 }
 
 TEST_CASE("SparseLM reports problems it cannot solve")

@@ -151,7 +151,7 @@ namespace Ravl2
       RavlAssertMsg(eliminate != Eliminate::Schur || n <= 3, "A Schur block can have at most 3 degrees of freedom.");
       BlockInfo info;
       info.state = &x;
-      info.retract = [](void *state, const double *delta) {
+      info.retract = [](void *state, const double *delta, uint32_t) {
         const Vector<double, n> step = Eigen::Map<const Vector<double, n>>(delta);
         Manifold<StateT>::retract(*static_cast<StateT *>(state), step);
       };
@@ -159,15 +159,52 @@ namespace Ravl2
       info.bytes = static_cast<uint32_t>(sizeof(StateT));
       info.eliminated = eliminate == Eliminate::Schur;
       info.interior = eliminate == Eliminate::Sparse;
-      m_blocks.push_back(info);
+      return insertBlock(info);
+    }
+
+    //! @brief Register an unknown whose size is known only at run time: a vector of up to 255 numbers.
+    //! A step adds to it. The vector must keep its size and stay where it is while it is registered. A term
+    //! gives its Jacobian for such a block as a matrix with a run-time number of columns
+    //! (Matrix<double, M, Eigen::Dynamic>), which costs more to add than a fixed-size one.
+    //! @param eliminate Eliminate::No or Eliminate::Sparse.
+    Block addBlock(Eigen::VectorXd &x, Eliminate eliminate = Eliminate::No)
+    {
+      RavlAssertMsg(x.size() > 0 && x.size() <= 255, "A run-time block has 1 to 255 elements, not {}.", x.size());
+      RavlAssertMsg(eliminate != Eliminate::Schur, "A run-time block cannot be an Eliminate::Schur block.");
+      BlockInfo info;
+      info.state = x.data();
+      info.retract = [](void *state, const double *delta, uint32_t size) {
+        auto *values = static_cast<double *>(state);
+        for(uint32_t i = 0; i < size; i++)
+          values[i] += delta[i];
+      };
+      info.size = static_cast<uint8_t>(x.size());
+      info.bytes = static_cast<uint32_t>(static_cast<size_t>(x.size()) * sizeof(double));
+      info.interior = eliminate == Eliminate::Sparse;
+      return insertBlock(info);
+    }
+
+    //! @brief Forget one block, for problems that change a little between solves (a sliding window).
+    //! Its handle must not be used again; a later addBlock() may give the same handle to a new block. The
+    //! handles of the other blocks, the term groups and the damping are kept. Terms that depended on the block
+    //! must no longer be added: what they said about the other blocks is lost unless a prior is put in their
+    //! place (see covariance()).
+    void removeBlock(Block block)
+    {
+      BlockInfo &info = m_blocks.at(block.index);
+      RavlAssertMsg(!info.removed, "SparseLM::removeBlock: block {} was already removed.", block.index);
+      info = BlockInfo();
+      info.removed = true;
+      info.fixed = true;
+      m_freeBlocks.push_back(block.index);
       invalidateLayout();
-      return Block {static_cast<uint32_t>(m_blocks.size() - 1)};
     }
 
     //! Hold a block where it is (true) or let it move (false). Can be changed between solves.
     void setFixed(Block block, bool fixed)
     {
       BlockInfo &info = m_blocks.at(block.index);
+      RavlAssertMsg(!info.removed, "SparseLM::setFixed: block {} was removed.", block.index);
       if(info.fixed != fixed) {
         info.fixed = fixed;
         invalidateLayout();
@@ -180,16 +217,17 @@ namespace Ravl2
       return m_blocks.at(block.index).fixed;
     }
 
-    //! The number of blocks registered.
+    //! The number of blocks registered (not counting any removed).
     [[nodiscard]] size_t blockCount() const
     {
-      return m_blocks.size();
+      return m_blocks.size() - m_freeBlocks.size();
     }
 
     //! Forget every block. Term groups and their kernels are kept.
     void clearBlocks()
     {
       m_blocks.clear();
+      m_freeBlocks.clear();
       invalidateLayout();
     }
 
@@ -305,7 +343,9 @@ namespace Ravl2
       return m_covarianceValid && m_layoutValid;
     }
 
-    //! @brief The covariance of a kept block's step, after computeCovariance().
+    //! @brief The covariance of a block's step, after computeCovariance().
+    //! For any block: kept, or eliminated (a point, a mesh offset). An eliminated block's covariance is worked
+    //! out when asked for, from those of the kept blocks its terms link it to.
     //! @return A square matrix of the block's degrees of freedom, in the step of its Manifold. Zero for a block
     //!         that is held fixed.
     [[nodiscard]] Eigen::MatrixXd covariance(Block block) const
@@ -328,7 +368,7 @@ namespace Ravl2
   private:
     struct BlockInfo {
       void *state = nullptr;
-      void (*retract)(void *, const double *) = nullptr;
+      void (*retract)(void *, const double *, uint32_t) = nullptr;
       uint32_t bytes = 0;
       uint32_t offset = 0;//!< Reduced: first unknown in the reduced system. Eliminated: index among those.
       uint32_t slot = 0;//!< Reduced: the slot of its diagonal block.
@@ -337,6 +377,7 @@ namespace Ravl2
       bool eliminated = false;//!< Eliminate::Schur
       bool interior = false;//!< Eliminate::Sparse
       bool fixed = false;
+      bool removed = false;//!< Its handle is free for reuse; treated as fixed.
     };
 
     //! A block of the reduced system's matrix: rows of block 'row', columns of block 'col', row >= col.
@@ -386,6 +427,24 @@ namespace Ravl2
     using Matrix3T = Matrix<double, 3, 3>;
     using Vector3T = Vector<double, 3>;
     using StridedT = Eigen::OuterStride<>;
+
+    Block insertBlock(const BlockInfo &info)
+    {
+      invalidateLayout();
+      if(!m_freeBlocks.empty()) {
+        const uint32_t index = m_freeBlocks.back();
+        m_freeBlocks.pop_back();
+        m_blocks[index] = info;
+        return Block {index};
+      }
+      m_blocks.push_back(info);
+      return Block {static_cast<uint32_t>(m_blocks.size() - 1)};
+    }
+    //! Add g (the block's size) to a block's gradient, and P (a's size by b's, by columns) to the normal
+    //! matrix: the general forms, used for blocks of run-time size.
+    void addGradientValues(Block a, const double *g);
+    void addHessianValues(Block a, Block b, const double *P, bool same);
+    [[nodiscard]] Eigen::MatrixXd eliminatedCovariance(const BlockInfo &info) const;
 
     void layout();
     void startLinearise();
@@ -456,6 +515,8 @@ namespace Ravl2
     void addGradient(Block a, const JA &Ja, const ResidualT &r, double scale);
 
     std::vector<BlockInfo> m_blocks;
+    std::vector<uint32_t> m_freeBlocks;//!< Handles of removed blocks.
+    std::vector<double> m_scratch;//!< For the products of run-time blocks.
     std::vector<TermGroup> m_groups;
     Sums m_current;
     Sums m_trial;
@@ -640,15 +701,24 @@ namespace Ravl2
   {
     constexpr int na = JA::ColsAtCompileTime;
     const BlockInfo &info = m_blocks[a.index];
-    RavlAssertMsg(info.size == na, "Jacobian has {} columns for a block of {} degrees of freedom.", na, info.size);
+    RavlAssertMsg(!info.removed, "A term depends on block {}, which was removed.", a.index);
+    RavlAssertMsg(info.size == Ja.cols(), "Jacobian has {} columns for a block of {} degrees of freedom.", Ja.cols(), info.size);
     if(info.fixed)
       return;
+    if constexpr(na == Eigen::Dynamic) {
+      if(m_scratch.size() < 255 * 255)
+        m_scratch.resize(255 * 255);
+      Eigen::Map<Eigen::VectorXd>(m_scratch.data(), Ja.cols()).noalias() = scale * (Ja.transpose() * r);
+      addGradientValues(a, m_scratch.data());
+      return;
+    } else {
     if(info.eliminated)
       m_elimG[info.offset].template head<na>().noalias() += scale * (Ja.transpose() * r);
     else if(info.interior)
       m_interiorG.template segment<na>(info.offset).noalias() += scale * (Ja.transpose() * r);
     else
       m_g.template segment<na>(info.offset).noalias() += scale * (Ja.transpose() * r);
+    }
   }
 
   template <typename JA, typename JB>
@@ -660,6 +730,13 @@ namespace Ravl2
     const BlockInfo &ib = m_blocks[b.index];
     if(ia.fixed || ib.fixed)
       return;
+    if constexpr(na == Eigen::Dynamic || nb == Eigen::Dynamic) {
+      if(m_scratch.size() < 255 * 255)
+        m_scratch.resize(255 * 255);
+      Eigen::Map<Eigen::MatrixXd>(m_scratch.data(), Ja.cols(), Jb.cols()).noalias() = scale * (Ja.transpose() * Jb);
+      addHessianValues(a, b, m_scratch.data(), same);
+      return;
+    } else {
     if(ia.eliminated && ib.eliminated) {
       RavlAssertMsg(a.index == b.index, "A term may depend on only one eliminated block.");
       m_elimH[ia.offset].template topLeftCorner<na, nb>().noalias() += scale * (Ja.transpose() * Jb);
@@ -727,6 +804,7 @@ namespace Ravl2
     } else {
       double *values = pairValues(m_base, ib, ia, stride);
       addToBlock<nb, na>(values, stride, scale * (Jb.transpose() * Ja));
+    }
     }
   }
 

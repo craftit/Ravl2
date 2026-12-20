@@ -1,0 +1,278 @@
+#include <random>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include "Ravl2/3D/PinholeCamera0.hh"
+#include "Ravl2/3D/PinholeCamera4.hh"
+#include "Ravl2/LeastSquares/CameraIntrinsics.hh"
+#include "Ravl2/LeastSquares/CheckJacobian.hh"
+#include "Ravl2/LeastSquares/FundamentalMatrix.hh"
+#include "Ravl2/LeastSquares/SparseLM.hh"
+
+namespace
+{
+  using namespace Ravl2;
+  using Catch::Approx;
+
+  //! Uniform in [-1, 1].
+  double unit(std::mt19937 &rng)
+  {
+    return static_cast<double>(rng()) / 2147483647.5 - 1.0;
+  }
+
+  //! Matches between two views of points scattered in depth.
+  struct TwoViews {
+    std::vector<Point<double, 2>> first;
+    std::vector<Point<double, 2>> second;
+  };
+
+  TwoViews makeTwoViews(size_t count, double noise, std::mt19937 &rng)
+  {
+    const PinholeCamera0<double> camera(700.0, Point<double, 2>(240.0, 320.0), IndexRange<2>({{0, 479}, {0, 639}}));
+    const Isometry3<double> pose1(Quaternion<double>(), {0.0, 0.0, 2.0});
+    const Isometry3<double> pose2(Quaternion<double>::fromRotationVector({0.05, -0.25, 0.1}), {0.5, 0.1, 2.2});
+    TwoViews views;
+    while(views.first.size() < count) {
+      const double a = unit(rng);
+      const double b = unit(rng);
+      const double c = unit(rng);
+      const Vector<double, 3> X(0.6 * a, 0.6 * b, 0.5 * c);
+      Point<double, 2> z1;
+      Point<double, 2> z2;
+      if(!camera.projectCheck(z1, pose1.transform(X)) || !camera.projectCheck(z2, pose2.transform(X)))
+        continue;
+      const double n0 = unit(rng);
+      const double n1 = unit(rng);
+      const double n2 = unit(rng);
+      const double n3 = unit(rng);
+      views.first.push_back(z1 + Point<double, 2>(n0, n1) * noise);
+      views.second.push_back(z2 + Point<double, 2>(n2, n3) * noise);
+    }
+    return views;
+  }
+
+  double worstSampson(const FundamentalMatrix<double> &F, const TwoViews &views)
+  {
+    double worst = 0;
+    for(size_t i = 0; i < views.first.size(); i++)
+      worst = std::max(worst, std::abs(sampsonResidual(F, views.first[i], views.second[i])));
+    return worst;
+  }
+}// namespace
+
+TEST_CASE("FundamentalMatrix keeps rank 2 and its residual's Jacobian agrees with numerical differences")
+{
+  Matrix<double, 3, 3> M;
+  M << 0.2, -1.3, 0.4, 0.9, 0.1, -0.7, -0.3, 0.8, 0.5;
+  const auto F = FundamentalMatrix<double>::fromMatrix(M);
+  const Matrix<double, 3, 3> m = F.matrix();
+  CHECK(std::abs(m.determinant()) < 1e-12);
+  const Eigen::JacobiSVD<Matrix<double, 3, 3>> svd(m);
+  CHECK(svd.singularValues()[0] == Approx(1.0));
+  CHECK(svd.singularValues()[2] < 1e-12);
+  CHECK(F.U().determinant() == Approx(1.0));
+  CHECK(F.V().determinant() == Approx(1.0));
+  // The epipoles are the null vectors.
+  CHECK((m * F.epipole1()).norm() < 1e-12);
+  CHECK((m.transpose() * F.epipole2()).norm() < 1e-12);
+  // A step keeps it a fundamental matrix.
+  FundamentalMatrix<double> moved = F;
+  Vector<double, 7> delta;
+  delta << 0.1, -0.2, 0.05, 0.3, 0.1, -0.1, 0.2;
+  retract(moved, delta);
+  CHECK(std::abs(moved.matrix().determinant()) < 1e-12);
+  CHECK(moved.ratio() > 0.0);
+  CHECK(moved.ratio() <= 1.0);
+
+  const Point<double, 2> p1(120.0, 300.0);
+  const Point<double, 2> p2(180.0, 250.0);
+  const double worst = checkJacobian<1>(F, [&](Vector<double, 1> &r, Matrix<double, 1, 7> *J, const FundamentalMatrix<double> &state) {
+    r[0] = sampsonResidual(J, state.matrix(), fundamentalStepDerivatives(state), p1, p2);
+  });
+  CHECK(worst < 1e-6);
+  // An epipolar line is in pixels and passes through the match of an exact pair.
+  const Vector<double, 3> line = F.epipolarLine(p1);
+  CHECK(std::hypot(line[0], line[1]) == Approx(1.0));
+}
+
+TEST_CASE("fitFundamental finds the matrix of exact matches and refuses matches that do not fix one")
+{
+  std::mt19937 rng(11);
+  const TwoViews views = makeTwoViews(40, 0.0, rng);
+  const auto F = fitFundamental<double>(views.second, views.first);
+  REQUIRE(F.has_value());
+  CHECK(worstSampson(*F, views) < 1e-6);
+  for(size_t i = 0; i < 5; i++) {
+    const Vector<double, 3> line = F->epipolarLine(views.first[i]);
+    CHECK(std::abs(line[0] * views.second[i][0] + line[1] * views.second[i][1] + line[2]) < 1e-6);
+  }
+  // Too few, and all on one line.
+  CHECK_FALSE(fitFundamental<double>(std::span(views.second).first(7), std::span(views.first).first(7)).has_value());
+  std::vector<Point<double, 2>> line1;
+  std::vector<Point<double, 2>> line2;
+  for(int i = 0; i < 12; i++) {
+    line1.emplace_back(10.0 * i, 20.0 * i);
+    line2.emplace_back(5.0 + 10.0 * i, 20.0 * i);
+  }
+  CHECK_FALSE(fitFundamental<double>(line2, line1).has_value());
+}
+
+TEST_CASE("fitRobust finds a fundamental matrix when a quarter of the matches are wrong")
+{
+  std::mt19937 rng(12);
+  const double noise = 0.3;
+  TwoViews views = makeTwoViews(200, noise, rng);
+  const TwoViews clean = views;
+  for(size_t i = 0; i < views.first.size(); i += 4) {
+    const double a = unit(rng);
+    const double b = unit(rng);
+    views.second[i] += Point<double, 2>(80.0 * a, 80.0 * b);
+  }
+  RobustFitOptions options;
+  options.ransac.inlierThreshold = 1.5;
+  options.ransac.maxIterations = 2000;
+  std::mt19937 fitRng(3);
+  FundamentalMatrix<double> F;
+  const auto fit = fitRobust(F, std::span<const Point<double, 2>>(views.second), std::span<const Point<double, 2>>(views.first), options, fitRng);
+  REQUIRE(fit.has_value());
+  INFO(toString(fit->report));
+  CHECK(fit->report.usable());
+  CHECK(fit->inliers.size() >= 140);
+  CHECK(fit->inliers.size() <= 165);
+  CHECK(fit->rms < 1.0);
+  // Against the matches before they were spoilt: all near their epipolar lines.
+  double sum = 0;
+  for(size_t i = 0; i < clean.first.size(); i++)
+    sum += sqr(sampsonResidual(F, clean.first[i], clean.second[i]));
+  CHECK(std::sqrt(sum / static_cast<double>(clean.first.size())) < 3.0 * noise);
+
+  // The same seed gives the same answer.
+  std::mt19937 againRng(3);
+  FundamentalMatrix<double> again;
+  REQUIRE(fitRobust(again, std::span<const Point<double, 2>>(views.second), std::span<const Point<double, 2>>(views.first), options, againRng).has_value());
+  CHECK((again.matrix() - F.matrix()).norm() == 0.0);
+}
+
+TEST_CASE("Camera intrinsics are read and set in the documented order")
+{
+  const PinholeCamera0<double> base(601.0, 603.0, 610.0, 605.0, Matrix<double, 3, 3>::Identity(), Vector<double, 3>::Zero(), IndexRange<2>({{0, 479}, {0, 639}}));
+  PinholeCamera4<double> camera(base, {-0.12, 0.05, 0.001, -0.0008, 0.01});
+  const Vector<double, 9> values = intrinsics(camera);
+  CHECK(values[0] == camera.fx());
+  CHECK(values[1] == camera.fy());
+  CHECK(values[2] == camera.cx());
+  CHECK(values[3] == camera.cy());
+  CHECK(values[4] == -0.12);
+  CHECK(values[8] == 0.01);
+  Vector<double, 9> delta = Vector<double, 9>::Zero();
+  delta[1] = 2.0;
+  delta[6] = 0.002;
+  retract(camera, delta);
+  CHECK(camera.fy() == Approx(607.0));
+  CHECK(camera.p1() == Approx(0.003));
+  CHECK(camera.fx() == 610.0);
+  CHECK(camera.range() == base.range());
+
+  // The Jacobian's first columns are known: the principal point moves the image point one for one.
+  Matrix<double, 2, 9> J;
+  REQUIRE(projectIntrinsicsJacobian(J, camera, Vector<double, 3>(0.1, -0.2, 1.5)));
+  CHECK(J(0, 2) == Approx(1.0).margin(1e-6));
+  CHECK(J(1, 3) == Approx(1.0).margin(1e-6));
+  CHECK(std::abs(J(0, 3)) < 1e-6);
+  CHECK(std::abs(J(0, 0)) > 1e-3);
+}
+
+TEST_CASE("Calibration from views of a flat chart recovers the focal lengths, centre and distortion")
+{
+  std::mt19937 rng(21);
+  const IndexRange<2> frame({{0, 479}, {0, 639}});
+  const PinholeCamera0<double> trueBase(245.0, 318.0, 610.0, 605.0, Matrix<double, 3, 3>::Identity(), Vector<double, 3>::Zero(), frame);
+  const PinholeCamera4<double> truth(trueBase, {-0.12, 0.05, 0.001, -0.0008, 0.0});
+  const double noise = GENERATE(0.0, 0.2);
+  CAPTURE(noise);
+
+  // A chart of 9 x 7 corners 30 mm apart, seen in 10 views from different sides.
+  std::vector<Vector<double, 3>> chart;
+  for(int i = 0; i < 9; i++) {
+    for(int j = 0; j < 7; j++)
+      chart.emplace_back(0.03 * (i - 4), 0.03 * (j - 3), 0.0);
+  }
+  struct Corner {
+    size_t view = 0;
+    size_t corner = 0;
+    Point<double, 2> image;
+  };
+  std::vector<Isometry3<double>> truePoses;
+  std::vector<Corner> corners;
+  for(size_t v = 0; v < 10; v++) {
+    const double t = static_cast<double>(v);
+    const Vector<double, 3> turn(0.5 * std::cos(0.9 * t), 0.5 * std::sin(1.3 * t), 0.3 * std::sin(0.5 * t));
+    const Vector<double, 3> shift(0.03 * std::sin(2.0 * t), 0.04 * std::cos(1.7 * t), 0.42 + 0.02 * static_cast<double>(v % 3));
+    truePoses.emplace_back(Quaternion<double>::fromRotationVector(turn), shift);
+    for(size_t c = 0; c < chart.size(); c++) {
+      Point<double, 2> z;
+      if(!truth.projectCheck(z, truePoses[v].transform(chart[c])))
+        continue;
+      const double n0 = unit(rng);
+      const double n1 = unit(rng);
+      corners.push_back({v, c, z + Point<double, 2>(n0, n1) * noise});
+    }
+  }
+  REQUIRE(corners.size() > 500);
+
+  // Start: a guessed focal length, the centre of the image, no distortion; poses a little out.
+  PinholeCamera4<double> camera(PinholeCamera0<double>(239.5, 319.5, 560.0, 560.0, Matrix<double, 3, 3>::Identity(), Vector<double, 3>::Zero(), frame));
+  std::vector<Isometry3<double>> poses = truePoses;
+  for(auto &pose : poses) {
+    Vector<double, 6> off;
+    for(int k = 0; k < 6; k++)
+      off[k] = unit(rng) * (k < 3 ? 0.02 : 0.01);
+    retract(pose, off);
+  }
+
+  SparseLM solver;
+  const SparseLM::Block cameraId = solver.addBlock(camera);
+  std::vector<SparseLM::Block> poseIds;
+  for(auto &pose : poses)
+    poseIds.push_back(solver.addBlock(pose));
+  LMOptions options;
+  options.maxIterations = 60;
+  auto terms = [&](auto &acc) {
+    const bool jac = acc.wantsJacobian();
+    for(const Corner &obs : corners) {
+      Vector<double, 2> r;
+      Matrix<double, 2, 6> Jpose;
+      Matrix<double, 2, 9> Jcamera;
+      if(reprojectionResidual(r, jac ? &Jpose : nullptr, nullptr, jac ? &Jcamera : nullptr, camera, poses[obs.view], chart[obs.corner], obs.image))
+        acc.add(0, r, 0.2, acc.block(poseIds[obs.view], Jpose), acc.block(cameraId, Jcamera));
+    }
+    // k3 is not to be found from a lens this mild: hold it at zero.
+    Matrix<double, 1, 9> Jk3 = Matrix<double, 1, 9>::Zero();
+    Jk3[8] = 1.0;
+    acc.add(0, camera.coefficients()[4], 1e-4, acc.block(cameraId, Jk3));
+  };
+  const SolveReport report = solver.solve(options, terms);
+  INFO(toString(report));
+  CHECK(report.converged());
+  const Vector<double, 9> found = intrinsics(camera);
+  const Vector<double, 9> wanted = intrinsics(truth);
+  CAPTURE(found.transpose(), wanted.transpose());
+  if(noise == 0.0) {
+    CHECK((found.head<4>() - wanted.head<4>()).cwiseAbs().maxCoeff() < 1e-3);
+    CHECK((found.tail<5>() - wanted.tail<5>()).cwiseAbs().maxCoeff() < 1e-5);
+    CHECK(solver.groupReport(0).rms() < 1e-4);
+  } else {
+    // A fifth of a pixel of noise on 600 corners: a pixel or so in the focal lengths and centre.
+    CHECK((found.head<4>() - wanted.head<4>()).cwiseAbs().maxCoeff() < 3.0);
+    CHECK(std::abs(found[4] - wanted[4]) < 0.02);
+    CHECK(solver.groupReport(0).rms() < 1.5);
+    // The covariance says how well each parameter is known, and the errors are within a few of its deviations.
+    REQUIRE(solver.computeCovariance(terms));
+    const Eigen::MatrixXd covariance = solver.covariance(cameraId);
+    REQUIRE(covariance.rows() == 9);
+    for(int k = 0; k < 4; k++) {
+      CAPTURE(k, std::sqrt(covariance(k, k)));
+      CHECK(std::abs(found[k] - wanted[k]) < 5.0 * std::sqrt(covariance(k, k)));
+    }
+  }
+}

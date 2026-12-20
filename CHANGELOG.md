@@ -536,6 +536,14 @@ may have relied on or worked around: check code that uses them.
   after a solve, and between two of them.
 - `DampingScale::MeanDiagonal` for `solveLM` and `SparseLM`: every direction damped alike, by the mean of the
   normal matrix's diagonal. For problems where the data may leave some directions open.
+- `LeastSquares/FundamentalMatrix.hh`: `FundamentalMatrix` (rank 2 by construction, with a `Manifold`),
+  `fitFundamental()` (normalised eight-point), `fitRobust()` for it (RANSAC, then the Sampson distances refined)
+  and `sampsonResidual()`.
+- `LeastSquares/CameraIntrinsics.hh`: the pinhole cameras (`PinholeCamera0`, `1`, `3`, `4`, `Fisheye`) as
+  unknowns of a fit, `intrinsics()`, and a `reprojectionResidual()` with the Jacobian with respect to the camera,
+  for calibration.
+- `SparseLM`: blocks of run-time size (`addBlock(Eigen::VectorXd &)`); `removeBlock()`, which keeps the other
+  handles, for sliding windows; `covariance()` of eliminated blocks (points, mesh offsets).
 - CMake option `RAVL2_WITH_CHOLMOD` (off by default): use CHOLMOD from SuiteSparse for `SparseLM`'s sparse
   factorisation. Its supernodal module is GPL; see `LeastSquares/ReadMe.md`.
 - `Quaternion::fromRotationVector()` and `rotationVector()`: the exponential and log maps of rotations.

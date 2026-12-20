@@ -9,6 +9,8 @@ add_library (Ravl2LeastSquares
   Residuals.hh
   CheckJacobian.hh
   Ransac.hh
+  FundamentalMatrix.hh
+  CameraIntrinsics.hh
   FitRobust.hh
 )
 

@@ -31,14 +31,14 @@ in `src/Ravl2/LeastSquares/ReadMe.md`.
 - **Mesh offsets, done:** `Eliminate::Sparse` eliminates a mesh's vertex offsets by sparse factorisation onto a
   small dense system of poses and global values, the pattern EnkiVision measured on its turntable meshes. About
   2 s an iteration at 20,000 vertices and 110 views, on Eigen alone (no CHOLMOD, no GPL).
-- **Stage 3:** reuse across a sliding window, blocks of run-time size, covariances of eliminated blocks.
-  (Marginal covariances of kept blocks are done.)
+- **Stage 3, done:** covariances of kept and eliminated blocks, `removeBlock()` for sliding windows, blocks of
+  run-time size. Left: marginalising removed blocks into a prior automatically.
+- **Done:** the fundamental matrix (new type, rank 2 by construction; eight-point fit, robust fit, Sampson
+  residual) and camera intrinsics as unknowns (calibration from chart views with `SparseLM`). Left for
+  calibration: detecting the chart and finding starting poses. An essential matrix is not written.
 - EnkiVision's photometric and outline terms on `SparseLM`, tested on its synthetic scenes
   (`Reconstruction/SyntheticScenes`).
-- Fundamental matrix fitting on stage 1 (new type; RAVL's `FundamentalMatrix2d` as a reference for what it should
-  offer), with an epipolar residual. EnkiVision uses `cv::findFundamentalMat`/`findEssentialMat` today.
 - A homography fitted from 1D edge offsets (EnkiVision's plan): terms for it fit `solveLM` as it is.
-- A camera-intrinsics manifold and reprojection Jacobians for intrinsics, with the calibration work.
 
 ## 3. Volumes and model building
 

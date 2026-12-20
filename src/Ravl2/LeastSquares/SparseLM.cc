@@ -610,12 +610,15 @@ namespace Ravl2
     RavlAssertMsg(hasCovariance(), "SparseLM::covariance: call computeCovariance() first, and check what it returns.");
     const BlockInfo &ia = m_blocks[a.index];
     const BlockInfo &ib = m_blocks[b.index];
-    RavlAssertMsg(!ia.eliminated && !ib.eliminated && !ia.interior && !ib.interior,
-                  "SparseLM::covariance: only for blocks that are kept (Eliminate::No).");
+    RavlAssertMsg(!ia.removed && !ib.removed, "SparseLM::covariance: the block was removed.");
     const auto na = static_cast<Eigen::Index>(ia.size);
     const auto nb = static_cast<Eigen::Index>(ib.size);
     if(ia.fixed || ib.fixed || !hasCovariance())
       return Eigen::MatrixXd::Zero(na, nb);
+    if(ia.eliminated || ia.interior || ib.eliminated || ib.interior) {
+      RavlAssertMsg(a.index == b.index, "SparseLM::covariance: between two blocks only if both are kept (Eliminate::No).");
+      return eliminatedCovariance(ia);
+    }
     if(m_dense || m_factorDense)
       return m_covariance.block(static_cast<Eigen::Index>(ia.offset), static_cast<Eigen::Index>(ib.offset), na, nb);
     Eigen::MatrixXd columns = Eigen::MatrixXd::Zero(static_cast<Eigen::Index>(m_n), nb);
@@ -623,6 +626,122 @@ namespace Ravl2
       columns(static_cast<Eigen::Index>(ib.offset) + k, k) = 1.0;
     const Eigen::MatrixXd solved = m_sparseLLT.solve(columns);
     return solved.middleRows(static_cast<Eigen::Index>(ia.offset), na);
+  }
+
+  Eigen::MatrixXd SparseLM::eliminatedCovariance(const BlockInfo &info) const
+  {
+    const auto n = static_cast<Eigen::Index>(m_n);
+    const auto size = static_cast<Eigen::Index>(info.size);
+    // With the unknowns ordered (this kind, kept) the normal matrix is [A C; C^T B], and the covariance of the
+    // first part is A^-1 + (A^-1 C) S^-1 (A^-1 C)^T, S^-1 being the covariance of the kept blocks.
+    Eigen::MatrixXd own;//!< The block's part of A^-1.
+    Eigen::MatrixXd links;//!< Its part of C^T A^-1: a row for each kept unknown.
+    if(info.eliminated) {
+      const size_t e = info.offset;
+      own = m_elimInv[e].topLeftCorner(size, size);
+      links = Eigen::MatrixXd::Zero(n, size);
+      for(uint32_t i = m_edgeStart[e]; i < m_edgeStart[e + 1]; i++) {
+        const Edge &edge = m_edges[m_edgeOrder[i]];
+        const BlockInfo &kept = m_blocks[edge.reducedBlock];
+        const Eigen::Map<const Eigen::MatrixXd> W(m_edgeValues.data() + edge.values, kept.size, size);
+        links.middleRows(static_cast<Eigen::Index>(kept.offset), kept.size).noalias() += W * own;
+      }
+    } else {
+      Eigen::MatrixXd columns = Eigen::MatrixXd::Zero(static_cast<Eigen::Index>(m_ni), size);
+      for(Eigen::Index k = 0; k < size; k++)
+        columns(static_cast<Eigen::Index>(info.offset) + k, k) = 1.0;
+      const Eigen::MatrixXd solved = m_interiorLLT.solve(columns);
+      own = solved.middleRows(static_cast<Eigen::Index>(info.offset), size);
+      links = m_links.transpose() * solved;
+    }
+    if(m_n == 0)
+      return own;
+    Eigen::MatrixXd spread;
+    if(m_dense || m_factorDense)
+      spread = m_covariance.selfadjointView<Eigen::Lower>() * links;
+    else
+      spread = m_sparseLLT.solve(links);
+    return own + links.transpose() * spread;
+  }
+
+  void SparseLM::addGradientValues(Block a, const double *g)
+  {
+    const BlockInfo &info = m_blocks[a.index];
+    const Eigen::Map<const Eigen::VectorXd> values(g, info.size);
+    if(info.eliminated)
+      m_elimG[info.offset].head(info.size) += values;
+    else if(info.interior)
+      m_interiorG.segment(info.offset, info.size) += values;
+    else
+      m_g.segment(info.offset, info.size) += values;
+  }
+
+  void SparseLM::addHessianValues(Block a, Block b, const double *P, bool same)
+  {
+    const BlockInfo &ia = m_blocks[a.index];
+    const BlockInfo &ib = m_blocks[b.index];
+    const Eigen::Index na = ia.size;
+    const Eigen::Index nb = ib.size;
+    const Eigen::Map<const Eigen::MatrixXd> M(P, na, nb);
+    if(ia.eliminated && ib.eliminated) {
+      RavlAssertMsg(a.index == b.index, "A term may depend on only one eliminated block.");
+      m_elimH[ia.offset].topLeftCorner(na, nb) += M;
+      if(!same)
+        m_elimH[ia.offset].topLeftCorner(nb, na) += M.transpose();
+      return;
+    }
+    if(ia.interior && ib.interior) {
+      if(a.index == b.index) {
+        Eigen::Map<Eigen::MatrixXd> H(m_interior.values.data() + m_interior.slots[ia.slot].values, na, nb);
+        H += M;
+        if(!same)
+          H += M.transpose();
+      } else if(ia.offset > ib.offset) {
+        Eigen::Map<Eigen::MatrixXd>(m_interior.pair(ia.offset, ia.size, ib.offset, ib.size), na, nb) += M;
+      } else {
+        Eigen::Map<Eigen::MatrixXd>(m_interior.pair(ib.offset, ib.size, ia.offset, ia.size), nb, na) += M.transpose();
+      }
+      return;
+    }
+    if(ia.interior || ib.interior) {
+      RavlAssertMsg(!ia.eliminated && !ib.eliminated, "A term may not depend on both a Schur block and an Eliminate::Sparse block.");
+      if(ia.interior)
+        m_links.block(ia.offset, ib.offset, na, nb) += M;
+      else
+        m_links.block(ib.offset, ia.offset, nb, na) += M.transpose();
+      return;
+    }
+    if(ia.eliminated != ib.eliminated) {
+      const size_t at = m_edgeValues.size();
+      Edge edge;
+      edge.values = static_cast<uint32_t>(at);
+      m_edgeValues.resize(at + static_cast<size_t>(na * nb));
+      if(ib.eliminated) {
+        edge.reducedBlock = a.index;
+        edge.elim = ib.offset;
+        Eigen::Map<Eigen::MatrixXd>(m_edgeValues.data() + at, na, nb) = M;
+      } else {
+        edge.reducedBlock = b.index;
+        edge.elim = ia.offset;
+        Eigen::Map<Eigen::MatrixXd>(m_edgeValues.data() + at, nb, na) = M.transpose();
+      }
+      m_edges.push_back(edge);
+      return;
+    }
+    Eigen::Index stride = 0;
+    if(a.index == b.index) {
+      double *values = slotValues(m_base, m_slots[ia.slot], stride);
+      Eigen::Map<Eigen::MatrixXd, 0, StridedT> H(values, na, nb, StridedT(stride));
+      H += M;
+      if(!same)
+        H += M.transpose();
+    } else if(ia.offset > ib.offset) {
+      double *values = pairValues(m_base, ia, ib, stride);
+      Eigen::Map<Eigen::MatrixXd, 0, StridedT>(values, na, nb, StridedT(stride)) += M;
+    } else {
+      double *values = pairValues(m_base, ib, ia, stride);
+      Eigen::Map<Eigen::MatrixXd, 0, StridedT>(values, nb, na, StridedT(stride)) += M.transpose();
+    }
   }
 
   void SparseLM::rebuildSparsePattern()
@@ -743,15 +862,15 @@ namespace Ravl2
   {
     for(const uint32_t blockIndex : m_reducedBlocks) {
       const BlockInfo &info = m_blocks[blockIndex];
-      info.retract(info.state, m_delta.data() + info.offset);
+      info.retract(info.state, m_delta.data() + info.offset, info.size);
     }
     for(size_t e = 0; e < m_elimCount; e++) {
       const BlockInfo &info = m_blocks[m_elimBlocks[e]];
-      info.retract(info.state, m_elimDelta[e].data());
+      info.retract(info.state, m_elimDelta[e].data(), info.size);
     }
     for(const uint32_t blockIndex : m_interiorBlocks) {
       const BlockInfo &info = m_blocks[blockIndex];
-      info.retract(info.state, m_interiorDelta.data() + info.offset);
+      info.retract(info.state, m_interiorDelta.data() + info.offset, info.size);
     }
   }
 

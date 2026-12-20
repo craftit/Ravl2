@@ -16,6 +16,8 @@ and `SparseLM` for bundle adjustment. What `SparseLM` still lacks is listed unde
 | `Ransac.hh` | `ransac()`, seeded and repeatable |
 | `FitRobust.hh` | `refinePose()`, `fitRobust(Projection<RealT,2>&, ...)` |
 | `SparseLM.hh` | `SparseLM`: blocks of unknowns, Schur elimination, dense or sparse factorisation |
+| `FundamentalMatrix.hh` | `FundamentalMatrix` (always rank 2), `fitFundamental()`, `fitRobust()`, `sampsonResidual()` |
+| `CameraIntrinsics.hh` | Cameras as unknowns (`Manifold`), `intrinsics()`, `reprojectionResidual()` with a camera Jacobian |
 
 **Examples.** Two programs that run on synthetic data and print what they find:
 
@@ -306,19 +308,52 @@ for each view, one depth bias; 875 kept unknowns), one thread, on dragon while i
 
 ### Covariance
 
-After a solve, `computeCovariance(terms)` factorises the reduced system without damping, and `covariance(block)`
-or `covariance(a, b)` gives the marginal covariance of kept blocks in the steps of their manifolds. It is the
+After a solve, `computeCovariance(terms)` factorises the reduced system without damping. `covariance(block)`
+gives the marginal covariance of any block, kept or eliminated (a point, a mesh offset), in the step of its
+manifold, and `covariance(a, b)` that between two kept blocks. It is the
 same whether or not other blocks were eliminated. It returns false when the system is singular, such as when no
 pose is held to fix the gauge. Use: the weakest views of a reconstruction are those whose poses have the
 largest covariance.
 
-### Still to do
+### Blocks of run-time size
 
-- Covariances of eliminated blocks (points, mesh offsets); kept blocks have them, see below.
-- Reuse across a sliding window (blocks added and dropped without laying everything out again).
-- `Eliminate::Sparse` with a sparse reduced system (many poses, each offset seen by few of them): the reduced
-  system is always dense with it at present.
-- Blocks of run-time size (`VectorT`).
+`addBlock(Eigen::VectorXd &)` registers a vector of up to 255 numbers whose size is known only at run time
+(the coefficients of a model chosen in a configuration file). A term gives its Jacobian for it as a
+`Matrix<double, M, Eigen::Dynamic>`. Such blocks cost more to add to than fixed-size ones, so keep fixed sizes
+where the size is known. They can be kept or `Eliminate::Sparse`, not `Eliminate::Schur`.
+
+### Problems that change between solves
+
+`removeBlock(block)` forgets one block and frees its handle for the next `addBlock()`; the other handles, the
+term groups and the damping are kept. So a window can slide along a track without the caller renumbering
+anything. What the removed block's terms said about the others is lost unless a prior takes their place:
+`covariance()` of a block that stays, taken before the removal, gives that prior's weight
+(`priorResidual()` in `Residuals.hh`).
+
+### What is not done
+
+- Marginalising removed blocks into a prior automatically. The caller adds the prior, as above.
+- `Eliminate::Sparse` leaves a dense kept system. Eliminating a connected mesh links every kept block that sees
+  it to every other, so this is in the mathematics, not the code. With many poses that each see little of the
+  mesh, register the offsets as `Eliminate::No`: the whole system is then stored and factorised sparsely. That
+  arrangement has not been timed at full size.
+- Covariances between an eliminated block and another block (each eliminated block's own covariance is given).
+
+## Two views and calibration
+
+**Fundamental matrix** (`FundamentalMatrix.hh`). `FundamentalMatrix` holds F as U diag(1, s, 0) Vᵀ, so it has
+rank 2 by construction and 7 degrees of freedom; its `Manifold` steps U, V and s. `fitFundamental()` is the
+normalised eight-point fit, `fitRobust(F, second, first, options, rng)` is RANSAC over it followed by a
+refinement of the Sampson distances on the inliers, and `sampsonResidual()` is the term for your own problems.
+Image points are (row, col), and p2ᵀ F p1 = 0.
+
+**Camera intrinsics** (`CameraIntrinsics.hh`). Including it makes `PinholeCamera0`, `1`, `3`, `4` (OpenCV's
+model) and `PinholeCameraFisheye` usable as unknowns: a step adds to (fx, fy, cx, cy, coefficients...).
+`reprojectionResidual()` gains an overload with the Jacobian with respect to the camera. That Jacobian is taken
+by central differences (two projections a parameter), which is fine for calibration and too slow for tracking.
+The header shows calibration from chart views with `SparseLM`; `test/test_TwoViewCalibration.cc` runs one. To
+hold a parameter, add a prior on it. Not included: finding the chart, and the starting poses (use a pose from
+four or more corners).
 
 ## Extending it
 

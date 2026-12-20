@@ -63,7 +63,8 @@ The library is organized into modules under `src/Ravl2/`:
 - **IO**: File handling and input/output operations
 - **Math**: Linear algebra, statistics, optimization algorithms
 - **LeastSquares**: Non-linear least squares: `solveLM` (fixed size, real time), `SparseLM` (bundle adjustment),
-  manifolds, robust kernels, residuals with Jacobians, RANSAC, robust fits; see `src/Ravl2/LeastSquares/ReadMe.md`
+  manifolds, robust kernels, residuals with Jacobians, RANSAC, robust fits, fundamental matrix, camera intrinsics
+  (calibration); see `src/Ravl2/LeastSquares/ReadMe.md`
 - **OpenCV**: Interoperability with OpenCV (primary external dependency)
 - **OpenGL**: OpenGL rendering utilities
 - **Optimise**: Optimization algorithms (Bayesian, particle swarm, random search)

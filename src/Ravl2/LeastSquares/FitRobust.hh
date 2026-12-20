@@ -16,6 +16,12 @@ namespace Ravl2
 {
   //! @brief Refine the pose of a model from where its points are seen in an image.
   //! Minimises the reprojection error by Levenberg-Marquardt. Nothing is allocated.
+  //!
+  //! On nearly flat sets of points the reprojection error has a long shallow valley (a flat object can be
+  //! tilted two ways and look almost the same), and the minimum may be far from the start: given the
+  //! iterations, the solve follows the valley there. When tracking from the pose of the frame before, either
+  //! keep the solve short or write the problem out with solveLM() and add a priorResidual() on the pose, which
+  //! says how far it can have moved between frames.
   //! @param pose Takes model points into the camera's world frame: the starting pose, then the refined one.
   //! @param workspace Group 0's kernel and weight apply to the points. covariance() gives the pose's 6 x 6
   //!        covariance afterwards, in the step of Manifold.hh (rotation, then translation).
