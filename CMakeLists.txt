@@ -122,7 +122,7 @@ include(GNUInstallDirs)
 # Installed core: `cmake --install` then `find_package(ravl2 CONFIG)` and link ravl2::<target>.
 # Display, OpenGL, Qt and Dlib aren't installed (their dependencies are built in-tree); use them from the build tree.
 set(RAVL2_INSTALL_TARGETS)
-foreach(_t Ravl2Core Ravl2Math Ravl2Geometry Ravl2Image Ravl2ImageSegmentation Ravl2ImageIO Ravl2x3D Ravl2Optimise
+foreach(_t Ravl2Core Ravl2Math Ravl2Geometry Ravl2Image Ravl2ImageSegmentation Ravl2ImageIO Ravl2x3D Ravl2Optimise Ravl2LeastSquares
         Ravl2Video Ravl2GoPro Ravl2OpenCV)
   if(TARGET ${_t})
     list(APPEND RAVL2_INSTALL_TARGETS ${_t})

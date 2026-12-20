@@ -99,6 +99,7 @@ add_executable(tests
         test_attributes.cc
         test_pixel_convention.cc
         test_vectordocument.cc
+        test_LeastSquares.cc
 )
 target_compile_definitions(tests PRIVATE -DRAVL_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_link_libraries(
@@ -114,6 +115,7 @@ target_link_libraries(
           ravl2::Ravl2ImageIO
           ravl2::Ravl2Video
           ravl2::Ravl2Optimise
+          ravl2::Ravl2LeastSquares
           Catch2::Catch2WithMain
           Eigen3::Eigen)
 # The Display stack is optional (RAVL2_ENABLE_DISPLAY_STACK).

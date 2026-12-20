@@ -211,6 +211,43 @@ namespace Ravl2
       return 2 * std::atan2(std::sqrt(sqr(m_vec[1] / norm) + sqr(m_vec[2] / norm) + sqr(m_vec[3] / norm)), std::abs(m_vec[0] / norm));
     }
 
+    //! Create a quaternion from a rotation vector: its direction is the axis, its length the angle in radians.
+    //! This is the exponential map of SO(3). A zero vector gives the identity.
+    [[nodiscard]] static Quaternion fromRotationVector(const Vector<RealT, 3> &w)
+    {
+      const RealT theta2 = w.squaredNorm();
+      RealT k;// sin(theta/2)/theta
+      RealT c;
+      if(theta2 < RealT(1e-8)) {
+        // Series: the next terms are below the precision of RealT here.
+        k = RealT(0.5) - theta2 / RealT(48);
+        c = RealT(1) - theta2 / RealT(8);
+      } else {
+        const RealT theta = std::sqrt(theta2);
+        k = std::sin(theta / 2) / theta;
+        c = std::cos(theta / 2);
+      }
+      Quaternion result(Vector<RealT, 4> {c, w[0] * k, w[1] * k, w[2] * k});
+      result.normalise();
+      return result;
+    }
+
+    //! The rotation vector of this rotation: axis times angle in radians, with the angle in [0, pi].
+    //! This is the log map of SO(3), the inverse of fromRotationVector(). The quaternion must be normalised.
+    [[nodiscard]] Vector<RealT, 3> rotationVector() const
+    {
+      // q and -q are the same rotation: use the one with w >= 0, so the angle is the smaller.
+      const RealT sign = m_vec[0] < 0 ? RealT(-1) : RealT(1);
+      const Vector<RealT, 3> v = sign * m_vec.template tail<3>();
+      const RealT w = sign * m_vec[0];
+      const RealT s = v.norm();
+      if(s < RealT(1e-6)) {
+        // angle/sin(angle/2) -> 2 as the angle goes to zero.
+        return v * (RealT(2) + s * s / RealT(3));
+      }
+      return v * (RealT(2) * std::atan2(s, w) / s);
+    }
+
     //! Compute a cost that is zero when the quaternion is the identity.
     //! This assumes the quaternion is normalised.
     [[nodiscard]] constexpr RealT zeroCost() const

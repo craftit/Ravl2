@@ -509,6 +509,15 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- **Non-linear least squares** (`src/Ravl2/LeastSquares`, library `Ravl2LeastSquares`): a Levenberg-Marquardt
+  solver for small problems of fixed size, for use in real time. `solveLM()` takes a function that adds each
+  residual and Jacobian; unknowns are any type with a `Manifold` (`Isometry3`, `Quaternion`, vectors,
+  `UnitVector`, tuples of them); robust kernels (Huber, pseudo-Huber, Cauchy, Tukey, bi-Gaussian) per group of
+  terms; measurement noise per term; covariance and conditioning of the result. It allocates nothing and gives
+  the same bits on every run. With it: residual functions with Jacobians (`Residuals.hh`), `checkJacobian()`,
+  a seeded `ransac()`, `refinePose()` and `fitRobust()` for a homography among wrong matches. See
+  `src/Ravl2/LeastSquares/ReadMe.md`.
+- `Quaternion::fromRotationVector()` and `rotationVector()`: the exponential and log maps of rotations.
 
 - Exact frame numbers for video files: `FfmpegMediaContainer::FileOptions::frameIndex` (load hint
   `"frameIndex": true`) indexes every frame's time in the background as the file opens (reading it once, without

@@ -16,18 +16,23 @@ adjustment and does much of this today in Python or with OpenCV.
 
 ## 2. Least squares framework: robust fitting
 
-- **Open decision: port RAVL's framework or write a new one.** RAVL's is `Math/Optimisation`:
-  `LevenbergMarquardt`, `ObservationManager` and observation/state-vector classes, robust observations
-  (`ObsVectorBiGaussian`), `Ransac`, `EvaluateNumInliers`/`EvaluateLikelihood`, and homography, affine, line and
-  quadratic fits built on them. EnkiVision's bundle adjustment needs more than RAVL has: pose blocks on the SE(3)
-  manifold, a sparse solve with a Schur complement on points, robust kernels per group of terms, and deterministic
-  results.
-- Robust 2D homography on it. RAVL2 already fits a homography by normalised DLT (`Geometry/FitProjection.hh`,
-  `fitProjection`) but not robustly. EnkiVision uses `cv::findHomography` today, and plans a homography fitted from
-  1D edge offsets.
-- Fundamental matrix fitting (port: `Math/Geometry/Projective/2D/FundamentalMatrix2d`), with projective points,
-  lines and planes as needed. EnkiVision uses `cv::findFundamentalMat`/`findEssentialMat` today.
-- SE(3)/SO(3) helpers (exp, log, local updates) (new).
+Decided 2026-12-20: a new framework, not a port. RAVL's `Math/Optimisation` solves dense systems over one flat
+state vector with numerical Jacobians and one robust model, and EnkiVision needs real-time pose solves with no
+allocation, poses on manifolds, robust kernels per group of terms, terms re-collected every iteration, and
+repeatable results. Ceres doesn't suit the small real-time solves either. The design, agreed with EnkiVision, is
+in `src/Ravl2/LeastSquares/ReadMe.md`.
+
+- **Stage 1, done:** the fixed-size solver (`solveLM`), manifolds, robust kernels, residual functions with
+  Jacobian checks, seeded RANSAC, pose refinement and a robust homography (`fitRobust`).
+- **Stage 2:** a synthetic bundle adjustment test timed against Ceres 2.2, to decide whether the large solver is
+  written natively or model building calls Ceres. EnkiVision has test scenes ready
+  (`Reconstruction/SyntheticScenes`).
+- **Stage 3:** `SparseLM`: blocks of run-time size, Schur elimination of points, mesh vertex offsets and
+  calibration in a sparse reduced system, marginal covariances.
+- Fundamental matrix fitting on stage 1 (new type; RAVL's `FundamentalMatrix2d` as a reference for what it should
+  offer), with an epipolar residual. EnkiVision uses `cv::findFundamentalMat`/`findEssentialMat` today.
+- A homography fitted from 1D edge offsets (EnkiVision's plan): terms for it fit `solveLM` as it is.
+- A camera-intrinsics manifold and reprojection Jacobians for intrinsics, with the calibration work.
 
 ## 3. Volumes and model building
 
