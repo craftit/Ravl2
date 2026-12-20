@@ -206,6 +206,7 @@ Key CMake options in `ProjectOptions.cmake`:
 - `.github/copilot-instructions.md`: Additional coding guidelines
 - `CHANGELOG.md`: Client-visible changes, with breaking changes and data compatibility marked
 - `ReviewFindings.md`: The library review checklist (bugs fixed, open gaps and improvements, pending checks)
+- `ROADMAP.md`: Planned work in order (what to port from the original RAVL, what to write new)
 - `.clang-format`: Code formatting rules
 - `scripts/autoport_ravl.sh`: Script for porting from original RAVL library
 
