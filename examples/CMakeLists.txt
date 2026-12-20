@@ -16,6 +16,13 @@ if(TARGET Ravl2OpenCV)
     target_link_libraries (extrema PUBLIC Ravl2Image Ravl2ImageSegmentation Ravl2OpenCV CLI11::CLI11)
 endif()
 
+# Least squares: fitting with solveLM, and bundle adjustment with SparseLM
+add_executable(exFitPose exFitPose.cc)
+target_link_libraries(exFitPose PRIVATE Ravl2LeastSquares Ravl2x3D fmt::fmt)
+
+add_executable(exBundleAdjust exBundleAdjust.cc)
+target_link_libraries(exBundleAdjust PRIVATE Ravl2LeastSquares Ravl2x3D CLI11::CLI11 fmt::fmt)
+
 add_executable(exRandomSearchOptimise exRandomSearchOptimise.cc)
 target_link_libraries (exRandomSearchOptimise PUBLIC Ravl2Optimise CLI11::CLI11)
 

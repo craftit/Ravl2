@@ -311,6 +311,10 @@ may have relied on or worked around: check code that uses them.
 
 ### Fixed
 
+- `SparseLM` (added in this release, in 8661e95): a term linking a block of one degree of freedom to a larger
+  block registered before it (a scalar bias after the poses) put the link in the wrong place when the reduced
+  system was dense. The system could become indefinite, and the solve crawled or stopped short. Results from
+  that revision with such a layout should be rerun.
 - `FfmpegMediaContainer.cc` didn't compile on macOS since the frame index: `<future>` was included only on Linux.
 - Precise seeks in open-GOP video (x264's open-gop, x265's default) returned success on a frame 1 to 3 late when
   the target was a frame shown before its GOP's keyframe; `previous()` got stuck on such a frame. The seek now starts
@@ -521,6 +525,11 @@ may have relied on or worked around: check code that uses them.
   adjustment. Unknowns are blocks of the caller's objects; points are eliminated by Schur complement; the reduced
   system is factorised densely or sparsely by its size and fill. On a par with Ceres in speed (figures in
   `LeastSquares/ReadMe.md`).
+- `SparseLM`: `Eliminate::Sparse`, for many small blocks linked sparsely to each other and densely to the rest
+  (the offsets of a mesh's vertices beside the poses that see them). They are eliminated by a sparse
+  factorisation, leaving a small dense system. `SparseLMTimings::interior` is the time it takes.
+- Examples `exFitPose` (`solveLM`: robust pose fit, several unknowns, an unknown of your own type) and
+  `exBundleAdjust` (`SparseLM`).
 - CMake option `RAVL2_WITH_CHOLMOD` (off by default): use CHOLMOD from SuiteSparse for `SparseLM`'s sparse
   factorisation. Its supernodal module is GPL; see `LeastSquares/ReadMe.md`.
 - `Quaternion::fromRotationVector()` and `rotationVector()`: the exponential and log maps of rotations.

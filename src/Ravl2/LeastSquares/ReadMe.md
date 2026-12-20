@@ -17,6 +17,17 @@ and `SparseLM` for bundle adjustment. What `SparseLM` still lacks is listed unde
 | `FitRobust.hh` | `refinePose()`, `fitRobust(Projection<RealT,2>&, ...)` |
 | `SparseLM.hh` | `SparseLM`: blocks of unknowns, Schur elimination, dense or sparse factorisation |
 
+**Examples.** Two programs that run on synthetic data and print what they find:
+
+- `examples/exFitPose.cc`: `solveLM` three ways. A pose from image points with wrong matches (kernel, report,
+  covariance); a pose and a depth bias together (a tuple of unknowns, two term groups); a circle (an unknown of
+  your own type, with its `Manifold`).
+- `examples/exBundleAdjust.cc`: `SparseLM` on cameras and points (blocks, Schur elimination, holding the gauge,
+  kernel, report and timings).
+
+The mesh case (`Eliminate::Sparse`) is worked through in `test/SyntheticMesh.hh`, and each header has a short
+snippet at its top.
+
 Not yet written: a manifold for camera intrinsics (with the calibration work), and an epipolar residual (with
 the fundamental matrix).
 
@@ -229,8 +240,11 @@ SolveReport report = problem.solve(options, [&](auto &acc) {
 - No Jacobian is stored: each `add` goes straight into the normal equations, kept in blocks.
 - Blocks marked `Eliminate::Schur` (points; up to 3 degrees of freedom) are eliminated first. A term may depend
   on only one of them; this is checked.
-- Everything else (poses, scalars such as biases and mesh vertex offsets with their smoothness terms,
-  calibration) stays in the reduced system, in blocks of any size. A term may link any number of them.
+- Blocks marked `Eliminate::Sparse` are eliminated by a sparse factorisation: for many small blocks linked
+  sparsely to each other and densely to the rest, such as the offsets of a mesh's vertices (see below). A term
+  may depend on any number of them, but not on a Schur block as well.
+- Everything else (poses, scalars such as biases, calibration) stays in the reduced system, in blocks of any
+  size. A term may link any number of them.
 - The reduced system is factorised densely when it is small (up to 1,500 unknowns) or mostly full, and
   sparsely otherwise; the solver measures how full it is and chooses (`setDenseLimits()`, `isDense()`,
   `reducedFill()`). The sparse ordering is kept while the pattern of blocks is unchanged.
@@ -263,13 +277,39 @@ pose error.
 | 50 poses, 1,500 points | 61 ms | same | 90 ms | 93 ms |
 | 600 poses, 20,000 points | 9.3 s | 5.4 s | 10.3 s | 4.6 s |
 
+### Mesh offsets: `Eliminate::Sparse`
+
+Refining a surface gives one scalar for each vertex (its offset along the normal), linked to its neighbours by
+smoothness terms and by sharing triangles, and to about half the poses by the data terms. The offsets alone make
+a very sparse system; with the poses they do not. So they are eliminated as a group: their own matrix is
+factorised sparsely (Eigen's SimplicialLLT, which is good at exactly this), and their links to the kept blocks
+(poses, per-view gains, global scalars) are taken onto a reduced system that is small and dense.
+
+```cpp
+for(auto &h : offsets) offsetIds.push_back(problem.addBlock(h, Eliminate::Sparse));
+// a data term on a triangle: one pose, three offsets, and whatever else it needs
+acc.add(0, r, sigma, acc.block(poseId, Jpose), acc.block(o0, J0), acc.block(o1, J1), acc.block(o2, J2), acc.block(biasId, Jbias));
+```
+
+Memory is 16 bytes for each kept unknown times each offset (280 MB for 20,000 offsets and 875 kept unknowns), so
+this suits few kept unknowns, up to a few thousand. No CHOLMOD is needed.
+
+Timed on a synthetic problem with EnkiVision's pattern (`test/SyntheticMesh.hh`: 110 views each seeing about
+half the mesh, a depth, a position and a photometric term for each triangle seen, a pose and a gain and offset
+for each view, one depth bias; 875 kept unknowns), one thread, on dragon while it was busy with other work:
+
+| Vertices | Terms each pass | Each iteration: terms | eliminating | factorising | 
+|---|---|---|---|---|
+| 1,369 | 0.5 million | 0.05 s | 0.06 s | 0.01 s |
+| 5,476 | 2 million | 0.17 s | 0.26 s | 0.01 s |
+| 19,881 | 7 million | 0.87 s | 1.1 s | 0.02 s |
+
 ### Still to do
 
 - Marginal covariances of blocks.
 - Reuse across a sliding window (blocks added and dropped without laying everything out again).
-- A full-size test with mesh vertex offsets: thousands of linked scalars beside the poses. Without CHOLMOD that
-  system is too large to factorise densely and too full for Eigen's sparse Cholesky, so it needs CHOLMOD or a
-  block Cholesky of our own.
+- `Eliminate::Sparse` with a sparse reduced system (many poses, each offset seen by few of them): the reduced
+  system is always dense with it at present.
 - Blocks of run-time size (`VectorT`).
 
 ## Extending it

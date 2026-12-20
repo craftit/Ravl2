@@ -19,6 +19,15 @@ namespace Ravl2
   //! @param pose Takes model points into the camera's world frame: the starting pose, then the refined one.
   //! @param workspace Group 0's kernel and weight apply to the points. covariance() gives the pose's 6 x 6
   //!        covariance afterwards, in the step of Manifold.hh (rotation, then translation).
+  //!
+  //! @code
+  //! LMWorkspace<Isometry3<double>> ws;                     // keep between frames
+  //! ws.group(0).kernel = RobustKernel::huber(2.0);
+  //! const SolveReport report = refinePose(pose, ws, camera, std::span<const Vector<float, 3>>(model),
+  //!                                       std::span<const Point<float, 2>>(image), 0.5);
+  //! if(report.usable()) { ... }
+  //! @endcode
+  //!
   //! @param camera Any pinhole camera.
   //! @param modelPoints The points in the model's frame.
   //! @param imagePoints Where each is seen, (row, col). The same number as modelPoints.
@@ -77,6 +86,16 @@ namespace Ravl2
   //!
   //! Finds the largest consistent set of matches with RANSAC over exact four-point fits, then refines the
   //! homography on that set by Levenberg-Marquardt, minimising the transfer error in 'newPos'.
+  //!
+  //! @code
+  //! std::mt19937 rng(1);                       // the result is repeatable for a seed
+  //! RobustFitOptions options;
+  //! options.ransac.inlierThreshold = 2.0;      // pixels
+  //! Projection<float, 2> homography;
+  //! if(auto fit = fitRobust(homography, std::span<const Point<float, 2>>(to), std::span<const Point<float, 2>>(from), options, rng))
+  //!   SPDLOG_INFO("{} of {} matches agree, rms {} pixels", fit->inliers.size(), from.size(), fit->rms);
+  //! @endcode
+  //!
   //! @param proj The result. Unchanged on failure.
   //! @param newPos Where each point goes.
   //! @param org The points. The same number as newPos, at least 4.

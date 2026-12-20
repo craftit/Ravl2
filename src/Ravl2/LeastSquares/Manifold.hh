@@ -10,7 +10,23 @@
 //! - For Isometry3 the step is (w, v), rotation first, and is decoupled (SO(3) x R^3, not the SE(3) exponential):
 //!   R <- exp(w) * R, t <- exp(w) * t + v. So for x = R * X + t: dx/dw = -[x]x (see skew()), dx/dv = I.
 //!
-//! To use a new type as an unknown, specialise Manifold for it.
+//! To use a new type as an unknown, specialise Manifold for it:
+//!
+//! @code
+//! struct Circle { Point<double, 2> centre; double radius; };
+//! template <>
+//! struct Ravl2::Manifold<Circle> {
+//!   static constexpr int tangentSize = 3;
+//!   static void retract(Circle &x, const Vector<double, 3> &delta)
+//!   {
+//!     x.centre += delta.head<2>();
+//!     x.radius += delta[2];
+//!   }
+//! };
+//! @endcode
+//!
+//! Jacobians given to a solver are with respect to that step. Several unknowns together are a std::tuple of
+//! them, whose step is their steps in order. examples/exFitPose.cc uses both.
 
 #pragma once
 

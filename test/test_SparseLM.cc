@@ -5,6 +5,7 @@
 #include "Ravl2/LeastSquares/Residuals.hh"
 #include "Ravl2/LeastSquares/SparseLM.hh"
 #include "SyntheticBundle.hh"
+#include "SyntheticMesh.hh"
 
 namespace
 {
@@ -238,6 +239,115 @@ TEST_CASE("SparseLM handles blocks of mixed sizes linked in a chain")
   CHECK(solver.groupReport(1).terms == count - 1);
   // It is a linear problem: a few steps get there as the damping falls.
   CHECK(report.accepted <= 6);
+}
+
+TEST_CASE("Mesh offsets eliminated sparsely: a surface, poses, gains and a bias are recovered")
+{
+  Test::MeshSettings settings;
+  LMOptions options;
+  options.maxIterations = 60;
+  options.costTolerance = 1e-12;
+
+  SECTION("Exact data: the truth is found, and it is the answer found without eliminating the offsets")
+  {
+    Test::MeshProblem sparse = Test::makeMeshProblem(settings);
+    Test::MeshProblem plain = sparse;
+    SparseLM solverA;
+    SparseLM solverB;
+    const SolveReport reportA = Test::solveMesh(solverA, sparse, Eliminate::Sparse, options);
+    const SolveReport reportB = Test::solveMesh(solverB, plain, Eliminate::No, options);
+    INFO(toString(reportA));
+    INFO(toString(reportB));
+    CHECK(reportA.converged());
+    CHECK(reportB.converged());
+    // 7 free poses, 8 gain pairs and the bias are kept; the 144 offsets are not.
+    CHECK(solverA.reducedSize() == 7 * 6 + 8 * 2 + 1);
+    CHECK(solverB.reducedSize() == 7 * 6 + 8 * 2 + 1 + 144);
+    CHECK(reportA.initialCost == Approx(reportB.initialCost).epsilon(1e-12));
+    CHECK(reportA.iterations == reportB.iterations);
+    CHECK(Test::meshError(sparse) < 2e-6);
+    CHECK(Test::meshError(plain) < 2e-6);
+    for(size_t i = 0; i < sparse.state.heights.size(); i++)
+      CHECK(sparse.state.heights[i] == Approx(plain.state.heights[i]).margin(1e-7));
+    CHECK(solverA.groupReport(0).terms == sparse.terms.size());
+    CHECK(solverA.groupReport(3).terms == 100);
+    CHECK(solverA.timings().interior > 0.0);
+  }
+  SECTION("Noisy data: close to the truth, and repeated runs give the same bits")
+  {
+    settings.noise = 0.0002;
+    settings.width = 20;
+    settings.views = 12;
+    Test::MeshProblem first = Test::makeMeshProblem(settings);
+    Test::MeshProblem second = first;
+    SparseLM solverA;
+    SparseLM solverB;
+    const SolveReport report = Test::solveMesh(solverA, first, Eliminate::Sparse, options);
+    Test::solveMesh(solverB, second, Eliminate::Sparse, options);
+    INFO(toString(report));
+    CHECK(report.converged());
+    CHECK(Test::meshError(first) < 0.002);
+    CHECK(std::memcmp(first.state.heights.data(), second.state.heights.data(), first.state.heights.size() * sizeof(double)) == 0);
+    CHECK(first.state.depthBias == second.state.depthBias);
+  }
+  SECTION("Offsets alone, with every other block held")
+  {
+    Test::MeshProblem problem = Test::makeMeshProblem(settings);
+    problem.state.poses = problem.truth.poses;
+    problem.state.gains = problem.truth.gains;
+    problem.state.depthBias = problem.truth.depthBias;
+    SparseLM solver;
+    solver.setGroupCount(1);
+    std::vector<SparseLM::Block> ids;
+    for(auto &h : problem.state.heights)
+      ids.push_back(solver.addBlock(h, Eliminate::Sparse));
+    const Matrix<double, 1, 1> one = Matrix<double, 1, 1>::Identity();
+    const Matrix<double, 1, 1> minusOne = -one;
+    const size_t W = problem.width;
+    const SolveReport report = solver.solve(options, [&](auto &acc) {
+      for(size_t v = 0; v < ids.size(); v++)
+        acc.add(0, problem.state.heights[v] - problem.truth.heights[v], 0.001, acc.block(ids[v], one));
+      for(size_t v = 0; v + W < ids.size(); v++)
+        acc.add(0, problem.state.heights[v + W] - problem.state.heights[v] - (problem.truth.heights[v + W] - problem.truth.heights[v]), 0.001,
+                acc.block(ids[v + W], one), acc.block(ids[v], minusOne));
+    });
+    INFO(toString(report));
+    CHECK(report.converged());
+    CHECK(solver.reducedSize() == 0);
+    CHECK(Test::meshError(problem) < 1e-9);
+  }
+}
+
+TEST_CASE("SparseLM links a scalar block to a larger block added before it")
+{
+  // Linear: r = a.x + s - c for a vector x and a scalar s. The link's block has one row and three columns.
+  const bool sparse = GENERATE(false, true);
+  const Eliminate scalarKind = GENERATE(Eliminate::No, Eliminate::Sparse);
+  CAPTURE(sparse, static_cast<int>(scalarKind));
+  const Vector<double, 3> xTrue {0.4, -1.2, 2.5};
+  const double sTrue = 0.75;
+  Vector<double, 3> x = Vector<double, 3>::Zero();
+  double s = 0.0;
+  SparseLM solver;
+  if(sparse)
+    solver.setDenseLimits(0, 2.0);
+  const SparseLM::Block xId = solver.addBlock(x);
+  const SparseLM::Block sId = solver.addBlock(s, scalarKind);
+  LMOptions options;
+  options.initialDamping = 1e-9;
+  const Matrix<double, 1, 1> one = Matrix<double, 1, 1>::Identity();
+  const SolveReport report = solver.solve(options, [&](auto &acc) {
+    for(int i = 0; i < 8; i++) {
+      const double t = 0.7 * static_cast<double>(i);
+      const Matrix<double, 1, 3> a {std::cos(t), std::sin(2.0 * t), 1.0 + 0.1 * t * t};
+      acc.add(0, a.dot(x) + s - (a.dot(xTrue) + sTrue), 1.0, acc.block(xId, a), acc.block(sId, one));
+    }
+  });
+  INFO(toString(report));
+  CHECK(report.converged());
+  CHECK(report.iterations <= 3);
+  CHECK((x - xTrue).norm() < 1e-6);
+  CHECK(s == Approx(sTrue).margin(1e-6));
 }
 
 TEST_CASE("SparseLM reports problems it cannot solve")

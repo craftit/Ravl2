@@ -5,6 +5,17 @@
 //! with respect to a step of the unknown, in the conventions of Manifold.hh. Pass a null Jacobian pointer when
 //! it is not wanted. Image points are (row, col), as everywhere in Ravl2.
 //!
+//! @code
+//! // Inside a term function, for a pose T being fitted:
+//! Vector<double, 2> r;
+//! Matrix<double, 2, 6> J;
+//! if(reprojectionResidual(r, acc.wantsJacobian() ? &J : nullptr, camera, T, modelPoint, imagePoint))
+//!   acc.add(0, r, J, sigmaPixels);
+//! @endcode
+//!
+//! A function returns false when the residual doesn't exist (a point behind the camera): skip the term.
+//! When writing a residual of your own, test its Jacobian with checkJacobian() (CheckJacobian.hh).
+//!
 //! These are pure functions and can be called from any thread.
 
 #pragma once

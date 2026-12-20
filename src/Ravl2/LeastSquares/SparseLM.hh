@@ -23,12 +23,29 @@
 //! });
 //! @endcode
 //!
+//! A second kind of eliminated block, Eliminate::Sparse, is for unknowns that are many, linked to a few of each
+//! other, and linked to many of the rest: the offsets of a mesh's vertices, beside the poses that see them.
+//!
+//! @code
+//! for(auto &offset : offsets) offsetIds.push_back(problem.addBlock(offset, Eliminate::Sparse));   // doubles
+//! const SparseLM::Block biasId = problem.addBlock(depthBias);
+//! ...
+//! // In the term function: a depth reading on a triangle depends on a pose, its three offsets and the bias.
+//! acc.add(0, r, sigma, acc.block(poseIds[view], Jpose), acc.block(offsetIds[a], Ja), acc.block(offsetIds[b], Jb),
+//!         acc.block(offsetIds[c], Jc), acc.block(biasId, Jbias));
+//! @endcode
+//!
+//! Complete programs: examples/exBundleAdjust.cc, and test/SyntheticMesh.hh for the mesh case.
+//!
 //! Method. No Jacobian is stored: each term adds straight into the normal equations, which are kept in blocks.
 //! Blocks marked Eliminate::Schur (the points of a bundle adjustment) are removed first: a term may depend on at
 //! most one of them, so their part of the normal matrix is block diagonal and is inverted block by block. What is
 //! left, the reduced system over the other blocks (poses, calibration, linked offsets), is factorised by
 //! Cholesky: densely when it is small or mostly full, sparsely (with its ordering kept while the pattern of
-//! blocks is unchanged) when it is large and mostly empty. The sparse factorisation is Eigen's SimplicialLLT,
+//! blocks is unchanged) when it is large and mostly empty. Blocks marked Eliminate::Sparse are a second kind
+//! of eliminated block, for unknowns that are many, linked sparsely among themselves, and linked densely to the
+//! rest: their own matrix A is factorised sparsely (P A P^T = L L^T), their links C to the kept blocks become
+//! Y = L^-1 P C^T, and Y^T Y is taken off the reduced system. The sparse factorisation is Eigen's SimplicialLLT,
 //! or CHOLMOD's supernodal one if Ravl2 was built with RAVL2_WITH_CHOLMOD (see sparseBackend()): CHOLMOD is
 //! several times faster on systems that are not very empty, so with it everything above the always-dense size
 //! is factorised sparsely. The eliminated blocks are then found by back-substitution. Damping,
@@ -76,7 +93,13 @@ namespace Ravl2
   enum class Eliminate : uint8_t
   {
     No,//!< Kept in the reduced system (poses, calibration, anything linked to several others).
-    Schur//!< Eliminated first. A term may depend on only one such block. At most 3 degrees of freedom.
+    Schur,//!< Eliminated first. A term may depend on only one such block. At most 3 degrees of freedom.
+    //! Eliminated by a sparse factorisation: for many small blocks each linked to a few of the others (the
+    //! offsets of a mesh's vertices, linked to their neighbours) and to the blocks that are kept. A term may
+    //! depend on any number of them, but not on a Schur block as well. The blocks that are kept are then
+    //! stored and factorised densely, so there should be few of them (hundreds to a few thousand unknowns):
+    //! memory is 16 bytes for each kept unknown times each unknown eliminated this way.
+    Sparse
   };
 
   //! Where the time of the last solve went, in seconds.
@@ -84,6 +107,7 @@ namespace Ravl2
     double linearise = 0;//!< Calling the term function for Jacobians and filling the normal equations.
     double cost = 0;//!< Calling the term function for costs only.
     double eliminate = 0;//!< Forming the reduced system.
+    double interior = 0;//!< Part of 'eliminate': the blocks marked Eliminate::Sparse.
     double factorise = 0;//!< Factorising and solving it.
     double total = 0;
   };
@@ -124,7 +148,7 @@ namespace Ravl2
       static_assert(std::is_trivially_destructible_v<StateT>, "Blocks are saved and restored as bytes.");
       constexpr int n = Manifold<StateT>::tangentSize;
       static_assert(n <= 255, "Block too large.");
-      RavlAssertMsg(eliminate == Eliminate::No || n <= 3, "An eliminated block can have at most 3 degrees of freedom.");
+      RavlAssertMsg(eliminate != Eliminate::Schur || n <= 3, "A Schur block can have at most 3 degrees of freedom.");
       BlockInfo info;
       info.state = &x;
       info.retract = [](void *state, const double *delta) {
@@ -134,6 +158,7 @@ namespace Ravl2
       info.size = static_cast<uint8_t>(n);
       info.bytes = static_cast<uint32_t>(sizeof(StateT));
       info.eliminated = eliminate == Eliminate::Schur;
+      info.interior = eliminate == Eliminate::Sparse;
       m_blocks.push_back(info);
       invalidateLayout();
       return Block {static_cast<uint32_t>(m_blocks.size() - 1)};
@@ -268,7 +293,8 @@ namespace Ravl2
       uint32_t slot = 0;//!< Reduced: the slot of its diagonal block.
       uint32_t backup = 0;//!< Where its saved bytes are.
       uint8_t size = 0;
-      bool eliminated = false;
+      bool eliminated = false;//!< Eliminate::Schur
+      bool interior = false;//!< Eliminate::Sparse
       bool fixed = false;
     };
 
@@ -280,6 +306,26 @@ namespace Ravl2
       uint32_t csc = 0;//!< Sparse storage: where its per-column positions start in m_cscStart.
       uint8_t rows = 0;
       uint8_t cols = 0;
+    };
+
+    //! A symmetric matrix kept as blocks, of which only those in use are stored (on and below the diagonal).
+    struct BlockStore {
+      std::vector<Slot> slots;
+      std::vector<double> values;
+      std::vector<uint64_t> keys;
+      std::vector<uint32_t> slotOf;
+      size_t used = 0;
+      bool changed = true;//!< A block has been added since the pattern was last analysed.
+
+      void reset();
+      //! Add the diagonal block of a block of unknowns; returns its slot.
+      uint32_t addDiagonal(uint32_t offset, uint8_t size);
+      //! The values of the block with the given rows and columns (rows after columns), adding it if need be.
+      [[nodiscard]] double *pair(uint32_t rowOffset, uint8_t rows, uint32_t colOffset, uint8_t cols);
+      //! Lay the blocks out as the lower triangle of a compressed sparse matrix of n unknowns.
+      void buildPattern(Eigen::SparseMatrix<double> &matrix, std::vector<uint32_t> &cscStart, size_t n);
+      //! Copy the values into a matrix laid out by buildPattern().
+      void fill(Eigen::SparseMatrix<double> &matrix, const std::vector<uint32_t> &cscStart) const;
     };
 
     struct Sums {
@@ -304,6 +350,8 @@ namespace Ravl2
     void startLinearise();
     void finishLinearise();
     bool eliminateAndSolve(double damping, DampingScale scale);
+    template <typename DampingT>
+    bool eliminateInterior(const DampingT &dampingOf);
     void rebuildSparsePattern();
     void scatterToDense();
     void measureDenseFill();
@@ -346,6 +394,18 @@ namespace Ravl2
       }
       stride = slot.rows;
       return store.data() + slot.values;
+    }
+
+    //! Add a product to a block of RowsN x ColsN stored with the given distance between its columns.
+    //! (A block of one row is a row vector to Eigen, whose Map would ignore the distance between columns.)
+    template <int RowsN, int ColsN, typename ProductT>
+    static void addToBlock(double *values, Eigen::Index stride, const ProductT &product)
+    {
+      if constexpr(RowsN == 1 && ColsN > 1) {
+        Eigen::Map<Matrix<double, 1, ColsN>, 0, Eigen::InnerStride<>>(values, Eigen::InnerStride<>(stride)).noalias() += product;
+      } else {
+        Eigen::Map<Matrix<double, RowsN, ColsN>, 0, StridedT>(values, StridedT(stride)).noalias() += product;
+      }
     }
 
     template <typename JA, typename JB>
@@ -393,6 +453,20 @@ namespace Ravl2
     Eigen::VectorXd m_diag;//!< What multiplies the damping, for each reduced unknown.
     Eigen::VectorXd m_rhs;
     Eigen::VectorXd m_delta;
+
+    // The blocks eliminated by sparse factorisation: their own matrix, and their links to the reduced blocks.
+    size_t m_ni = 0;//!< Unknowns among them.
+    std::vector<uint32_t> m_interiorBlocks;
+    BlockStore m_interior;
+    Eigen::VectorXd m_interiorG;
+    Eigen::VectorXd m_interiorDiag;
+    Eigen::VectorXd m_interiorDelta;
+    Eigen::VectorXd m_interiorWork;
+    Eigen::MatrixXd m_links;//!< C^T: a row for each such unknown, a column for each reduced one.
+    Eigen::MatrixXd m_linksSolved;//!< Y = L^-1 P C^T.
+    Eigen::SparseMatrix<double> m_interiorSparse;
+    std::vector<uint32_t> m_interiorCsc;
+    Eigen::SimplicialLLT<Eigen::SparseMatrix<double>, Eigen::Lower> m_interiorLLT;
 
     // The eliminated blocks.
     std::vector<Matrix3T> m_elimH;
@@ -458,7 +532,7 @@ namespace Ravl2
     //! @param r The residual, a fixed-size vector of M doubles.
     //! @param sigma The standard deviation of the measurement.
     //! @param blocks Each block it depends on with its Jacobian, from block(). A block held fixed is skipped.
-    //!        At most one may be an eliminated block.
+    //!        At most one may be a Schur block, and then none may be an Eliminate::Sparse block.
     template <typename ResidualT, typename... JacobianTs>
     void add(size_t group, const Eigen::MatrixBase<ResidualT> &r, double sigma, const BlockJacobian<JacobianTs> &...blocks)
     {
@@ -527,6 +601,8 @@ namespace Ravl2
       return;
     if(info.eliminated)
       m_elimG[info.offset].template head<na>().noalias() += scale * (Ja.transpose() * r);
+    else if(info.interior)
+      m_interiorG.template segment<na>(info.offset).noalias() += scale * (Ja.transpose() * r);
     else
       m_g.template segment<na>(info.offset).noalias() += scale * (Ja.transpose() * r);
   }
@@ -545,6 +621,30 @@ namespace Ravl2
       m_elimH[ia.offset].template topLeftCorner<na, nb>().noalias() += scale * (Ja.transpose() * Jb);
       if(!same)
         m_elimH[ia.offset].template topLeftCorner<nb, na>().noalias() += scale * (Jb.transpose() * Ja);
+      return;
+    }
+    if(ia.interior && ib.interior) {
+      if(a.index == b.index) {
+        Eigen::Map<Matrix<double, na, nb>> H(m_interior.values.data() + m_interior.slots[ia.slot].values);
+        H.noalias() += scale * (Ja.transpose() * Jb);
+        if constexpr(na == nb) {
+          if(!same)
+            H.noalias() += scale * (Jb.transpose() * Ja);
+        }
+      } else if(ia.offset > ib.offset) {
+        Eigen::Map<Matrix<double, na, nb>>(m_interior.pair(ia.offset, ia.size, ib.offset, ib.size)).noalias() += scale * (Ja.transpose() * Jb);
+      } else {
+        Eigen::Map<Matrix<double, nb, na>>(m_interior.pair(ib.offset, ib.size, ia.offset, ia.size)).noalias() += scale * (Jb.transpose() * Ja);
+      }
+      return;
+    }
+    if(ia.interior || ib.interior) {
+      RavlAssertMsg(!ia.eliminated && !ib.eliminated, "A term may not depend on both a Schur block and an Eliminate::Sparse block.");
+      // A link between an Eliminate::Sparse block (rows) and a reduced one (columns).
+      if(ia.interior)
+        m_links.template block<na, nb>(ia.offset, ib.offset).noalias() += scale * (Ja.transpose() * Jb);
+      else
+        m_links.template block<nb, na>(ib.offset, ia.offset).noalias() += scale * (Jb.transpose() * Ja);
       return;
     }
     if(ia.eliminated != ib.eliminated) {
@@ -579,10 +679,10 @@ namespace Ravl2
       }
     } else if(ia.offset > ib.offset) {
       double *values = pairValues(m_base, ia, ib, stride);
-      Eigen::Map<Matrix<double, na, nb>, 0, StridedT>(values, StridedT(stride)).noalias() += scale * (Ja.transpose() * Jb);
+      addToBlock<na, nb>(values, stride, scale * (Ja.transpose() * Jb));
     } else {
       double *values = pairValues(m_base, ib, ia, stride);
-      Eigen::Map<Matrix<double, nb, na>, 0, StridedT>(values, StridedT(stride)).noalias() += scale * (Jb.transpose() * Ja);
+      addToBlock<nb, na>(values, stride, scale * (Jb.transpose() * Ja));
     }
   }
 
@@ -623,7 +723,7 @@ namespace Ravl2
       report.reason = StopReason::NotFinite;
       return finish();
     }
-    if(m_current.terms == 0 || (m_n == 0 && m_elimCount == 0)) {
+    if(m_current.terms == 0 || (m_n == 0 && m_elimCount == 0 && m_ni == 0)) {
       report.reason = StopReason::NoTerms;
       return finish();
     }

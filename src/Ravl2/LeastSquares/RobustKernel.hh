@@ -1,5 +1,16 @@
 //! @file
 //! @brief Robust kernels: how much a term with a large error counts in a least-squares fit.
+//!
+//! A kernel belongs to a group of terms of a solver, and can be changed between solves:
+//!
+//! @code
+//! ws.group(0).kernel = RobustKernel::huber(2.0);    // errors beyond 2 count linearly, not squared
+//! ws.group(1).kernel = RobustKernel::tukey(4.0);    // errors beyond 4 are ignored altogether
+//! @endcode
+//!
+//! The scale is in the units of the error the kernel sees: standard deviations if a sigma is given with each
+//! term (the residual is divided by it), else the residual's own units. When the noise isn't known,
+//! robustScale() estimates it from the residuals of a first fit.
 
 #pragma once
 

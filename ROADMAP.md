@@ -28,8 +28,10 @@ in `src/Ravl2/LeastSquares/ReadMe.md`.
   factorisation), timed against Ceres 2.2 on synthetic bundle adjustments: faster than Ceres at 15 and 50 poses,
   level with its dense solver at 600 and, with the optional CHOLMOD backend (`RAVL2_WITH_CHOLMOD`, GPL), close to
   its sparse one. So the large solver stays native and Ceres is not used.
-- **Stage 3:** marginal covariances, reuse across a sliding window, blocks of run-time size, and a full-size test
-  with mesh vertex offsets (which needs CHOLMOD, or a block Cholesky of our own to stay free of the GPL).
+- **Mesh offsets, done:** `Eliminate::Sparse` eliminates a mesh's vertex offsets by sparse factorisation onto a
+  small dense system of poses and global values, the pattern EnkiVision measured on its turntable meshes. About
+  2 s an iteration at 20,000 vertices and 110 views, on Eigen alone (no CHOLMOD, no GPL).
+- **Stage 3:** marginal covariances, reuse across a sliding window, blocks of run-time size.
 - EnkiVision's photometric and outline terms on `SparseLM`, tested on its synthetic scenes
   (`Reconstruction/SyntheticScenes`).
 - Fundamental matrix fitting on stage 1 (new type; RAVL's `FundamentalMatrix2d` as a reference for what it should

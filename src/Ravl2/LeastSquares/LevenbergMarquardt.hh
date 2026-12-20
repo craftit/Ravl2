@@ -17,6 +17,9 @@
 //! });
 //! @endcode
 //!
+//! A complete program: examples/exFitPose.cc (a robust pose fit and its covariance, several unknowns as a tuple,
+//! and an unknown of the caller's own type).
+//!
 //! Method: the cost is half the sum over terms of weight * rho(e^2), where e is the residual divided by its
 //! measurement noise and rho is the group's robust kernel. Each iteration solves the normal equations
 //! (H + lambda * D) delta = -g, with H = sum w J^T J and g = sum w J^T r, w being the kernel's weight

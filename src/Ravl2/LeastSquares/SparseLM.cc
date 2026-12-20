@@ -20,6 +20,8 @@ namespace Ravl2
   {
     m_reducedBlocks.clear();
     m_elimBlocks.clear();
+    m_interiorBlocks.clear();
+    size_t interior = 0;
     size_t n = 0;
     size_t backup = 0;
     for(size_t i = 0; i < m_blocks.size(); i++) {
@@ -31,6 +33,10 @@ namespace Ravl2
       if(info.eliminated) {
         info.offset = static_cast<uint32_t>(m_elimBlocks.size());
         m_elimBlocks.push_back(static_cast<uint32_t>(i));
+      } else if(info.interior) {
+        info.offset = static_cast<uint32_t>(interior);
+        interior += info.size;
+        m_interiorBlocks.push_back(static_cast<uint32_t>(i));
       } else {
         info.offset = static_cast<uint32_t>(n);
         n += info.size;
@@ -39,8 +45,10 @@ namespace Ravl2
     }
     m_n = n;
     m_elimCount = m_elimBlocks.size();
+    m_ni = interior;
     // A fill limit above 1 can never be met: don't start dense just to measure it.
-    m_dense = n <= m_denseLimit || (n <= m_denseMost && !m_preferSparse && m_denseFill <= 1.0);
+    // Eliminating Eliminate::Sparse blocks fills the reduced system, so with them it is always dense.
+    m_dense = n <= m_denseLimit || (n <= m_denseMost && !m_preferSparse && m_denseFill <= 1.0) || interior > 0;
     m_factorDense = false;
     if(!m_fillMeasured)
       m_fill = 1.0;
@@ -80,6 +88,19 @@ namespace Ravl2
     m_elimDiag.assign(m_elimCount, Vector3T::Zero());
     m_elimDelta.assign(m_elimCount, Vector3T::Zero());
     m_edgeStart.assign(m_elimCount + 1, 0);
+
+    m_interior.reset();
+    for(const uint32_t blockIndex : m_interiorBlocks) {
+      BlockInfo &info = m_blocks[blockIndex];
+      info.slot = m_interior.addDiagonal(info.offset, info.size);
+    }
+    const auto ni = static_cast<Eigen::Index>(m_ni);
+    m_interiorG.setZero(ni);
+    m_interiorDiag.setZero(ni);
+    m_interiorDelta.setZero(ni);
+    m_interiorWork.setZero(ni);
+    m_links.setZero(ni, m_ni > 0 ? size : 0);
+    m_linksSolved.resize(ni, m_ni > 0 ? size : 0);
     m_layoutValid = true;
   }
 
@@ -154,6 +175,11 @@ namespace Ravl2
     std::fill(m_elimG.begin(), m_elimG.end(), Vector3T::Zero());
     m_edges.clear();
     m_edgeValues.clear();
+    if(m_ni > 0) {
+      std::fill(m_interior.values.begin(), m_interior.values.end(), 0.0);
+      m_interiorG.setZero();
+      m_links.setZero();
+    }
   }
 
   void SparseLM::finishLinearise()
@@ -165,6 +191,12 @@ namespace Ravl2
       const double *values = slotValues(m_base, m_slots[info.slot], stride);
       for(Eigen::Index k = 0; k < info.size; k++)
         m_diag[info.offset + k] = values[k * stride + k];
+    }
+    for(const uint32_t blockIndex : m_interiorBlocks) {
+      const BlockInfo &info = m_blocks[blockIndex];
+      const double *values = m_interior.values.data() + m_interior.slots[info.slot].values;
+      for(size_t k = 0; k < info.size; k++)
+        m_interiorDiag[static_cast<Eigen::Index>(info.offset + k)] = values[k * info.size + k];
     }
     for(size_t e = 0; e < m_elimCount; e++) {
       const int size = m_blocks[m_elimBlocks[e]].size;
@@ -200,6 +232,8 @@ namespace Ravl2
     double largest = m_n > 0 ? m_diag.maxCoeff() : 0.0;
     for(size_t e = 0; e < m_elimCount; e++)
       largest = std::max(largest, m_elimDiag[e].maxCoeff());
+    if(m_ni > 0)
+      largest = std::max(largest, m_interiorDiag.maxCoeff());
     const double floor = std::max(largest * 1e-9, 1e-300);
     auto dampingOf = [&](double diagonal) {
       return scale == DampingScale::Diagonal ? damping * std::max(diagonal, floor) : damping;
@@ -283,7 +317,16 @@ namespace Ravl2
         }
       }
     }
-    if(m_dense && m_n > m_denseLimit && !m_fillMeasured) {
+    if(m_ni > 0) {
+      const ClockT::time_point from = ClockT::now();
+      const bool ok = eliminateInterior(dampingOf);
+      m_timings.interior += std::chrono::duration<double>(ClockT::now() - from).count();
+      if(!ok) {
+        m_timings.eliminate += std::chrono::duration<double>(ClockT::now() - started).count();
+        return false;
+      }
+    }
+    if(m_dense && m_ni == 0 && m_n > m_denseLimit && !m_fillMeasured) {
       measureDenseFill();
       if(m_fill < m_denseFill) {
         m_preferSparse = true;
@@ -333,6 +376,18 @@ namespace Ravl2
       for(Eigen::Index k = 0; k < n; k++)
         predicted += 0.5 * dampingOf(m_diag[k]) * m_delta[k] * m_delta[k];
     }
+    if(m_ni > 0) {
+      // delta = A^-1 (-g - C^T delta_reduced)
+      m_interiorWork = -m_interiorG;
+      if(m_n > 0)
+        m_interiorWork.noalias() -= m_links * m_delta;
+      m_interiorDelta = m_interiorLLT.solve(m_interiorWork);
+      if(!m_interiorDelta.allFinite())
+        return false;
+      predicted -= 0.5 * m_interiorG.dot(m_interiorDelta);
+      for(Eigen::Index k = 0; k < m_interiorDelta.size(); k++)
+        predicted += 0.5 * dampingOf(m_interiorDiag[k]) * m_interiorDelta[k] * m_interiorDelta[k];
+    }
     for(size_t e = 0; e < m_elimCount; e++) {
       const int de = m_blocks[m_elimBlocks[e]].size;
       Vector3T v = -m_elimG[e];
@@ -358,6 +413,167 @@ namespace Ravl2
     m_predicted = predicted;
     m_timings.factorise += std::chrono::duration<double>(ClockT::now() - eliminated).count();
     return true;
+  }
+
+  template <typename DampingT>
+  bool SparseLM::eliminateInterior(const DampingT &dampingOf)
+  {
+    if(m_interior.changed) {
+      m_interior.buildPattern(m_interiorSparse, m_interiorCsc, m_ni);
+      m_interiorLLT.analyzePattern(m_interiorSparse);
+    }
+    m_interior.fill(m_interiorSparse, m_interiorCsc);
+    // The diagonal entry is the first of each column of a diagonal block.
+    double *values = m_interiorSparse.valuePtr();
+    for(const uint32_t blockIndex : m_interiorBlocks) {
+      const BlockInfo &info = m_blocks[blockIndex];
+      const Slot &slot = m_interior.slots[info.slot];
+      for(uint32_t k = 0; k < info.size; k++)
+        values[m_interiorCsc[slot.csc + k]] += dampingOf(m_interiorDiag[static_cast<Eigen::Index>(info.offset + k)]);
+    }
+    m_interiorLLT.factorize(m_interiorSparse);
+    if(m_interiorLLT.info() != Eigen::Success)
+      return false;
+    if(m_n == 0)
+      return true;
+    // Y = L^-1 P C^T; the reduced system loses Y^T Y and its right-hand side gains Y^T L^-1 P g.
+    m_linksSolved.noalias() = m_interiorLLT.permutationP() * m_links;
+    m_interiorLLT.matrixL().solveInPlace(m_linksSolved);
+    m_interiorWork.noalias() = m_interiorLLT.permutationP() * m_interiorG;
+    m_interiorLLT.matrixL().solveInPlace(m_interiorWork);
+    const auto n = static_cast<Eigen::Index>(m_n);
+    Eigen::Map<Eigen::MatrixXd> S(m_reduced.data(), n, n);
+    S.selfadjointView<Eigen::Lower>().rankUpdate(m_linksSolved.transpose(), -1.0);
+    m_rhs.noalias() += m_linksSolved.transpose() * m_interiorWork;
+    return true;
+  }
+
+  void SparseLM::BlockStore::reset()
+  {
+    slots.clear();
+    values.clear();
+    keys.assign(1024, 0);
+    slotOf.assign(1024, 0);
+    used = 0;
+    changed = true;
+  }
+
+  uint32_t SparseLM::BlockStore::addDiagonal(uint32_t offset, uint8_t size)
+  {
+    Slot slot;
+    slot.row = offset;
+    slot.col = offset;
+    slot.rows = size;
+    slot.cols = size;
+    slot.values = static_cast<uint32_t>(values.size());
+    values.resize(values.size() + static_cast<size_t>(size) * size, 0.0);
+    slots.push_back(slot);
+    changed = true;
+    return static_cast<uint32_t>(slots.size() - 1);
+  }
+
+  double *SparseLM::BlockStore::pair(uint32_t rowOffset, uint8_t rows, uint32_t colOffset, uint8_t cols)
+  {
+    const uint64_t key = ((static_cast<uint64_t>(rowOffset) + 1) << 32) | colOffset;
+    size_t mask = keys.size() - 1;
+    for(size_t at = mix(key) & mask;; at = (at + 1) & mask) {
+      if(keys[at] == key)
+        return values.data() + slots[slotOf[at]].values;
+      if(keys[at] == 0)
+        break;
+    }
+    if((used + 1) * 2 > keys.size()) {
+      std::vector<uint64_t> newKeys(keys.size() * 2, 0);
+      std::vector<uint32_t> newSlots(newKeys.size(), 0);
+      mask = newKeys.size() - 1;
+      for(size_t i = 0; i < keys.size(); i++) {
+        if(keys[i] == 0)
+          continue;
+        size_t at = mix(keys[i]) & mask;
+        while(newKeys[at] != 0)
+          at = (at + 1) & mask;
+        newKeys[at] = keys[i];
+        newSlots[at] = slotOf[i];
+      }
+      keys.swap(newKeys);
+      slotOf.swap(newSlots);
+    }
+    Slot slot;
+    slot.row = rowOffset;
+    slot.col = colOffset;
+    slot.rows = rows;
+    slot.cols = cols;
+    slot.values = static_cast<uint32_t>(values.size());
+    values.resize(values.size() + static_cast<size_t>(rows) * cols, 0.0);
+    size_t at = mix(key) & mask;
+    while(keys[at] != 0)
+      at = (at + 1) & mask;
+    keys[at] = key;
+    slotOf[at] = static_cast<uint32_t>(slots.size());
+    slots.push_back(slot);
+    used++;
+    changed = true;
+    return values.data() + slot.values;
+  }
+
+  void SparseLM::BlockStore::buildPattern(Eigen::SparseMatrix<double> &matrix, std::vector<uint32_t> &cscStart, size_t unknowns)
+  {
+    using StorageIndexT = Eigen::SparseMatrix<double>::StorageIndex;
+    std::vector<uint32_t> order(slots.size());
+    std::iota(order.begin(), order.end(), 0u);
+    std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+      const Slot &sa = slots[a];
+      const Slot &sb = slots[b];
+      return sa.col != sb.col ? sa.col < sb.col : sa.row < sb.row;
+    });
+    size_t columns = 0;
+    size_t nonZeros = 0;
+    for(Slot &slot : slots) {
+      slot.csc = static_cast<uint32_t>(columns);
+      columns += slot.cols;
+      const size_t count = static_cast<size_t>(slot.rows) * slot.cols;
+      nonZeros += slot.row == slot.col ? (count + slot.rows) / 2 : count;
+    }
+    cscStart.resize(columns);
+    const auto n = static_cast<Eigen::Index>(unknowns);
+    matrix.resize(n, n);
+    matrix.resizeNonZeros(static_cast<Eigen::Index>(nonZeros));
+    auto *outer = matrix.outerIndexPtr();
+    auto *inner = matrix.innerIndexPtr();
+    uint32_t at = 0;
+    for(size_t i = 0; i < order.size();) {
+      size_t end = i;
+      while(end < order.size() && slots[order[end]].col == slots[order[i]].col)
+        end++;
+      const Slot &head = slots[order[i]];
+      for(uint32_t c = 0; c < head.cols; c++) {
+        outer[head.col + c] = static_cast<StorageIndexT>(at);
+        for(size_t k = i; k < end; k++) {
+          const Slot &slot = slots[order[k]];
+          cscStart[slot.csc + c] = at;
+          const uint32_t firstRow = slot.row == slot.col ? c : 0;
+          for(uint32_t r = firstRow; r < slot.rows; r++)
+            inner[at++] = static_cast<StorageIndexT>(slot.row + r);
+        }
+      }
+      i = end;
+    }
+    outer[n] = static_cast<StorageIndexT>(at);
+    std::fill(matrix.valuePtr(), matrix.valuePtr() + nonZeros, 0.0);
+    changed = false;
+  }
+
+  void SparseLM::BlockStore::fill(Eigen::SparseMatrix<double> &matrix, const std::vector<uint32_t> &cscStart) const
+  {
+    double *out = matrix.valuePtr();
+    for(const Slot &slot : slots) {
+      const bool diagonal = slot.row == slot.col;
+      for(uint32_t c = 0; c < slot.cols; c++) {
+        const uint32_t firstRow = diagonal ? c : 0;
+        std::memcpy(out + cscStart[slot.csc + c], values.data() + slot.values + static_cast<size_t>(c) * slot.rows + firstRow,
+                    (slot.rows - firstRow) * sizeof(double));
+      }
+    }
   }
 
   void SparseLM::rebuildSparsePattern()
@@ -484,6 +700,10 @@ namespace Ravl2
       const BlockInfo &info = m_blocks[m_elimBlocks[e]];
       info.retract(info.state, m_elimDelta[e].data());
     }
+    for(const uint32_t blockIndex : m_interiorBlocks) {
+      const BlockInfo &info = m_blocks[blockIndex];
+      info.retract(info.state, m_interiorDelta.data() + info.offset);
+    }
   }
 
   double SparseLM::gradientMax() const
@@ -491,6 +711,8 @@ namespace Ravl2
     double largest = m_n > 0 ? m_g.lpNorm<Eigen::Infinity>() : 0.0;
     for(const Vector3T &g : m_elimG)
       largest = std::max(largest, g.lpNorm<Eigen::Infinity>());
+    if(m_ni > 0)
+      largest = std::max(largest, m_interiorG.lpNorm<Eigen::Infinity>());
     return largest;
   }
 
@@ -499,6 +721,8 @@ namespace Ravl2
     double sum = m_n > 0 ? m_delta.squaredNorm() : 0.0;
     for(const Vector3T &delta : m_elimDelta)
       sum += delta.squaredNorm();
+    if(m_ni > 0)
+      sum += m_interiorDelta.squaredNorm();
     return std::sqrt(sum);
   }
 
