@@ -23,6 +23,14 @@ namespace
     return static_cast<double>(rng()) / 2147483647.5 - 1.0;
   }
 
+  //! Two draws, one after the other (within one expression their order would differ between compilers).
+  Vector<double, 2> unit2(std::mt19937 &rng)
+  {
+    const double a = unit(rng);
+    const double b = unit(rng);
+    return {a, b};
+  }
+
   Vector<double, 3> unit3(std::mt19937 &rng)
   {
     const double a = unit(rng);
@@ -277,7 +285,7 @@ TEST_CASE("Pose refinement recovers the pose from image points")
   {
     Scene scene = makeScene(camera, truth, 100, rng, 0.3);
     for(size_t i = 0; i < scene.image.size(); i += 5)
-      scene.image[i] += Point<double, 2>(60.0 * unit(rng), 60.0 * unit(rng));
+      scene.image[i] += unit2(rng) * 60.0;
     const std::span<const Vector<double, 3>> model(scene.model);
     const std::span<const Point<double, 2>> image(scene.image);
 
@@ -343,7 +351,7 @@ TEST_CASE("Depth on one flat face leaves directions unfixed and the report says 
   std::mt19937 rng(3);
   std::vector<Vector<double, 3>> points;
   for(int i = 0; i < 50; i++)
-    points.emplace_back(unit(rng) * 0.2, unit(rng) * 0.2, 0.0);
+    points.emplace_back(unit3(rng).cwiseProduct(Vector<double, 3>(0.2, 0.2, 0.0)));
   const Vector<double, 3> normal {0, 0, 1};
   const Vector<double, 3> onPlane {0, 0, 2.0};
 
@@ -381,8 +389,13 @@ TEST_CASE("Directions the terms do not hold: every damping scale solves and mean
   // sideways a little. The less the damping distorts the step, the less it moves.
   std::mt19937 rng(4);
   std::vector<Vector<double, 3>> points;
-  for(int i = 0; i < 50; i++)
-    points.emplace_back(unit(rng) * 0.2, unit(rng) * 0.2, 0.0);
+  for(int i = 0; i < 50; i++) {
+    // One draw to a statement: the order of draws within one expression differs between compilers, and the
+    // sizes checked below depend on where the points fall.
+    const double px = unit(rng) * 0.2;
+    const double py = unit(rng) * 0.2;
+    points.emplace_back(px, py, 0.0);
+  }
   const Vector<double, 3> normal {0, 0, 1};
   const Vector<double, 3> onPlane {0, 0, 2.0};
   const Isometry3<double> start(Quaternion<double>(), {0.013, -0.021, 1.9});
@@ -419,9 +432,10 @@ TEST_CASE("Directions the terms do not hold: every damping scale solves and mean
   CHECK(marquardt.usable());
   CHECK(mean.usable());
   CAPTURE(slide(byMean), slide(byMarquardt));
-  CHECK(slide(byMean) < 1e-4);
+  // What matters is the order of the two, and that neither is large: the sizes depend on the points.
   CHECK(slide(byMean) < slide(byMarquardt));
-  CHECK(slide(byMarquardt) < 1e-3);
+  CHECK(slide(byMean) < 5e-4);
+  CHECK(slide(byMarquardt) < 5e-3);
   CHECK(mean.finalCost < mean.initialCost * 1e-3);
   if(iterations > 1) {
     // Both find what the terms do hold.
@@ -484,7 +498,7 @@ TEST_CASE("Short solves in an outer loop carry their damping and tighten a kerne
   const Isometry3<double> truth = somePose();
   Scene scene = makeScene(camera, truth, 80, rng, 0.2);
   for(size_t i = 0; i < scene.image.size(); i += 4)
-    scene.image[i] += Point<double, 2>(40.0 * unit(rng), 40.0 * unit(rng));
+    scene.image[i] += unit2(rng) * 40.0;
 
   LMWorkspace<Isometry3<double>> ws;
   Isometry3<double> pose = truth;

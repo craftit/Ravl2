@@ -49,6 +49,23 @@ namespace Ravl2::Test
     return static_cast<double>(rng()) / 2147483647.5 - 1.0;
   }
 
+  //! Two and three draws, taken one after the other: within one expression their order would differ between
+  //! compilers, and the problem with it.
+  inline Vector<double, 2> bundleUnit2(std::mt19937 &rng)
+  {
+    const double a = bundleUnit(rng);
+    const double b = bundleUnit(rng);
+    return {a, b};
+  }
+
+  inline Vector<double, 3> bundleUnit3(std::mt19937 &rng)
+  {
+    const double a = bundleUnit(rng);
+    const double b = bundleUnit(rng);
+    const double c = bundleUnit(rng);
+    return {a, b, c};
+  }
+
   //! @brief Make a problem. Each point is seen in a run of 3 to 30 neighbouring views of one orbit, and half of
   //! them in a run of a second orbit as well, so the orbits are tied together.
   inline BundleProblem makeBundleProblem(const BundleSettings &settings)
@@ -70,7 +87,7 @@ namespace Ravl2::Test
     for(size_t p = 0; p < settings.points; p++) {
       Vector<double, 3> X;
       do {
-        X = Vector<double, 3>(bundleUnit(rng), bundleUnit(rng), bundleUnit(rng));
+        X = bundleUnit3(rng);
       } while(X.squaredNorm() > 1.0 || X.squaredNorm() < 0.01);
       problem.truePoints.push_back(X * 0.2);
     }
@@ -95,9 +112,9 @@ namespace Ravl2::Test
           Point<double, 2> z;
           if(!problem.camera.projectCheck(z, problem.truePoses[view].transform(problem.truePoints[p])))
             continue;
-          z += Point<double, 2>(bundleUnit(rng), bundleUnit(rng)) * settings.pixelNoise;
+          z += bundleUnit2(rng) * settings.pixelNoise;
           if(static_cast<double>(rng() % 100000) < settings.outlierShare * 100000.0)
-            z += Point<double, 2>(bundleUnit(rng), bundleUnit(rng)) * settings.outlierPixels;
+            z += bundleUnit2(rng) * settings.outlierPixels;
           problem.observations.push_back({static_cast<uint32_t>(view), static_cast<uint32_t>(p), z});
         }
       }
@@ -106,13 +123,13 @@ namespace Ravl2::Test
 
     problem.poses = problem.truePoses;
     for(auto &pose : problem.poses) {
-      const Vector<double, 3> w = Vector<double, 3>(bundleUnit(rng), bundleUnit(rng), bundleUnit(rng)) * settings.poseError;
-      const Vector<double, 3> t = Vector<double, 3>(bundleUnit(rng), bundleUnit(rng), bundleUnit(rng)) * (settings.poseError * 0.1);
+      const Vector<double, 3> w = bundleUnit3(rng) * settings.poseError;
+      const Vector<double, 3> t = bundleUnit3(rng) * (settings.poseError * 0.1);
       pose = Isometry3<double>(Quaternion<double>::fromRotationVector(w) * pose.rotation(), pose.translation() + t);
     }
     problem.points = problem.truePoints;
     for(auto &point : problem.points)
-      point += Vector<double, 3>(bundleUnit(rng), bundleUnit(rng), bundleUnit(rng)) * settings.pointError;
+      point += bundleUnit3(rng) * settings.pointError;
     return problem;
   }
 

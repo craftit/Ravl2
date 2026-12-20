@@ -60,6 +60,23 @@ namespace Ravl2::Test
     return static_cast<double>(rng()) / 2147483647.5 - 1.0;
   }
 
+  //! Two and three draws, taken one after the other: within one expression their order would differ between
+  //! compilers, and the problem with it.
+  inline Vector<double, 2> meshUnit2(std::mt19937 &rng)
+  {
+    const double a = meshUnit(rng);
+    const double b = meshUnit(rng);
+    return {a, b};
+  }
+
+  inline Vector<double, 3> meshUnit3(std::mt19937 &rng)
+  {
+    const double a = meshUnit(rng);
+    const double b = meshUnit(rng);
+    const double c = meshUnit(rng);
+    return {a, b, c};
+  }
+
   //! Each view sees the triangles on its side of a line through the middle, so each vertex is seen by about half
   //! the views; each triangle seen gives a depth, a position and a photometric measurement.
   inline MeshProblem makeMeshProblem(const MeshSettings &settings)
@@ -89,7 +106,8 @@ namespace Ravl2::Test
       const double turn = 2.0 * pi * static_cast<double>(p) / static_cast<double>(settings.views);
       const auto tilt = Quaternion<double>::fromRotationVector({0.5 * std::cos(turn), 0.5 * std::sin(turn), 0.3 * std::sin(2.0 * turn)});
       problem.truth.poses.emplace_back(tilt, Vector<double, 3>(0.0, 0.0, 0.5));
-      problem.truth.gains.emplace_back(1.0 + 0.1 * meshUnit(rng), 0.02 * meshUnit(rng));
+      const Vector<double, 2> gainDraw = meshUnit2(rng);
+      problem.truth.gains.emplace_back(1.0 + 0.1 * gainDraw[0], 0.02 * gainDraw[1]);
     }
     problem.truth.depthBias = 0.003;
 
@@ -118,7 +136,7 @@ namespace Ravl2::Test
             const Vector<double, 3> x = T.transform(X);
             term.depth = x[2] + problem.truth.depthBias + settings.noise * meshUnit(rng);
             const Vector<double, 2> &gain = problem.truth.gains[p];
-            term.position = Vector<double, 2>(x[0] + settings.noise * meshUnit(rng), x[1] + settings.noise * meshUnit(rng));
+            term.position = x.head<2>() + settings.noise * meshUnit2(rng);
             term.photo = gain[0] * meshTexture(x) + gain[1] + 10.0 * settings.noise * meshUnit(rng);
             problem.terms.push_back(term);
           }
@@ -129,8 +147,8 @@ namespace Ravl2::Test
     problem.state.heights.assign(W * W, 0.0);
     problem.state.poses = problem.truth.poses;
     for(size_t p = 1; p < settings.views; p++) {
-      const Vector<double, 3> w = Vector<double, 3>(meshUnit(rng), meshUnit(rng), meshUnit(rng)) * 0.01;
-      const Vector<double, 3> t = Vector<double, 3>(meshUnit(rng), meshUnit(rng), meshUnit(rng)) * 0.002;
+      const Vector<double, 3> w = meshUnit3(rng) * 0.01;
+      const Vector<double, 3> t = meshUnit3(rng) * 0.002;
       problem.state.poses[p] = Isometry3<double>(Quaternion<double>::fromRotationVector(w) * problem.truth.poses[p].rotation(),
                                                  problem.truth.poses[p].translation() + t);
     }
