@@ -500,6 +500,17 @@ TEST_CASE("The report's cheap estimates find an open direction that is a mix of 
   CHECK(toString(held).find("weakly") == std::string::npos);
   // A solve that could not run has no estimates, and is not called weak.
   CHECK_FALSE(SolveReport().weaklyConstrained());
+  // The tolerance is for the pivot. A spread diagonal alone is not a flag (real fits have ratios down to 1e-6);
+  // a diagonal entry of nothing is, at any tolerance.
+  SolveReport thin;
+  thin.diagonalRatio = 1.2e-6;
+  thin.weakestPivot = 7e-3;
+  CHECK_FALSE(thin.weaklyConstrained(1e-4));
+  thin.weakestPivot = 1e-13;
+  CHECK(thin.weaklyConstrained(1e-6));
+  thin.weakestPivot = 7e-3;
+  thin.diagonalRatio = 3.6e-12;
+  CHECK(thin.weaklyConstrained());
 }
 
 TEST_CASE("Directions the terms do not hold: every damping scale solves and mean-diagonal damping moves them least")

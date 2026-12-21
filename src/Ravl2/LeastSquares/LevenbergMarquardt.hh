@@ -164,17 +164,22 @@ namespace Ravl2
     //! sparsely.
     double weakestPivot = std::numeric_limits<double>::quiet_NaN();
 
-    //! @brief Is some direction of the unknowns hardly fixed by the terms, by the two cheap estimates?
+    //! @brief Is some direction of the unknowns hardly fixed by the terms, by the cheap estimates?
     //! With the default DampingScale::Diagonal the state can slide along such a direction from solve to solve
     //! while every report looks healthy: use DampingScale::MeanDiagonal, add a prior, or hold the unknown.
-    //! @param tolerance diagonalRatio or weakestPivot below this counts. The default is safe for any unknowns
-    //!        and finds only directions that are open to within rounding. Healthy fits measured: a pose from
-    //!        image points or depth has both figures near 1e-3, so 1e-6 suits a pose; a homography in pixels
-    //!        has 1e-7 and 1e-5, a fundamental matrix 1e-9 and 1e-6, camera calibration 1e-7 and 1e-3.
+    //!
+    //! weakestPivot is the figure tested against the tolerance. diagonalRatio counts only when it is below
+    //! 1e-10, an unknown the terms do not touch: above that it follows the units and the data, and does not
+    //! tell open from healthy (real pose fits to one flat face, which are open, ranged from 0.04 down to 1e-6;
+    //! healthy synthetic ones were near 1e-3), so read it as a hint.
+    //! @param tolerance A weakestPivot below this counts. The default is safe for any unknowns. For a pose
+    //!        1e-6 suits: healthy pose fits measured 3e-3 to 9e-3, and fits to one flat face (open: a slide
+    //!        in the face and a turn about its normal) 0 to 1e-13, on real and synthetic data. Other healthy
+    //!        fits measured: a homography in pixels 1e-5, a fundamental matrix 1e-6, camera calibration 1e-3.
     //!        With SparseLM the pivot does not fall much below the damping (SparseLM::damping()).
     [[nodiscard]] bool weaklyConstrained(double tolerance = 1e-10) const
     {
-      return diagonalRatio < tolerance || weakestPivot < tolerance;
+      return weakestPivot < tolerance || diagonalRatio < 1e-10;
     }
 
     //! Did the solve reach a minimum (as opposed to running out of iterations or time, or failing)?

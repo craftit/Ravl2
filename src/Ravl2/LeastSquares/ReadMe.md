@@ -225,12 +225,23 @@ struct SolveReport {
 
 **Is some direction open?** Two cheap estimates are always in the report, found once at the end of a solve
 from numbers the solver already has (a pass over the diagonal and one small Cholesky factorisation: about
-80 nanoseconds for a pose, measured). `diagonalRatio` finds an unknown the terms hardly depend on; it depends on units.
-`weakestPivot` finds a combination of unknowns that is hardly fixed; it does not depend on units, but is an
-estimate. `weaklyConstrained()` tests both, and `toString(report)` adds "weakly constrained" when it is true.
-Its default tolerance, 1e-10, is safe for any unknowns and finds directions open to within rounding. For a
-pose use `weaklyConstrained(1e-6)`: healthy pose fits have both figures near 1e-3. (Measured on healthy fits:
-a homography in pixels 1e-7 and 1e-5, a fundamental matrix 1e-9 and 1e-6, calibration 1e-7 and 1e-3.) For the
+80 nanoseconds for a pose, measured). `weakestPivot` finds a combination of unknowns that is hardly fixed; it
+does not depend on units, and is the figure to test. `diagonalRatio` finds an unknown the terms do not touch,
+but above rounding level it follows the units and the shape of the data, so it is a hint only.
+`weaklyConstrained(tolerance)` is true when the pivot is below the tolerance (or the diagonal ratio below
+1e-10), and `toString(report)` adds "weakly constrained" when it is true at the default, 1e-10, which is safe
+for any unknowns. For a pose use `weaklyConstrained(1e-6)`. Measured by EnkiVision on pose fits to depth:
+
+| | `weakestPivot` | `diagonalRatio` |
+|---|---|---|
+| Three faces of a cube (healthy) | 7e-3 to 9e-3 | 7e-4 to 1e-3 |
+| One flat face, synthetic (open) | 0 | 0, then 1e-12 and below |
+| One flat face, 542 real fits (open) | 0 to 1e-13 | 1e-6 to 0.04 |
+
+One flat face leaves a slide in its plane and a turn about its normal open, which are mixtures of the
+unknowns: no diagonal entry goes small, and only the pivot shows it. Other healthy fits measured: a homography
+in pixels has a pivot of 1e-5, a fundamental matrix 1e-6, calibration 1e-3. No nearly open case (a second
+face seen at a grazing angle) has been measured. For the
 true smallest eigenvalue and the direction itself, set `reportConditioning`. With `SparseLM` the figures are of
 the kept blocks: the pivot is of the system as last factorised with its damping, so it does not fall much below `damping()`, and
 is not found when that system is factorised sparsely; eliminated blocks are not looked at.
