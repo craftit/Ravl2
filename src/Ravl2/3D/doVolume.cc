@@ -38,7 +38,9 @@
 //! {"K": [[fx, 0, cx], [0, fy, cy], [0, 0, 1]], "tScale": 1.0,
 //!  "views": [{"depth": "depth_0.png", "mask": "mask_0.png", "R": [[...], [...], [...]], "t": [x, y, z]}, ...]}
 //! @endcode
-//! A view may have its own "K". Masks are 8 bit, non-zero inside.
+//! A view may have its own "K". K and R may also be flat, 9 numbers in row order (as BOP's cam_K and cam_R_m2c),
+//! and t a column ([[x], [y], [z]]). R must be a rotation (orthonormal, determinant +1, to 1e-3); a transposed one
+//! (camera to model, or flattened by columns) can't be told apart. Masks are 8 bit, non-zero inside.
 
 #include <cmath>
 #include <cstring>
@@ -86,12 +88,34 @@ namespace
     fs::path mMask;
   };
 
-  Matrix<float, 3, 3> toMatrix3(const nlohmann::json &j)
+  //! The numbers of a JSON value in order, nested arrays flattened: [[a, b], [c]] and [a, b, c] are the same.
+  void flatten(const nlohmann::json &j, std::vector<float> &out)
   {
+    if(j.is_array()) {
+      for(const auto &e : j)
+        flatten(e, out);
+    } else {
+      out.push_back(j.get<float>());
+    }
+  }
+
+  std::vector<float> numbers(const nlohmann::json &j, size_t count, const char *name)
+  {
+    std::vector<float> out;
+    flatten(j, out);
+    if(out.size() != count)
+      throw std::runtime_error(fmt::format("views file: {} has {} numbers, not {}", name, out.size(), count));
+    return out;
+  }
+
+  //! A 3x3 matrix as rows ([[...], [...], [...]]) or flat in row order (9 numbers, as BOP's cam_K and cam_R_m2c).
+  Matrix<float, 3, 3> toMatrix3(const nlohmann::json &j, const char *name)
+  {
+    const auto n = numbers(j, 9, name);
     Matrix<float, 3, 3> m;
     for(int r = 0; r < 3; r++)
       for(int c = 0; c < 3; c++)
-        m(r, c) = j.at(size_t(r)).at(size_t(c)).get<float>();
+        m(r, c) = n[size_t(r * 3 + c)];
     return m;
   }
 
@@ -105,11 +129,16 @@ namespace
     const float tScale = j.value("tScale", 1.0f);
     std::vector<View> views;
     for(const auto &v : j.at("views")) {
-      const Matrix<float, 3, 3> K = toMatrix3(v.contains("K") ? v["K"] : j.at("K"));
-      const Matrix<float, 3, 3> R = toMatrix3(v.at("R"));
-      Vector<float, 3> t;
-      for(int i = 0; i < 3; i++)
-        t[i] = v.at("t").at(size_t(i)).get<float>() * tScale;
+      const auto viewName = fmt::format("view {}{}", views.size(), v.contains("depth") ? " (" + v["depth"].get<std::string>() + ")" : std::string());
+      const Matrix<float, 3, 3> K = toMatrix3(v.contains("K") ? v["K"] : j.at("K"), "K");
+      const Matrix<float, 3, 3> R = toMatrix3(v.at("R"), "R");
+      // A rotation: orthonormal rows, determinant +1. (A transposed rotation passes: it is one too.)
+      const float orthoError = (R * R.transpose() - Matrix<float, 3, 3>::Identity()).cwiseAbs().maxCoeff();
+      const float det = R.determinant();
+      if(!(orthoError < 1e-3f) || !(std::abs(det - 1.0f) < 1e-3f))
+        throw std::runtime_error(fmt::format("views file: {}: R isn't a rotation (R R^T differs from I by {}, determinant {})", viewName, orthoError, det));
+      const auto tn = numbers(v.at("t"), 3, "t");
+      const Vector<float, 3> t = toVector<float>(tn[0], tn[1], tn[2]) * tScale;
       View view;
       if(v.contains("depth"))
         view.mDepth = dir / v["depth"].get<std::string>();
