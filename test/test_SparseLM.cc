@@ -1,4 +1,5 @@
 #include <cstring>
+#include <numbers>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -605,6 +606,105 @@ TEST_CASE("SparseLM blocks can be removed and added between solves, as a window 
   CHECK(highestHandle <= window);
   // A removed block's estimate is left as it was.
   CHECK((estimate[0] - truth[0]).norm() < 1e-6);
+}
+
+TEST_CASE("SparseLM closes a loop of poses from relative poses, by sigmas or an information matrix alike")
+{
+  // Twelve poses round a circle, each measured relative to the one before, and the last relative to the first.
+  // The start has drifted; the loop closure spreads the error round.
+  const size_t n = 12;
+  std::vector<Isometry3<double>> truth;
+  for(size_t i = 0; i < n; i++) {
+    const double turn = 2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(n);
+    truth.emplace_back(Quaternion<double>::fromRotationVector({0.1 * std::sin(turn), turn, 0.05}), Vector<double, 3>(std::sin(turn), 0.1 * std::cos(2 * turn), 2.0 - std::cos(turn)));
+  }
+  std::mt19937 rng(8);
+  struct Link {
+    size_t a = 0;
+    size_t b = 0;
+    Isometry3<double> measured;
+  };
+  std::vector<Link> links;
+  Vector<double, 6> sigmas;
+  sigmas << 0.002, 0.002, 0.002, 0.001, 0.001, 0.001;// radians, metres
+  for(size_t i = 0; i < n; i++) {
+    const size_t b = (i + 1) % n;
+    Isometry3<double> measured = truth[b] * truth[i].inverse();
+    Vector<double, 6> noise;
+    for(int k = 0; k < 6; k++)
+      noise[k] = Test::bundleUnit(rng) * sigmas[k];
+    retract(measured, noise);
+    links.push_back({i, b, measured});
+  }
+  // Start by chaining the measurements with a drift added at each step.
+  std::vector<Isometry3<double>> start {truth[0]};
+  for(size_t i = 0; i + 1 < n; i++) {
+    Isometry3<double> next = links[i].measured * start[i];
+    Vector<double, 6> drift;
+    drift << 0.01, -0.02, 0.01, 0.01, 0.005, -0.01;
+    retract(next, drift);
+    start.push_back(next);
+  }
+  auto worstError = [&](const std::vector<Isometry3<double>> &poses) {
+    double worst = 0;
+    for(size_t i = 0; i < n; i++)
+      worst = std::max(worst, (poses[i].translation() - truth[i].translation()).norm());
+    return worst;
+  };
+  auto solveWith = [&](bool information, std::vector<Isometry3<double>> &poses) {
+    poses = start;
+    SparseLM solver;
+    std::vector<SparseLM::Block> ids;
+    for(auto &pose : poses)
+      ids.push_back(solver.addBlock(pose));
+    solver.setFixed(ids[0], true);
+    const Matrix<double, 6, 6> W = sigmas.cwiseInverse().cwiseAbs2().asDiagonal();
+    return solver.solve(LMOptions(), [&](auto &acc) {
+      for(const Link &link : links) {
+        Vector<double, 6> r;
+        Matrix<double, 6, 6> JA;
+        Matrix<double, 6, 6> JB;
+        const bool jac = acc.wantsJacobian();
+        relativePoseResidual(r, jac ? &JA : nullptr, jac ? &JB : nullptr, poses[link.a], poses[link.b], link.measured);
+        if(information)
+          acc.addWithInformation(0, r, W, acc.block(ids[link.a], JA), acc.block(ids[link.b], JB));
+        else
+          acc.addWithSigmas(0, r, sigmas, acc.block(ids[link.a], JA), acc.block(ids[link.b], JB));
+      }
+    });
+  };
+  std::vector<Isometry3<double>> bySigmas;
+  std::vector<Isometry3<double>> byInformation;
+  const SolveReport report = solveWith(false, bySigmas);
+  INFO(toString(report));
+  CHECK(report.converged());
+  CHECK(worstError(start) > 0.05);
+  CHECK(worstError(bySigmas) < 0.01);
+  // Twelve terms of six residuals with noise within one sigma, less the 66 unknowns: a cost of a few units.
+  CHECK(report.finalCost < 12.0);
+  const SolveReport report2 = solveWith(true, byInformation);
+  CHECK(report2.finalCost == Approx(report.finalCost).epsilon(1e-9));
+  for(size_t i = 0; i < n; i++)
+    CHECK((bySigmas[i].translation() - byInformation[i].translation()).norm() < 1e-9);
+}
+
+TEST_CASE("SparseLM leaves free a direction its information matrix says nothing about")
+{
+  // Two numbers, a reading of each, and a constraint on their difference only: the information of the
+  // constraint is singular. The sum stays as the readings have it and the difference is pulled to the constraint.
+  Vector<double, 2> x {0.0, 0.0};
+  SparseLM solver;
+  const SparseLM::Block id = solver.addBlock(x);
+  Matrix<double, 2, 2> W;
+  W << 1.0, -1.0, -1.0, 1.0;// information on x0 - x1 only
+  const Matrix<double, 2, 2> I = Matrix<double, 2, 2>::Identity();
+  const SolveReport report = solver.solve(LMOptions(), [&](auto &acc) {
+    acc.add(0, Vector<double, 2>(x - Vector<double, 2>(3.0, 1.0)), 1.0, acc.block(id, I));
+    acc.addWithInformation(0, Vector<double, 2>(x - Vector<double, 2>(10.0, 10.0)), W * 1e6, acc.block(id, I));
+  });
+  CHECK(report.converged());
+  CHECK(x[0] + x[1] == Approx(4.0).epsilon(1e-6));
+  CHECK(x[0] - x[1] == Approx(0.0).margin(1e-5));
 }
 
 TEST_CASE("SparseLM reports problems it cannot solve")

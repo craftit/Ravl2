@@ -548,6 +548,14 @@ may have relied on or worked around: check code that uses them.
   for calibration.
 - `SparseLM`: blocks of run-time size (`addBlock(Eigen::VectorXd &)`); `removeBlock()`, which keeps the other
   handles, for sliding windows; `covariance()` of eliminated blocks (points, mesh offsets).
+- `SparseLM`: `addWithSigmas()` and `addWithInformation()` in its accumulator, for terms whose elements have
+  different noise or are correlated (the information matrix may be singular).
+- `LeastSquares/Residuals.hh`: `relativePoseResidual()` between two unknown poses (motion priors, loop closure,
+  rigs, turntables), `poseAdjoint()` for a pose that is a product of unknowns, and forms of
+  `pointToPlaneResidual()` and `pointToPointResidual()` with the Jacobian for the model point; point-to-plane
+  also for a bias of the reading (a depth camera that reads long).
+- `Image/BilinearInterpolation.hh`: `interpolateBilinearGradient()` and the checked `sampleBilinear()`, which
+  return the value with its gradient (d/drow, d/dcol) for photometric and outline terms of a fit.
 - CMake option `RAVL2_WITH_CHOLMOD` (off by default): use CHOLMOD from SuiteSparse for `SparseLM`'s sparse
   factorisation. Its supernodal module is GPL; see `LeastSquares/ReadMe.md`.
 - `Quaternion::fromRotationVector()` and `rotationVector()`: the exponential and log maps of rotations.

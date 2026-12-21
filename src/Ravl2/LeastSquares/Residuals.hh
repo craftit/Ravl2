@@ -13,6 +13,14 @@
 //!   acc.add(0, r, J, sigmaPixels);
 //! @endcode
 //!
+//! Several unknowns in one term. Where a residual has a Jacobian for the pose, and the pose is itself made of
+//! unknowns, multiply on the right:
+//!  - the model point is an unknown (a landmark): use the form with Jpoint;
+//!  - the model point is a mesh vertex moved along its normal, X = V + offset * N: Joffset = Jpoint * N;
+//!  - the pose is a product C = A * B (a rig's pose A times the pose B of the first camera): JA = Jpose and
+//!    JB = Jpose * poseAdjoint(A).
+//! Between two poses (a motion prior, a loop closure, a turntable's step): relativePoseResidual().
+//!
 //! A function returns false when the residual doesn't exist (a point behind the camera): skip the term.
 //! When writing a residual of your own, test its Jacobian with checkJacobian() (CheckJacobian.hh).
 //!
@@ -119,6 +127,54 @@ namespace Ravl2
     return static_cast<OutT>(planeNormal.dot(x - planePoint));
   }
 
+  //! @brief As pointToPlaneResidual(), and also the Jacobian with respect to the model point.
+  //! For fits that move the points as well as the pose: landmarks, or the vertices of a mesh.
+  //! @param Jpoint If not null, the 1 x 3 Jacobian with respect to the model point: normal^T * R.
+  template <typename PoseRealT, typename OutT>
+  [[nodiscard]] OutT pointToPlaneResidual(Matrix<OutT, 1, 6> *Jpose,
+                                          Matrix<OutT, 1, 3> *Jpoint,
+                                          const Isometry3<PoseRealT> &pose,
+                                          const Vector<PoseRealT, 3> &modelPoint,
+                                          const Vector<PoseRealT, 3> &planePoint,
+                                          const Vector<PoseRealT, 3> &planeNormal)
+  {
+    if(Jpoint != nullptr)
+      *Jpoint = (planeNormal.transpose() * pose.rotation().toMatrix()).template cast<OutT>();
+    return pointToPlaneResidual(Jpose, pose, modelPoint, planePoint, planeNormal);
+  }
+
+  //! @brief Distance of a transformed point from a plane through a reading that has an unknown bias.
+  //!
+  //! The plane goes through planePoint - bias * biasDirection. For a depth camera that reads long or short:
+  //!  - by a fixed distance: biasDirection is the unit ray from the camera's centre to the reading, and the bias
+  //!    is that distance (positive if it reads long);
+  //!  - in proportion to the distance: biasDirection is the reading minus the camera's centre, and the bias is
+  //!    the fraction (0.01 if it reads 1% long).
+  //! The plane's normal is taken as given: a bias does not turn it.
+  //! @param Jpose If not null, the 1 x 6 Jacobian with respect to a step of the pose.
+  //! @param Jpoint If not null, the 1 x 3 Jacobian with respect to the model point.
+  //! @param Jbias If not null, the derivative with respect to the bias: normal . biasDirection.
+  //! @param pose Takes model points into the frame of the plane.
+  //! @param planePoint The reading: a point on the plane as it was measured.
+  //! @param planeNormal The plane's unit normal.
+  //! @return The residual: normal . (pose * modelPoint - planePoint + bias * biasDirection).
+  template <typename PoseRealT, typename OutT>
+  [[nodiscard]] OutT pointToPlaneResidual(Matrix<OutT, 1, 6> *Jpose,
+                                          Matrix<OutT, 1, 3> *Jpoint,
+                                          OutT *Jbias,
+                                          const Isometry3<PoseRealT> &pose,
+                                          const Vector<PoseRealT, 3> &modelPoint,
+                                          const Vector<PoseRealT, 3> &planePoint,
+                                          const Vector<PoseRealT, 3> &planeNormal,
+                                          const Vector<PoseRealT, 3> &biasDirection,
+                                          PoseRealT bias)
+  {
+    if(Jbias != nullptr)
+      *Jbias = static_cast<OutT>(planeNormal.dot(biasDirection));
+    const Vector<PoseRealT, 3> onPlane = planePoint - bias * biasDirection;
+    return pointToPlaneResidual(Jpose, Jpoint, pose, modelPoint, onPlane, planeNormal);
+  }
+
   //! @brief Offset of a transformed point from where it should be.
   //! @param r The residual: pose * modelPoint - target.
   //! @param J If not null, the 3 x 6 Jacobian with respect to a step of the pose.
@@ -133,6 +189,21 @@ namespace Ravl2
     r = (x - target).template cast<OutT>();
     if(J != nullptr)
       *J = transformedPointJacobian(x).template cast<OutT>();
+  }
+
+  //! @brief As pointToPointResidual(), and also the Jacobian with respect to the model point.
+  //! @param Jpoint If not null, the 3 x 3 Jacobian with respect to the model point: R.
+  template <typename PoseRealT, typename OutT>
+  void pointToPointResidual(Vector<OutT, 3> &r,
+                            Matrix<OutT, 3, 6> *Jpose,
+                            Matrix<OutT, 3, 3> *Jpoint,
+                            const Isometry3<PoseRealT> &pose,
+                            const Vector<PoseRealT, 3> &modelPoint,
+                            const Vector<PoseRealT, 3> &target)
+  {
+    pointToPointResidual(r, Jpose, pose, modelPoint, target);
+    if(Jpoint != nullptr)
+      *Jpoint = pose.rotation().toMatrix().template cast<OutT>();
   }
 
   //! @brief Transfer error of a point pair under a homography.
@@ -203,6 +274,67 @@ namespace Ravl2
       J->template block<3, 3>(3, 0) = (-skew<double>(pose.translation().template cast<double>())).template cast<OutT>();
       J->template block<3, 3>(3, 3) = Matrix<OutT, 3, 3>::Identity();
     }
+  }
+
+  //! @brief How the step of a pose B moves a product: a step d of B moves C = A * B by poseAdjoint(A) * d.
+  //!
+  //! For a residual that depends on C and has the Jacobian Jc with respect to C's step, the Jacobians with
+  //! respect to the steps of A and B are Jc and Jc * poseAdjoint(A). For a rig: with A the pose of the second
+  //! camera relative to the first and B the first camera's pose,
+  //! @code
+  //! const Isometry3<double> C = rig * poses[view];
+  //! if(reprojectionResidual(r, &Jc, &Jpoint, camera2, C, point, imagePoint)) {
+  //!   const Matrix<double, 2, 6> Jpose = Jc * poseAdjoint(rig);
+  //!   acc.add(0, r, sigma, acc.block(rigId, Jc), acc.block(poseIds[view], Jpose), acc.block(pointId, Jpoint));
+  //! }
+  //! @endcode
+  //! @return [R, 0; [t]x R, R], for steps of rotation first (Manifold.hh).
+  template <typename RealT>
+  [[nodiscard]] Matrix<RealT, 6, 6> poseAdjoint(const Isometry3<RealT> &pose)
+  {
+    const Matrix<RealT, 3, 3> R = pose.rotation().toMatrix();
+    Matrix<RealT, 6, 6> adjoint;
+    adjoint.template block<3, 3>(0, 0) = R;
+    adjoint.template block<3, 3>(0, 3).setZero();
+    adjoint.template block<3, 3>(3, 0) = skew(pose.translation()) * R;
+    adjoint.template block<3, 3>(3, 3) = R;
+    return adjoint;
+  }
+
+  //! @brief How far the pose of one frame relative to another is from where it is expected, both being unknowns.
+  //!
+  //! With poseA and poseB taking one common frame (the world, or a model) into frames A and B, the relative
+  //! pose D = poseB * poseA^-1 takes frame A into frame B. The residual is that of priorResidual() for D:
+  //! the rotation vector of R_D * R_expected^-1 (radians), then t_D - t_expected. Use it for
+  //!  - motion between keyframes: 'expected' from odometry or a motion model, or the identity for "little";
+  //!  - loop closure: 'expected' from registering the two views against each other;
+  //!  - a rig or a turntable of known step: 'expected' is the known pose of B relative to A.
+  //! Give the six standard deviations (three in radians, three in the translation's units) with addWithSigmas(),
+  //! or an information matrix with addWithInformation().
+  //! @param r The residual, rotation first.
+  //! @param JA If not null, the 6 x 6 Jacobian with respect to a step of poseA.
+  //! @param JB If not null, the 6 x 6 Jacobian with respect to a step of poseB.
+  //! @param expected Where D should be.
+  template <typename RealT, typename OutT>
+  void relativePoseResidual(Vector<OutT, 6> &r,
+                            Matrix<OutT, 6, 6> *JA,
+                            Matrix<OutT, 6, 6> *JB,
+                            const Isometry3<RealT> &poseA,
+                            const Isometry3<RealT> &poseB,
+                            const Isometry3<RealT> &expected)
+  {
+    const Isometry3<RealT> D = poseB * poseA.inverse();
+    if(JA == nullptr && JB == nullptr) {
+      priorResidual<RealT, OutT>(r, nullptr, D, expected);
+      return;
+    }
+    // A step of B is a step of D; a step d of A moves D by -poseAdjoint(D) * d.
+    Matrix<OutT, 6, 6> Jd;
+    priorResidual(r, &Jd, D, expected);
+    if(JA != nullptr)
+      *JA = -Jd * poseAdjoint(D).template cast<OutT>();
+    if(JB != nullptr)
+      *JB = Jd;
   }
 
   //! @brief Turn an implicit constraint F(x, z) = 0 on a noisy measurement z into a residual of unit noise.

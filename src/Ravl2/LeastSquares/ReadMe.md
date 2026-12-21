@@ -164,7 +164,9 @@ with `StopReason::AllOutliers` and the state untouched. Start wide and tighten.
 ### Measurement noise
 
 `add(group, r, J)` (unit noise), `add(group, r, J, sigma)`, `addWithSigmas` (one an element) and
-`addWithInformation` (a full information matrix). A residual is a fixed-size vector or a scalar. Implicit terms are handled
+`addWithInformation` (a full information matrix). `SparseLM` has the same forms, with the Jacobians given block by
+block: `acc.addWithSigmas(group, r, sigmas, acc.block(a, Ja), acc.block(b, Jb))`. An information matrix may be
+singular: a direction it says nothing about is left free. A residual is a fixed-size vector or a scalar. Implicit terms are handled
 outside the solver by a free function that turns F, ∂F/∂x, ∂F/∂z and the measurement covariance into a whitened
 residual and Jacobian:
 
@@ -177,9 +179,19 @@ whitenImplicit(r, J, F, Fx, Fz, covZ);            // e.g. Sampson error, 1D offs
 Free functions with analytic Jacobians, on Ravl2 types and (row, col) image points:
 
 - `reprojectionResidual` (any pinhole camera, its distortion included; Jacobians for pose and point)
-- `pointToPlaneResidual`, `pointToPointResidual`
+- `pointToPlaneResidual`, `pointToPointResidual` (Jacobians for pose and point; point-to-plane also for a bias
+  of the reading along a given direction, such as a depth camera that reads long)
 - `transferResidual` (homography)
 - `priorResidual` (a Gaussian prior on a vector or a pose)
+- `relativePoseResidual` (the pose of one frame relative to another, both unknowns: motion between keyframes,
+  loop closure, a rig or turntable step of known size)
+- `poseAdjoint` (for a pose that is a product of two unknowns, such as a rig's pose times a camera's: the second
+  factor's Jacobian is the product's times the adjoint of the first)
+
+A mesh vertex moved along its normal by an unknown offset uses the point Jacobian: `Joffset = Jpoint * normal`.
+A term that compares an image with a prediction needs the image's gradient: `sampleBilinear()` in
+`Image/BilinearInterpolation.hh` gives the value with (d/drow, d/dcol), refuses points outside the image, and
+can refuse cells that touch a hole in a depth image.
 
 Each is checked in the unit tests with `checkJacobian(function, state)`, which compares against central
 differences taken on a copy of the state.
@@ -333,13 +345,31 @@ anything. What the removed block's terms said about the others is lost unless a 
 `covariance()` of a block that stays, taken before the removal, gives that prior's weight
 (`priorResidual()` in `Residuals.hh`).
 
+### Timing at the size of a model-building problem
+
+110 poses, a mesh of 5,476 vertices (valence 6) as offsets along their normals with each view seeing about half
+of it, 4,000 landmarks (`Eliminate::Schur`), a gain for each view, a depth bias and one camera's intrinsics.
+Each pass has 108,000 reprojection terms, 1,001,000 point-to-plane depth terms on triangles (a pose, three
+offsets and the bias each), 55,000 photometric terms and a smoothness term for each vertex. One thread, Eigen's
+factorisation (no CHOLMOD), a synthetic problem:
+
+| Offsets registered as | Kept system | Time an iteration | Of which | Peak memory (solver) |
+|---|---|---|---|---|
+| `Eliminate::Sparse` | 774 unknowns, dense | 1.0 s | terms 0.3 s, landmarks 0.4 s, offsets 0.25 s, factorising 0.01 s | 155 MB |
+| `Eliminate::No` | 6,250 unknowns, sparse | 2.5 s | terms 0.5 s, landmarks 0.5 s, factorising 1.6 s | 280 MB |
+| `Eliminate::No`, factorised densely | 6,250 unknowns | 3.9 s | factorising 2.9 s | 680 MB |
+
+Both arrangements reach the same answer. `Eliminate::Sparse` is the one to use when views see a large part of
+the mesh: the offsets' links to the poses are then nearly full, and keeping the offsets makes a large system
+that is not very empty. Covariances of the kept blocks took a further second.
+
 ### What is not done
 
 - Marginalising removed blocks into a prior automatically. The caller adds the prior, as above.
 - `Eliminate::Sparse` leaves a dense kept system. Eliminating a connected mesh links every kept block that sees
   it to every other, so this is in the mathematics, not the code. With many poses that each see little of the
-  mesh, register the offsets as `Eliminate::No`: the whole system is then stored and factorised sparsely. That
-  arrangement has not been timed at full size.
+  mesh, register the offsets as `Eliminate::No`: the whole system is then stored and factorised sparsely. When
+  each view sees much of the mesh that is the slower arrangement; see the timing below.
 - Covariances between an eliminated block and another block (each eliminated block's own covariance is given).
 
 ## Two views and calibration

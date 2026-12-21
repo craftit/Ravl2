@@ -17,6 +17,7 @@
 #include "Ravl2/IO/TypeConverter.hh"
 #include "Ravl2/Pixel/Pixel.hh"
 #include "Ravl2/Pixel/PixelPlane.hh"
+#include "Ravl2/Image/BilinearInterpolation.hh"
 #include "Ravl2/Image/Convolve.hh"
 #include "Ravl2/Image/DrawPolygon.hh"
 #include "Ravl2/Image/EdgeSobel.hh"
@@ -397,5 +398,80 @@ namespace Ravl2
           worst = std::max(worst, std::abs(int(rgbFrame->data()[r][c][k]) - int(expected[r][c][k])));
     CHECK(worst <= 30);
   }
+
+TEST_CASE("Bilinear sampling with a gradient: offset origins, edges, holes and empty images")
+{
+  // value = 3 * row + 2 * col + 0.5 * row * col: bilinear, so interpolation is exact and the gradient is known.
+  const IndexRange<2> range({{-7, 4}, {20, 31}});
+  Array<float, 2> img(range);
+  for(int r : img.range(0)) {
+    for(int c : img.range(1))
+      img[r][c] = 3.0f * float(r) + 2.0f * float(c) + 0.5f * float(r) * float(c);
+  }
+  auto expect = [](double r, double c) { return 3.0 * r + 2.0 * c + 0.5 * r * c; };
+
+  BilinearSample<double> s;
+  // Inside, at the first pixel, on the last row and column (where there is no cell beyond), and on a pixel.
+  for(const Point<double, 2> &p : {Point<double, 2>(-2.25, 25.75), Point<double, 2>(-7.0, 20.0), Point<double, 2>(4.0, 31.0),
+                                  Point<double, 2>(4.0, 22.5), Point<double, 2>(-0.5, 31.0), Point<double, 2>(0.0, 24.0)}) {
+    REQUIRE(sampleBilinear(s, img, p));
+    CHECK(std::abs(s.value - expect(p[0], p[1])) < 1e-4);
+    CHECK(std::abs(s.gradient[0] - (3.0 + 0.5 * p[1])) < 1e-4);
+    CHECK(std::abs(s.gradient[1] - (2.0 + 0.5 * p[0])) < 1e-4);
+  }
+  // The unchecked form agrees.
+  const auto u = interpolateBilinearGradient<double>(img, Point<double, 2>(-2.25, 25.75));
+  REQUIRE(sampleBilinear(s, img, Point<double, 2>(-2.25, 25.75)));
+  CHECK(u.value == s.value);
+  CHECK(u.gradient == s.gradient);
+  CHECK(std::abs(interpolateBilinear<double>(img, Point<double, 2>(-2.25, 25.75)) - s.value) < 1e-9);
+
+  // Outside, by a little and by a lot, and not a number: refused, and the sample left alone.
+  s.value = 42.0;
+  CHECK_FALSE(sampleBilinear(s, img, Point<double, 2>(-7.01, 25.0)));
+  CHECK_FALSE(sampleBilinear(s, img, Point<double, 2>(4.01, 25.0)));
+  CHECK_FALSE(sampleBilinear(s, img, Point<double, 2>(0.0, 19.99)));
+  CHECK_FALSE(sampleBilinear(s, img, Point<double, 2>(0.0, 31.01)));
+  CHECK_FALSE(sampleBilinear(s, img, Point<double, 2>(0.0, 0.0)));// Inside an image that started at (0, 0).
+  CHECK_FALSE(sampleBilinear(s, img, Point<double, 2>(1e12, -1e12)));
+  CHECK_FALSE(sampleBilinear(s, img, Point<double, 2>(std::nan(""), 25.0)));
+  CHECK(s.value == 42.0);
+
+  // A clipped view keeps its parent's coordinates.
+  const auto view = clip(img, IndexRange<2>({{-3, 0}, {24, 28}}));
+  REQUIRE(sampleBilinear(s, view, Point<double, 2>(-1.5, 26.5)));
+  CHECK(std::abs(s.value - expect(-1.5, 26.5)) < 1e-4);
+  CHECK_FALSE(sampleBilinear(s, view, Point<double, 2>(-3.5, 26.5)));
+
+  // A depth image with a hole: no sample from a cell that touches it, even where its weight is zero.
+  Array<float, 2> depth(range);
+  fill(depth, 1.5f);
+  depth[0][25] = 0.0f;
+  auto hasReading = [](float d) { return d > 0.0f; };
+  CHECK(sampleBilinear(s, depth, Point<double, 2>(-2.5, 25.5), hasReading));
+  CHECK(s.value == 1.5);
+  CHECK_FALSE(sampleBilinear(s, depth, Point<double, 2>(-0.5, 24.5), hasReading));
+  CHECK_FALSE(sampleBilinear(s, depth, Point<double, 2>(0.5, 25.5), hasReading));
+  CHECK_FALSE(sampleBilinear(s, depth, Point<double, 2>(-1.0, 24.5), hasReading));
+  CHECK(sampleBilinear(s, depth, Point<double, 2>(-1.5, 23.5), hasReading));
+
+  // Bytes, with a float result.
+  Array<uint8_t, 2> bytes(IndexRange<2>({{10, 12}, {-5, -3}}));
+  for(int r : bytes.range(0)) {
+    for(int c : bytes.range(1))
+      bytes[r][c] = static_cast<uint8_t>(10 * (r - 10) + 100 * (c + 5));
+  }
+  BilinearSample<float> fs;
+  REQUIRE(sampleBilinear(fs, bytes, Point<float, 2>(10.5f, -4.25f)));
+  CHECK(std::abs(fs.value - 80.0f) < 1e-4f);
+  CHECK(std::abs(fs.gradient[0] - 10.0f) < 1e-4f);
+  CHECK(std::abs(fs.gradient[1] - 100.0f) < 1e-4f);
+
+  // Nothing to sample from: an empty image, and a single row.
+  const Array<float, 2> none;
+  CHECK_FALSE(sampleBilinear(s, none, Point<double, 2>(0.0, 0.0)));
+  const Array<float, 2> row(IndexRange<2>({{3, 3}, {0, 9}}));
+  CHECK_FALSE(sampleBilinear(s, row, Point<double, 2>(3.0, 4.0)));
+}
 
 }// namespace Ravl2

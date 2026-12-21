@@ -223,6 +223,75 @@ TEST_CASE("Residual Jacobians agree with numerical differences")
     });
     CHECK(err < 1e-7);
   }
+  SECTION("Point to plane, with respect to the point and to a bias of the reading")
+  {
+    const Vector<double, 3> normal = Vector<double, 3>(0.2, -0.3, 0.9).normalized();
+    const Vector<double, 3> reading {0.0, 0.1, 2.1};
+    const Vector<double, 3> ray = reading.normalized();
+    Matrix<double, 1, 6> *noPose = nullptr;
+    const double pointErr = checkJacobian<1>(X, [&](Vector<double, 1> &r, Matrix<double, 1, 3> *J, const Vector<double, 3> &point) {
+      r[0] = pointToPlaneResidual(noPose, J, pose, point, reading, normal);
+    });
+    CHECK(pointErr < 1e-7);
+    const double biasErr = checkJacobian<1>(0.003, [&](Vector<double, 1> &r, Matrix<double, 1, 1> *J, const double &bias) {
+      double Jbias = 0;
+      r[0] = pointToPlaneResidual<double, double>(nullptr, nullptr, &Jbias, pose, X, reading, normal, ray, bias);
+      if(J != nullptr)
+        (*J)(0, 0) = Jbias;
+    });
+    CHECK(biasErr < 1e-7);
+    // A camera that reads 3 mm long: taking the bias off puts the plane 3 mm nearer along the ray.
+    const double plain = pointToPlaneResidual<double, double>(nullptr, pose, X, reading, normal);
+    const double biased = pointToPlaneResidual<double, double>(nullptr, nullptr, nullptr, pose, X, reading, normal, ray, 0.003);
+    CHECK(biased - plain == Approx(0.003 * normal.dot(ray)));
+    // The pose's Jacobian is that of the plain form.
+    Matrix<double, 1, 6> Ja;
+    Matrix<double, 1, 6> Jb;
+    Matrix<double, 1, 3> Jpoint;
+    CHECK(pointToPlaneResidual(&Ja, pose, X, reading, normal) == pointToPlaneResidual(&Jb, &Jpoint, pose, X, reading, normal));
+    CHECK(Ja == Jb);
+  }
+  SECTION("Point to point, with respect to the point")
+  {
+    Matrix<double, 3, 6> *noPose = nullptr;
+    const double err = checkJacobian<3>(X, [&](Vector<double, 3> &r, Matrix<double, 3, 3> *J, const Vector<double, 3> &point) {
+      pointToPointResidual(r, noPose, J, pose, point, Vector<double, 3>(0.2, 0.1, 2.0));
+    });
+    CHECK(err < 1e-7);
+  }
+  SECTION("Relative pose of two unknown poses, near and far from the expected one")
+  {
+    const Isometry3<double> other(Quaternion<double>::fromRotationVector({-0.2, 0.5, 0.1}), {0.4, -0.1, 2.3});
+    const Isometry3<double> offset = GENERATE(
+      Isometry3<double>(Quaternion<double>::fromRotationVector({0.01, -0.02, 0.015}), {0.01, 0.0, -0.02}),
+      Isometry3<double>(Quaternion<double>::fromRotationVector({-0.9, 0.4, 1.2}), {0.3, 0.2, 1.0}));
+    const Isometry3<double> expected = offset * (other * pose.inverse());
+    // The residual is the prior's residual of B * A^-1, and is zero when that is as expected.
+    Vector<double, 6> r0;
+    relativePoseResidual<double, double>(r0, nullptr, nullptr, pose, other, other * pose.inverse());
+    CHECK(r0.norm() < 1e-12);
+    const double errA = checkJacobian<6>(pose, [&](Vector<double, 6> &r, Matrix<double, 6, 6> *J, const Isometry3<double> &A) {
+      relativePoseResidual<double, double>(r, J, nullptr, A, other, expected);
+    });
+    CHECK(errA < 1e-6);
+    const double errB = checkJacobian<6>(other, [&](Vector<double, 6> &r, Matrix<double, 6, 6> *J, const Isometry3<double> &B) {
+      relativePoseResidual<double, double>(r, nullptr, J, pose, B, expected);
+    });
+    CHECK(errB < 1e-6);
+  }
+  SECTION("A pose that is a product: the second factor's Jacobian is the product's times the adjoint of the first")
+  {
+    const Isometry3<double> rig(Quaternion<double>::fromRotationVector({0.1, 0.3, -0.2}), {0.05, 0.01, -0.02});
+    const auto camera = someCamera();
+    const Point<double, 2> seen {200.0, 300.0};
+    const double err = checkJacobian<2>(pose, [&](Vector<double, 2> &r, Matrix<double, 2, 6> *J, const Isometry3<double> &T) {
+      Matrix<double, 2, 6> Jc;
+      REQUIRE(reprojectionResidual(r, J != nullptr ? &Jc : nullptr, camera, rig * T, X, seen));
+      if(J != nullptr)
+        *J = Jc * poseAdjoint(rig);
+    });
+    CHECK(err < 1e-6);
+  }
   SECTION("Pose prior, near and far from the expected pose")
   {
     const Isometry3<double> expected = GENERATE(

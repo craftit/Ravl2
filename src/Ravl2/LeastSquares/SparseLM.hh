@@ -661,6 +661,45 @@ namespace Ravl2
       add(group, rv, sigma, blocks...);
     }
 
+    //! @brief Add a vector residual with a full information matrix (the inverse of its covariance).
+    //! For terms whose elements are in different units or are correlated: a prior on a pose, or the relative
+    //! pose of two (relativePoseResidual() in Residuals.hh). The kernel sees r^T * information * r.
+    //! @param information A fixed-size M x M symmetric matrix, positive definite or semi-definite: a direction
+    //!        of no information (a turntable's unknown turn about a known axis) is left free.
+    //! @param blocks As for add().
+    template <typename ResidualT, typename InformationT, typename... JacobianTs>
+    void addWithInformation(size_t group, const Eigen::MatrixBase<ResidualT> &r, const Eigen::MatrixBase<InformationT> &information,
+                            const BlockJacobian<JacobianTs> &...blocks)
+    {
+      constexpr int M = ResidualT::RowsAtCompileTime;
+      static_assert(M > 0 && ResidualT::ColsAtCompileTime == 1, "The residual must be a fixed-size vector.");
+      static_assert(InformationT::RowsAtCompileTime == M && InformationT::ColsAtCompileTime == M, "The information must be M x M.");
+      static_assert(((JacobianTs::RowsAtCompileTime == M) && ...), "Each Jacobian must have a row for each element of the residual.");
+      const Matrix<double, M, M> W = information;
+      const Vector<double, M> rd = r;
+      const Vector<double, M> Wr = W * rd;
+      const double w = note(group, rd.dot(Wr));
+      if(!m_jacobian || !(w > 0))
+        return;
+      // J^T W r and Ja^T W Jb: each Jacobian is paired with itself times W.
+      (m_solver.addGradient(blocks.block, blocks.jacobian, Wr, w), ...);
+      addWeightedPairs(w, W, blocks...);
+    }
+
+    //! @brief Add a vector residual whose elements have different standard deviations.
+    //! @param sigmas A fixed-size vector of M standard deviations, one for each element of r.
+    //! @param blocks As for add().
+    template <typename ResidualT, typename SigmasT, typename... JacobianTs>
+    void addWithSigmas(size_t group, const Eigen::MatrixBase<ResidualT> &r, const Eigen::MatrixBase<SigmasT> &sigmas,
+                       const BlockJacobian<JacobianTs> &...blocks)
+    {
+      constexpr int M = ResidualT::RowsAtCompileTime;
+      static_assert(SigmasT::RowsAtCompileTime == M && SigmasT::ColsAtCompileTime == 1, "One sigma an element.");
+      const Vector<double, M> inv = sigmas.template cast<double>().cwiseInverse();
+      const Matrix<double, M, M> W = inv.cwiseProduct(inv).asDiagonal();
+      addWithInformation(group, r, W, blocks...);
+    }
+
   private:
     template <typename FirstT, typename... RestTs>
     void addPairs(double scale, const BlockJacobian<FirstT> &first, const BlockJacobian<RestTs> &...rest)
@@ -669,6 +708,17 @@ namespace Ravl2
       (m_solver.addHessian(first.block, first.jacobian, rest.block, rest.jacobian, scale, false), ...);
       if constexpr(sizeof...(RestTs) > 0)
         addPairs(scale, rest...);
+    }
+
+    //! As addPairs(), for Ja^T * W * Jb with W symmetric.
+    template <int M, typename FirstT, typename... RestTs>
+    void addWeightedPairs(double scale, const Matrix<double, M, M> &W, const BlockJacobian<FirstT> &first, const BlockJacobian<RestTs> &...rest)
+    {
+      const Matrix<double, M, FirstT::ColsAtCompileTime> WJ = W * first.jacobian;
+      m_solver.addHessian(first.block, WJ, first.block, first.jacobian, scale, true);
+      (m_solver.addHessian(first.block, WJ, rest.block, rest.jacobian, scale, false), ...);
+      if constexpr(sizeof...(RestTs) > 0)
+        addWeightedPairs(scale, W, rest...);
     }
 
     double note(size_t group, double squaredError)
