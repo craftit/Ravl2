@@ -37,9 +37,35 @@ in `src/Ravl2/LeastSquares/ReadMe.md`.
   residual) and camera intrinsics as unknowns (calibration from chart views with `SparseLM`). Left for
   calibration: detecting the chart and finding starting poses. The essential matrix is written too (eight-point
   samples; no five-point solver).
-- EnkiVision's photometric and outline terms on `SparseLM`, tested on its synthetic scenes
+- **Done, for EnkiVision's object-model bundle adjustment (2026-12-21):** `relativePoseResidual()` between two
+  unknown poses and `poseAdjoint()` for rigs; point-to-plane and point-to-point with Jacobians for the point and
+  a depth bias; `addWithSigmas()` and `addWithInformation()` in `SparseLM`; `sampleBilinear()` with the image
+  gradient. Timed at its size (110 poses, 5,476 mesh offsets, 4,000 landmarks, a million depth terms): 1.0 s an
+  iteration with the offsets as `Eliminate::Sparse`. Charles decided the model building uses `SparseLM`, not
+  Ceres.
+- **Done:** cheap estimates of an open direction in every report (`weakestPivot`, `diagonalRatio`,
+  `weaklyConstrained()`), with the tolerance for poses set from EnkiVision's real fits.
+
+Left, with EnkiVision (its code, our solver):
+
+- Its photometric and outline terms on `SparseLM`, tested on its synthetic scenes
   (`Reconstruction/SyntheticScenes`).
-- A homography fitted from 1D edge offsets (EnkiVision's plan): terms for it fit `solveLM` as it is.
+- A homography fitted from 1D edge offsets (its plan): terms for it fit `solveLM` as it is.
+- Its edge alignment solver ported to `solveLM` (depth alignment and pose refinement are ported).
+
+Left in the library, none blocking, roughly by use:
+
+- A scale unknown (a similarity, or a scale block) for building from photos without depth. EnkiVision: later.
+- A five-point solver for the essential matrix (samples of five, not eight: fewer RANSAC iterations, and it
+  copes with points on a plane).
+- Calibration: `PinholeCamera2` as an unknown; an analytic Jacobian for the intrinsics (it is numerical, about
+  18 projections a term); chart detection and starting poses (see section 4).
+- `SparseLM`: marginalising removed blocks into a prior automatically; covariances between an eliminated block
+  and another; the report's `weakestPivot` when the kept system is factorised sparsely, and for eliminated
+  blocks.
+- Measure `weakestPivot` on a nearly open fit (a second face seen at a grazing angle); none has turned up.
+- Checks to rerun on the current code: the Ceres comparison (last run before `Eliminate::Sparse`) and the build
+  with `RAVL2_WITH_CHOLMOD` (last at `972de0f`).
 
 ## 3. Volumes and model building
 

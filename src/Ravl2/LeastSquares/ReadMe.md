@@ -395,8 +395,13 @@ that is not very empty. Covariances of the kept blocks took a further second.
 - `Eliminate::Sparse` leaves a dense kept system. Eliminating a connected mesh links every kept block that sees
   it to every other, so this is in the mathematics, not the code. With many poses that each see little of the
   mesh, register the offsets as `Eliminate::No`: the whole system is then stored and factorised sparsely. When
-  each view sees much of the mesh that is the slower arrangement; see the timing below.
+  each view sees much of the mesh that is the slower arrangement; see the timing above.
 - Covariances between an eliminated block and another block (each eliminated block's own covariance is given).
+- The report's `weakestPivot` for a kept system factorised sparsely, and any look at eliminated blocks (a point
+  seen from one view is open and does not show).
+- A scale unknown (a similarity, for building from photos without depth).
+
+Planned work is listed in `ROADMAP.md`.
 
 ## Two views and calibration
 
