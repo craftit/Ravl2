@@ -1,5 +1,10 @@
 // Triangle meshes: TriMesh, TexTriMesh and the mesh shapes.
 
+#include <algorithm>
+#include <bit>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <cereal/archives/binary.hpp>
 #include <cereal/archives/json.hpp>
@@ -9,6 +14,9 @@
 #include "Ravl2/3D/TriMesh.hh"
 #include "Ravl2/3D/TexTriMesh.hh"
 #include "Ravl2/3D/MeshShapes.hh"
+#include "Ravl2/3D/MeshIO.hh"
+#include "Ravl2/IO/Load.hh"
+#include "Ravl2/IO/Save.hh"
 #include "Ravl2/Geometry/Range.hh"
 #include "Ravl2/Geometry/Polygon.hh"
 #include "Ravl2/Image/DrawPolygon.hh"
@@ -274,6 +282,272 @@ namespace Ravl2
     CHECK(sameMesh(loaded, mesh));
     REQUIRE(loaded.numTextures() == 1);
     CHECK(loaded.textures()[0].range() == mesh.textures()[0].range());
+  }
+
+  namespace
+  {
+    //! A fresh directory for a test's files.
+    std::filesystem::path meshTestDir(const std::string &name)
+    {
+      auto dir = std::filesystem::temp_directory_path() / "ravl2_mesh_test" / name;
+      std::filesystem::remove_all(dir);
+      std::filesystem::create_directories(dir);
+      return dir;
+    }
+
+    void writeText(const std::filesystem::path &file, const std::string &text)
+    {
+      std::ofstream out(file, std::ios::binary);
+      out << text;
+    }
+
+    std::string readText(const std::filesystem::path &file)
+    {
+      std::ifstream in(file, std::ios::binary);
+      return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    }
+
+    //! A cube with two small textures, half its faces on each, and its own colours.
+    TexTriMesh<float> texturedCube()
+    {
+      TexTriMesh<float> mesh(createTriMeshCube(2.0, toPoint<float>(0.5f, -1, 3)));
+      std::vector<Array<PixelRGB8, 2>> textures;
+      for(uint8_t t = 0; t < 2; t++) {
+        Array<PixelRGB8, 2> image({6, 8});
+        for(int r = 0; r < 6; r++)
+          for(int c = 0; c < 8; c++)
+            image[r][c] = PixelRGB8(uint8_t(r * 40), uint8_t(c * 30), uint8_t(100 + t));
+        textures.push_back(image);
+      }
+      mesh.textures() = textures;
+      mesh.texFilenames() = {"cube_a.png", "cube_b.png"};
+      for(size_t f = 6; f < mesh.faces().size(); f++)
+        mesh.faces()[f].setTextureId(1);
+      return mesh;
+    }
+
+    //! Do two meshes have the same vertices, faces and texture coordinates (to a tolerance)?
+    bool sameGeometry(const TriMesh<float> &a, const TriMesh<float> &b, float texTolerance)
+    {
+      if(a.vertices().size() != b.vertices().size() || a.faceIndices() != b.faceIndices() || a.haveTextureCoord() != b.haveTextureCoord())
+        return false;
+      for(size_t i = 0; i < a.vertices().size(); i++) {
+        if(a.vertices()[i].position() != b.vertices()[i].position())
+          return false;
+        if((a.vertices()[i].normal() - b.vertices()[i].normal()).norm() > 1e-6f)
+          return false;
+      }
+      for(size_t i = 0; i < a.faces().size(); i++) {
+        if(a.faces()[i].textureId() != b.faces()[i].textureId())
+          return false;
+        if((a.faces()[i].faceNormal() - b.faces()[i].faceNormal()).norm() > 1e-6f)
+          return false;
+        for(unsigned k = 0; k < 3; k++) {
+          if((a.faces()[i].textureCoord(k) - b.faces()[i].textureCoord(k)).norm() > texTolerance)
+            return false;
+        }
+      }
+      return true;
+    }
+
+    bool sameImage(const Array<PixelRGB8, 2> &a, const Array<PixelRGB8, 2> &b)
+    {
+      if(a.range() != b.range())
+        return false;
+      for(int r : a.range(0))
+        for(int c : a.range(1))
+          if(a[r][c] != b[r][c])
+            return false;
+      return true;
+    }
+  }// namespace
+
+  TEST_CASE("OBJ files round trip")
+  {
+    const auto dir = meshTestDir("obj_round_trip");
+    const TexTriMesh<float> cube = texturedCube();
+    writeObj(dir / "cube.obj", cube);
+    CHECK(std::filesystem::exists(dir / "cube.mtl"));
+    const TexTriMesh<float> back = readObj(dir / "cube.obj");
+    CHECK(sameGeometry(cube, back, 0.0f));
+    CHECK(back.texFilenames() == cube.texFilenames());
+    REQUIRE(back.numTextures() == 2);
+    CHECK(sameImage(back.textures()[0], cube.textures()[0]));
+    CHECK(sameImage(back.textures()[1], cube.textures()[1]));
+
+    // Without textures: positions, normals and faces only.
+    const TriMesh<float> sphere = createTriMeshSphere(5, 7, 1.5f);
+    TriMesh<float> plain(sphere);
+    plain.setTextureCoord(false);
+    for(auto &face : plain.faces())
+      for(unsigned k = 0; k < 3; k++)
+        face.setTextureCoord(k, Point<float, 2>::Zero());
+    writeObj(dir / "sphere.obj", plain);
+    const auto plainBack = readObj(dir / "sphere.obj", false);
+    CHECK(sameGeometry(plain, plainBack, 0.0f));
+    CHECK(plainBack.numTextures() == 0);
+    CHECK(readText(dir / "sphere.obj").find("vt") == std::string::npos);
+  }
+
+  TEST_CASE("The OBJ reader handles the format's variants and refuses bad files")
+  {
+    const auto dir = meshTestDir("obj_variants");
+    writeText(dir / "m.mtl", "newmtl red\r\nKd 1 0 0\r\nnewmtl tex\r\nKd 0 0 1\r\nmap_Kd -s 1 1 1 skin.png\r\n");
+    // A quad with relative indices and texture coordinates, then a triangle reusing a position with another
+    // normal, in Windows line endings, with groups, smoothing and comments to ignore.
+    writeText(dir / "m.obj", "# test\r\nmtllib m.mtl\r\no thing\r\ng part\r\ns 1\r\n"
+                             "v 0 0 0\r\nv 1 0 0\r\nv 1 1 0\r\nv 0 1 0 0.5 0.5 0.5\r\n"
+                             "vt 0 0\r\nvt 1 0\r\nvt 1 1\r\nvt 0 1\r\n"
+                             "vn 0 0 1\r\nvn 0 0 -1\r\n"
+                             "usemtl tex\r\nf -4/-4/1 -3/-3/1 -2/-2/1 -1/-1/1\r\n"
+                             "usemtl red\r\nf 1//2 4//2 3//2\r\n"
+                             "usemtl unknown\r\nf 1//1 2//1 4//1\r\n");
+    const auto mesh = readObj(dir / "m.obj");
+    REQUIRE(mesh.faces().size() == 4);
+    CHECK(mesh.vertices().size() == 7);// four positions, three more for the -z normal
+    CHECK(mesh.faceIndices() == std::vector<unsigned> {0, 1, 2, 0, 2, 3, 4, 5, 6, 0, 1, 3});
+    CHECK(mesh.vertices()[0].normal() == toVector<float>(0, 0, 1));
+    CHECK(mesh.vertices()[4].normal() == toVector<float>(0, 0, -1));
+    CHECK(mesh.vertices()[4].position() == toPoint<float>(0, 0, 0));
+    CHECK(mesh.haveTextureCoord());
+    // vt (1, 1) is the top right of the image: row 0, column 1.
+    CHECK(mesh.faces()[0].textureCoord(2) == toPoint<float>(0, 1));
+    CHECK(mesh.faces()[0].textureCoord(0) == toPoint<float>(1, 0));
+    CHECK(mesh.texFilenames() == std::vector<std::string> {"skin.png"});
+    REQUIRE(mesh.numTextures() == 1);
+    CHECK(mesh.textures()[0].range().empty());// skin.png isn't there: left empty, with a warning
+    CHECK(mesh.faces()[0].colour() == PixelRGB8(0, 0, 255));
+    CHECK(mesh.faces()[2].colour() == PixelRGB8(255, 0, 0));
+    CHECK(mesh.faces()[3].colour() == PixelRGB8(196, 196, 196));
+    CHECK(mesh.faces()[2].faceNormal()[2] < 0);
+
+    // A texture named in an MTL file in a subdirectory is relative to that file.
+    std::filesystem::create_directories(dir / "sub");
+    writeText(dir / "sub" / "s.mtl", "newmtl a\nmap_Kd ../maps/t.png\n");
+    writeText(dir / "s.obj", "mtllib sub/s.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl a\nf 1 2 3\n");
+    CHECK(readObj(dir / "s.obj", false).texFilenames() == std::vector<std::string> {"maps/t.png"});
+
+    // Without normals, they are computed.
+    writeText(dir / "n.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+    CHECK((readObj(dir / "n.obj").vertices()[0].normal() - toVector<float>(0, 0, 1)).norm() < 1e-6f);
+
+    for(const std::string body : {"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 0 1 2\n", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 4\n",
+                                  "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 -4\n", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2\n",
+                                  "v 0 0\n", "v 0 0 x\n", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1/1 2/1 3/1\n"}) {
+      writeText(dir / "bad.obj", body);
+      CHECK_THROWS_AS(readObj(dir / "bad.obj"), std::runtime_error);
+    }
+    CHECK_THROWS_AS(readObj(dir / "missing.obj"), std::runtime_error);
+  }
+
+  TEST_CASE("PLY files round trip in ASCII and binary")
+  {
+    const auto dir = meshTestDir("ply_round_trip");
+    const TexTriMesh<float> cube = texturedCube();
+    for(bool ascii : {false, true}) {
+      const auto file = dir / (ascii ? "cube_ascii.ply" : "cube.ply");
+      writePly(file, cube, ascii);
+      const auto text = readText(file);
+      CHECK(text.find(ascii ? "format ascii 1.0" : "format binary_little_endian 1.0") != std::string::npos);
+      CHECK(text.find("comment TextureFile cube_b.png") != std::string::npos);
+      const auto back = readPly(file);
+      // PLY texture coordinates are float (u, v), so (row, col) = (1 - v, u) may move by a rounding step.
+      CHECK(sameGeometry(cube, back, 1e-7f));
+      CHECK(back.texFilenames() == cube.texFilenames());
+      REQUIRE(back.numTextures() == 2);
+      CHECK(sameImage(back.textures()[1], cube.textures()[1]));
+    }
+    // A plain mesh has no texture or texnumber properties.
+    TriMesh<float> plain = createTriMeshSphere(4, 5, 1.0f);
+    plain.setTextureCoord(false);
+    for(auto &face : plain.faces())
+      for(unsigned k = 0; k < 3; k++)
+        face.setTextureCoord(k, Point<float, 2>::Zero());
+    writePly(dir / "plain.ply", plain);
+    CHECK(readText(dir / "plain.ply").find("texcoord") == std::string::npos);
+    CHECK(sameGeometry(plain, readPly(dir / "plain.ply", false), 0.0f));
+  }
+
+  TEST_CASE("The PLY reader reads BOP and other layouts and refuses bad files")
+  {
+    const auto dir = meshTestDir("ply_layouts");
+    // BOP's layout: normals and texture coordinates per vertex, a TextureFile comment, a quad, extra properties.
+    writeText(dir / "bop.ply", "ply\r\nformat ascii 1.0\r\ncomment TextureFile obj 1.png\r\nobj_info made by hand\r\n"
+                               "element vertex 4\r\nproperty float x\r\nproperty float y\r\nproperty float z\r\n"
+                               "property float nx\r\nproperty float ny\r\nproperty float nz\r\n"
+                               "property uchar red\r\nproperty float texture_u\r\nproperty float texture_v\r\n"
+                               "element face 1\r\nproperty list uchar int vertex_indices\r\n"
+                               "element edge 1\r\nproperty int vertex1\r\nproperty int vertex2\r\nend_header\r\n"
+                               "0 0 0 0 0 2 9 0 0\r\n1 0 0 0 0 2 9 1 0\r\n1 1 0 0 0 2 9 1 1\r\n0 1 0 0 0 2 9 0 1\r\n"
+                               "4 0 1 2 3\r\n0 1\r\n");
+    const auto bop = readPly(dir / "bop.ply");
+    CHECK(bop.faceIndices() == std::vector<unsigned> {0, 1, 2, 0, 2, 3});
+    CHECK(bop.vertices()[2].normal() == toVector<float>(0, 0, 1));
+    CHECK(bop.haveTextureCoord());
+    CHECK(bop.faces()[0].textureCoord(2) == toPoint<float>(0, 1));
+    CHECK(bop.faces()[1].textureCoord(2) == toPoint<float>(0, 0));
+    CHECK(bop.texFilenames() == std::vector<std::string> {"obj 1.png"});
+
+    // Binary big endian, short indices in a uint list, double positions, no normals (so computed).
+    std::string big = "ply\nformat binary_big_endian 1.0\nelement vertex 3\nproperty double x\nproperty double y\nproperty double z\n"
+                      "element face 1\nproperty list uint short vertex_index\nend_header\n";
+    auto putBig = [&big](auto value) {
+      std::array<char, sizeof(value)> bytes {};
+      std::memcpy(bytes.data(), &value, sizeof(value));
+      if constexpr(std::endian::native == std::endian::little)
+        std::reverse(bytes.begin(), bytes.end());
+      big.append(bytes.data(), bytes.size());
+    };
+    for(double v : {0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})
+      putBig(v);
+    putBig(uint32_t(3));
+    for(int16_t i : {int16_t(0), int16_t(1), int16_t(2)})
+      putBig(i);
+    writeText(dir / "big.ply", big);
+    const auto bigMesh = readPly(dir / "big.ply");
+    CHECK(bigMesh.vertices()[1].position() == toPoint<float>(1, 0, 0));
+    CHECK(bigMesh.faceIndices() == std::vector<unsigned> {0, 1, 2});
+    CHECK((bigMesh.vertices()[0].normal() - toVector<float>(0, 0, 1)).norm() < 1e-6f);
+    CHECK(!bigMesh.haveTextureCoord());
+
+    // Truncated data, an index that isn't a vertex, and broken headers are refused.
+    writeText(dir / "short.ply", big.substr(0, big.size() - 1));
+    CHECK_THROWS_AS(readPly(dir / "short.ply"), std::runtime_error);
+    const std::string header = "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\n"
+                               "element face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n";
+    for(const std::string &text : {header + "3 0 1 3\n", header + "3 0 1 -1\n", header + "3 0 1\n", std::string("ply\nformat ascii 2.0\nend_header\n"),
+                                  std::string("ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nend_header\n0\n"),
+                                  std::string("PLY\n"), std::string("ply\nformat ascii 1.0\nelement vertex 1\n")}) {
+      writeText(dir / "bad.ply", text);
+      CHECK_THROWS_AS(readPly(dir / "bad.ply"), std::runtime_error);
+    }
+  }
+
+  TEST_CASE("Meshes load and save through RavlIO")
+  {
+    initMeshIO();
+    const auto dir = meshTestDir("ravl_io");
+    const TexTriMesh<float> cube = texturedCube();
+    for(const char *name : {"cube.obj", "cube.ply"}) {
+      const auto file = (dir / name).string();
+      REQUIRE(ioSave(file, cube));
+      TexTriMesh<float> tex;
+      REQUIRE(ioLoad(tex, file));
+      CHECK(sameGeometry(cube, tex, 1e-7f));
+      CHECK(tex.numTextures() == 2);
+      TriMesh<float> mesh;
+      REQUIRE(ioLoad(mesh, file));
+      CHECK(sameGeometry(cube, mesh, 1e-7f));
+    }
+    const TriMesh<float> plain = createTriMeshCube(1.0f);
+    REQUIRE(ioSave((dir / "plain.ply").string(), plain, nlohmann::json {{"plyFormat", "ascii"}}));
+    CHECK(readText(dir / "plain.ply").find("format ascii 1.0") != std::string::npos);
+    TriMesh<float> loaded;
+    CHECK(ioLoad(loaded, (dir / "plain.ply").string()));
+    CHECK(loaded.faces().size() == 12);
+    CHECK(!ioLoad(loaded, (dir / "missing.ply").string()));
+    writeText(dir / "notply.ply", "solid ascii\n");
+    CHECK(!ioLoad(loaded, (dir / "notply.ply").string()));
   }
 
 }// namespace Ravl2

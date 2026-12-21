@@ -9,10 +9,11 @@ adjustment and does much of this today in Python or with OpenCV.
 
 ## 1. Mesh IO
 
-- OBJ read and write for `TriMesh`/`TexTriMesh` (port: `3D/MeshIO/MeshIOObj`).
-- PLY read and write, ASCII and binary (new: RAVL has none). EnkiVision reads BOP `.ply` files and has its own ASCII
-  PLY reader (`tools/doSurfaceMesh.cc`, `doImportBop.cc`).
-- Registered with `ioLoad`/`ioSave`. Small.
+- **Done (2026-12-21):** OBJ (with MTL) and PLY (ASCII and binary) read and write for `TriMesh`/`TexTriMesh`,
+  registered with `ioLoad`/`ioSave` (`3D/MeshIO.hh`). Faces now hold vertex indices. EnkiVision can replace its
+  own ASCII PLY reader (`tools/doSurfaceMesh.cc`) with `readPly`, which also reads binary files.
+- Left: vertex colours (BOP's `red green blue`, OBJ's `v x y z r g b`) are skipped: a mesh has no place for them
+  yet. Other formats RAVL had (VRML, POV-Ray, its own `.tri`) aren't ported; nothing has asked for them.
 
 ## 2. Least squares framework: robust fitting
 

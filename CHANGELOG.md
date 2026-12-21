@@ -536,6 +536,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Mesh files (`3D/MeshIO.hh`): `readObj`/`writeObj` (Wavefront OBJ with MTL materials: textures, colours) and
+  `readPly`/`writePly` (ASCII, binary little and big endian; BOP's and MeshLab's texture layouts), registered with
+  RavlIO, so `ioLoad`/`ioSave` read and write `TriMesh<float>` and `TexTriMesh<float>` as `.obj` and `.ply`
+  (`"plyFormat": "ascii"` writes ASCII PLY). Loading a `TexTriMesh` loads its texture images. Static builds call
+  `initMeshIO()`. Reads all 136 HOPE and HANDAL BOP models.
 - **Non-linear least squares** (`src/Ravl2/LeastSquares`, library `Ravl2LeastSquares`): a Levenberg-Marquardt
   solver for small problems of fixed size, for use in real time. `solveLM()` takes a function that adds each
   residual and Jacobian; unknowns are any type with a `Manifold` (`Isometry3`, `Quaternion`, vectors,
