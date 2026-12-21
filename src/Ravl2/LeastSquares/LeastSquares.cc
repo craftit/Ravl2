@@ -52,8 +52,11 @@ namespace Ravl2
 
   std::string toString(const SolveReport &report)
   {
-    return fmt::format("{} after {} iterations ({} kept), cost {:.6g} -> {:.6g}",
-                       toString(report.reason), report.iterations, report.accepted, report.initialCost, report.finalCost);
+    std::string text = fmt::format("{} after {} iterations ({} kept), cost {:.6g} -> {:.6g}",
+                                   toString(report.reason), report.iterations, report.accepted, report.initialCost, report.finalCost);
+    if(report.weaklyConstrained())
+      text += fmt::format("; weakly constrained (diagonal ratio {:.2g}, weakest pivot {:.2g})", report.diagonalRatio, report.weakestPivot);
+    return text;
   }
 
 }// namespace Ravl2

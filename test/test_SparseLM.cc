@@ -707,6 +707,39 @@ TEST_CASE("SparseLM leaves free a direction its information matrix says nothing 
   CHECK(x[0] - x[1] == Approx(0.0).margin(1e-5));
 }
 
+TEST_CASE("SparseLM's report has the cheap estimates of conditioning for the kept system")
+{
+  // Two numbers: both read (healthy); then one that no term depends on (open).
+  const Matrix<double, 1, 1> one = Matrix<double, 1, 1>::Identity();
+  for(const bool readBoth : {true, false}) {
+    double a = 0;
+    double b = 0;
+    SparseLM solver;
+    const SparseLM::Block ida = solver.addBlock(a);
+    const SparseLM::Block idb = solver.addBlock(b);
+    const SolveReport report = solver.solve(LMOptions(), [&](auto &acc) {
+      acc.add(0, a - 1.0, 1.0, acc.block(ida, one));
+      if(readBoth)
+        acc.add(0, b - 2.0, 0.5, acc.block(idb, one));
+    });
+    INFO(toString(report));
+    CHECK(report.usable());
+    if(readBoth) {
+      CHECK(report.diagonalRatio == Approx(0.25));
+      CHECK(report.weakestPivot > 0.9);
+      CHECK_FALSE(report.weaklyConstrained());
+    } else {
+      CHECK(report.diagonalRatio == 0.0);
+      CHECK(report.weaklyConstrained());
+      // A solve from the answer tries no step, and still has the diagonal's figure.
+      const SolveReport again = solver.solve(LMOptions(), [&](auto &acc) { acc.add(0, a - 1.0, 1.0, acc.block(ida, one)); });
+      CHECK(again.iterations == 0);
+      CHECK(again.diagonalRatio == 0.0);
+      CHECK(std::isnan(again.weakestPivot));
+    }
+  }
+}
+
 TEST_CASE("SparseLM reports problems it cannot solve")
 {
   SparseLM solver;

@@ -192,6 +192,10 @@ namespace Ravl2
       for(Eigen::Index k = 0; k < info.size; k++)
         m_diag[info.offset + k] = values[k * stride + k];
     }
+    if(m_n > 0) {
+      const double largestDiagonal = m_diag.maxCoeff();
+      m_diagonalRatio = largestDiagonal > 0 ? std::max(m_diag.minCoeff(), 0.0) / largestDiagonal : 0.0;
+    }
     for(const uint32_t blockIndex : m_interiorBlocks) {
       const BlockInfo &info = m_blocks[blockIndex];
       const double *values = m_interior.values.data() + m_interior.slots[info.slot].values;
@@ -363,6 +367,14 @@ namespace Ravl2
         if(llt.info() != Eigen::Success)
           return false;
         m_delta = llt.solve(m_rhs);
+        // Each pivot over the diagonal entry it came from (as damped).
+        double weakest = 1.0;
+        for(Eigen::Index k = 0; k < n; k++) {
+          const double entry = m_diag[k] + dampingOf(m_diag[k]);
+          const double root = S(k, k);
+          weakest = std::min(weakest, entry > 0 ? root * root / entry : 0.0);
+        }
+        m_weakestPivot = weakest;
       } else {
         double *out = m_sparse.valuePtr();
         for(const Slot &slot : m_slots) {

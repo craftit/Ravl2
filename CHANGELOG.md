@@ -548,6 +548,9 @@ may have relied on or worked around: check code that uses them.
   for calibration.
 - `SparseLM`: blocks of run-time size (`addBlock(Eigen::VectorXd &)`); `removeBlock()`, which keeps the other
   handles, for sliding windows; `covariance()` of eliminated blocks (points, mesh offsets).
+- `SolveReport::diagonalRatio`, `weakestPivot` and `weaklyConstrained()`: cheap estimates, always filled, of
+  whether the terms leave some direction of the unknowns open; `toString()` of a report says so. (The exact
+  figure and the direction are still `LMOptions::reportConditioning`.)
 - `SparseLM`: `addWithSigmas()` and `addWithInformation()` in its accumulator, for terms whose elements have
   different noise or are correlated (the information matrix may be singular).
 - `LeastSquares/Residuals.hh`: `relativePoseResidual()` between two unknown poses (motion priors, loop closure,

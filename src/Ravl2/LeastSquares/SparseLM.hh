@@ -358,8 +358,11 @@ namespace Ravl2
     [[nodiscard]] Eigen::MatrixXd covariance(Block a, Block b) const;
 
     //! @brief Minimise the cost of the terms over the registered blocks.
-    //! @param options Limits and tolerances. reportConditioning is not supported here (the report's figures
-    //!        stay NaN).
+    //! @param options Limits and tolerances. reportConditioning is not supported here (the report's eigenvalue
+    //!        and condition number stay NaN). The report's diagonalRatio is of the kept blocks at the
+    //!        last state linearised, and its weakestPivot of the kept system as last factorised (after
+    //!        elimination, with damping; NaN if no step was tried). Eliminated blocks are not looked at, so a
+    //!        point seen from one view does not show.
     //! @param terms Called as terms(acc) with a SparseLM::Accumulator; it adds every residual.
     //! @return Why it stopped and the cost before and after.
     template <typename TermsT>
@@ -556,6 +559,8 @@ namespace Ravl2
     bool m_patternChanged = true;
     Eigen::VectorXd m_g;//!< Gradient over the reduced unknowns.
     Eigen::VectorXd m_diag;//!< What multiplies the damping, for each reduced unknown.
+    double m_diagonalRatio = std::numeric_limits<double>::quiet_NaN();//!< Of the kept system as last factorised.
+    double m_weakestPivot = std::numeric_limits<double>::quiet_NaN();
     Eigen::VectorXd m_rhs;
     Eigen::VectorXd m_delta;
 
@@ -898,6 +903,8 @@ namespace Ravl2
     auto seconds = [](ClockT::time_point from) { return std::chrono::duration<double>(ClockT::now() - from).count(); };
 
     SolveReport report;
+    m_diagonalRatio = std::numeric_limits<double>::quiet_NaN();
+    m_weakestPivot = std::numeric_limits<double>::quiet_NaN();
     m_timings = SparseLMTimings();
     const ClockT::time_point started = ClockT::now();
     const ClockT::time_point deadline = options.timeBudget ? started + *options.timeBudget : ClockT::time_point();
@@ -915,6 +922,8 @@ namespace Ravl2
     };
     auto finish = [&]() {
       report.finalCost = m_current.cost;
+      report.diagonalRatio = m_diagonalRatio;
+      report.weakestPivot = m_weakestPivot;
       m_timings.total = seconds(started);
       return report;
     };

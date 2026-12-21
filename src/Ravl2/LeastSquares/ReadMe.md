@@ -215,10 +215,25 @@ struct SolveReport {
   double initialCost, finalCost;
   double smallestEigenvalue;                      // of the undamped normal matrix (if options.reportConditioning)
   double conditionNumber;
+  double diagonalRatio;                           // always: smallest over largest diagonal entry
+  double weakestPivot;                            // always: smallest Cholesky pivot over its own diagonal entry
   bool converged() const;
   bool usable() const;
+  bool weaklyConstrained(double tolerance = 1e-10) const;
 };
 ```
+
+**Is some direction open?** Two cheap estimates are always in the report, found once at the end of a solve
+from numbers the solver already has (a pass over the diagonal and one small Cholesky factorisation: about
+80 nanoseconds for a pose, measured). `diagonalRatio` finds an unknown the terms hardly depend on; it depends on units.
+`weakestPivot` finds a combination of unknowns that is hardly fixed; it does not depend on units, but is an
+estimate. `weaklyConstrained()` tests both, and `toString(report)` adds "weakly constrained" when it is true.
+Its default tolerance, 1e-10, is safe for any unknowns and finds directions open to within rounding. For a
+pose use `weaklyConstrained(1e-6)`: healthy pose fits have both figures near 1e-3. (Measured on healthy fits:
+a homography in pixels 1e-7 and 1e-5, a fundamental matrix 1e-9 and 1e-6, calibration 1e-7 and 1e-3.) For the
+true smallest eigenvalue and the direction itself, set `reportConditioning`. With `SparseLM` the figures are of
+the kept blocks: the pivot is of the system as last factorised with its damping, so it does not fall much below `damping()`, and
+is not found when that system is factorised sparsely; eliminated blocks are not looked at.
 
 The damping follows the ratio of the actual to the predicted fall in cost (Nielsen's rule). A singular system
 is reported, not thrown.

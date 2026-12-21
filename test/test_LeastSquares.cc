@@ -440,6 +440,9 @@ TEST_CASE("Depth on one flat face leaves directions unfixed and the report says 
   CHECK(report.finalCost < 1e-10);
   CHECK(report.smallestEigenvalue < 1e-6 * ws.normalMatrix().diagonal().maxCoeff());
   CHECK(report.conditionNumber > 1e6);
+  // The cheap estimates, which need no option, say so too.
+  CHECK(report.weaklyConstrained());
+  CHECK(toString(report).find("weakly constrained") != std::string::npos);
   // The weakest direction moves no point off the plane: no tilt (w_x, w_y) and no translation along the normal.
   const auto weak = ws.weakestDirection();
   CHECK(std::abs(weak[0]) < 1e-3);
@@ -448,6 +451,55 @@ TEST_CASE("Depth on one flat face leaves directions unfixed and the report says 
   // The fixed parts are found all the same.
   CHECK(pose.translation()[2] == Approx(2.0).margin(1e-6));
   CHECK(pose.rotation().rotate(normal)[2] == Approx(1.0).margin(1e-9));
+}
+
+TEST_CASE("The report's cheap estimates find an open direction that is a mix of unknowns, and pass a healthy fit")
+{
+  // Depth on a tilted flat face: sliding along it moves every unknown a little, so no diagonal entry is small,
+  // but the pivots show it.
+  std::mt19937 rng(3);
+  const Vector<double, 3> normal = Vector<double, 3>(0.3, -0.5, 0.8).normalized();
+  const Vector<double, 3> onPlane {0.1, 0.0, 2.0};
+  std::vector<Vector<double, 3>> points;
+  for(int i = 0; i < 50; i++) {
+    const Vector<double, 3> p = unit3(rng) * 0.2;
+    points.push_back(p - normal * normal.dot(p));
+  }
+  auto fitTo = [&](bool withPoints) {
+    LMWorkspace<Isometry3<double>> ws;
+    Isometry3<double> pose(Quaternion<double>::fromRotationVector({0.02, -0.01, 0.03}), onPlane + Vector<double, 3>(0.01, 0.0, -0.02));
+    return solveLM(pose, ws, LMOptions(), [&](auto &acc, const Isometry3<double> &T) {
+      for(const auto &p : points) {
+        Matrix<double, 1, 6> J;
+        const double r = pointToPlaneResidual(acc.wantsJacobian() ? &J : nullptr, T, p, onPlane, normal);
+        acc.add(0, r, J, 0.001);
+        if(withPoints) {
+          // Knowing where each point should be closes every direction.
+          Vector<double, 3> r3;
+          Matrix<double, 3, 6> J3;
+          pointToPointResidual(r3, acc.wantsJacobian() ? &J3 : nullptr, T, p, Vector<double, 3>(p + onPlane));
+          acc.add(0, r3, J3, 0.01);
+        }
+      }
+    });
+  };
+  const SolveReport open = fitTo(false);
+  INFO(toString(open));
+  CHECK(open.usable());
+  CHECK(open.diagonalRatio > 1e-4);
+  CHECK(open.weakestPivot < 1e-10);
+  CHECK(open.weaklyConstrained());
+  CHECK(toString(open).find("weakly constrained") != std::string::npos);
+
+  const SolveReport held = fitTo(true);
+  INFO(toString(held));
+  CHECK(held.converged());
+  CHECK(held.diagonalRatio > 1e-4);
+  CHECK(held.weakestPivot > 1e-4);
+  CHECK_FALSE(held.weaklyConstrained(1e-6));
+  CHECK(toString(held).find("weakly") == std::string::npos);
+  // A solve that could not run has no estimates, and is not called weak.
+  CHECK_FALSE(SolveReport().weaklyConstrained());
 }
 
 TEST_CASE("Directions the terms do not hold: every damping scale solves and mean-diagonal damping moves them least")

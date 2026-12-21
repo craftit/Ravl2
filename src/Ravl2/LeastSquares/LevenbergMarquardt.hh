@@ -85,8 +85,9 @@ namespace Ravl2
   //! direction's diagonal is tiny but not zero (1e-12 to 1e-5 of the largest), so it gets next to no damping,
   //! and its tiny gradient gives a large step. The step is kept, since moving along an open direction barely
   //! changes the cost, and over a few solves the state slides away (a pose slides along the flat face it is
-  //! being fitted to until the face leaves the data). The reports say nothing is wrong. LMOptions::
-  //! reportConditioning shows the open direction beforehand.
+  //! being fitted to until the face leaves the data). The costs say nothing is wrong, but
+  //! SolveReport::weaklyConstrained() does (and toString() of the report notes it), and LMOptions::
+  //! reportConditioning gives the open direction.
   enum class DampingScale : uint8_t
   {
     Diagonal,//!< The diagonal of the normal matrix (Marquardt). Does not depend on the units of the unknowns.
@@ -148,6 +149,33 @@ namespace Ravl2
     double smallestEigenvalue = std::numeric_limits<double>::quiet_NaN();
     //! Largest eigenvalue over the smallest; infinite if the smallest is not positive.
     double conditionNumber = std::numeric_limits<double>::quiet_NaN();
+    //! The smallest entry of the normal matrix's diagonal over the largest, at the final state. Always found
+    //! (it costs a pass over the diagonal); NaN if the solve failed before it. Near zero means the terms hardly
+    //! depend on one of the unknowns. It depends on the units of the unknowns: radians beside metres, or
+    //! lens distortion beside a focal length, can differ by several powers of ten in a healthy problem.
+    double diagonalRatio = std::numeric_limits<double>::quiet_NaN();
+    //! The smallest pivot of the normal matrix's Cholesky factorisation, each over its own diagonal entry: the
+    //! share of what the terms say about an unknown that is not already explained by the unknowns before it.
+    //! Near zero means some combination of unknowns is hardly fixed by the terms. It does not depend on units.
+    //! A cheap estimate (the order of the unknowns affects it, and it cannot see an unknown that is weak on
+    //! its own: diagonalRatio does): for the true figure and the direction use LMOptions::reportConditioning.
+    //! solveLM(): always found, at the final state, undamped. SparseLM: of the kept system as last factorised,
+    //! damping included, so it does not fall much below the damping; NaN when that system was factorised
+    //! sparsely.
+    double weakestPivot = std::numeric_limits<double>::quiet_NaN();
+
+    //! @brief Is some direction of the unknowns hardly fixed by the terms, by the two cheap estimates?
+    //! With the default DampingScale::Diagonal the state can slide along such a direction from solve to solve
+    //! while every report looks healthy: use DampingScale::MeanDiagonal, add a prior, or hold the unknown.
+    //! @param tolerance diagonalRatio or weakestPivot below this counts. The default is safe for any unknowns
+    //!        and finds only directions that are open to within rounding. Healthy fits measured: a pose from
+    //!        image points or depth has both figures near 1e-3, so 1e-6 suits a pose; a homography in pixels
+    //!        has 1e-7 and 1e-5, a fundamental matrix 1e-9 and 1e-6, camera calibration 1e-7 and 1e-3.
+    //!        With SparseLM the pivot does not fall much below the damping (SparseLM::damping()).
+    [[nodiscard]] bool weaklyConstrained(double tolerance = 1e-10) const
+    {
+      return diagonalRatio < tolerance || weakestPivot < tolerance;
+    }
 
     //! Did the solve reach a minimum (as opposed to running out of iterations or time, or failing)?
     [[nodiscard]] bool converged() const
@@ -545,6 +573,34 @@ namespace Ravl2
       }
 
       report.finalCost = m_current.cost;
+      {
+        // The cheap estimates of conditioning: the spread of the diagonal, and the pivots of an undamped
+        // Cholesky factorisation over their own diagonal entries.
+        const MatrixNT &H = m_current.H;
+        const double largest = H.diagonal().maxCoeff();
+        report.diagonalRatio = largest > 0 ? std::max(H.diagonal().minCoeff(), 0.0) / largest : 0.0;
+        MatrixNT L = H;
+        double weakest = 1.0;
+        for(int j = 0; j < N; j++) {
+          double pivot = L(j, j);
+          for(int k = 0; k < j; k++)
+            pivot -= L(j, k) * L(j, k);
+          if(!(pivot > 0) || !(H(j, j) > 0)) {
+            weakest = 0.0;
+            break;
+          }
+          weakest = std::min(weakest, pivot / H(j, j));
+          const double root = std::sqrt(pivot);
+          L(j, j) = root;
+          for(int i = j + 1; i < N; i++) {
+            double sum = L(i, j);
+            for(int k = 0; k < j; k++)
+              sum -= L(i, k) * L(j, k);
+            L(i, j) = sum / root;
+          }
+        }
+        report.weakestPivot = weakest;
+      }
       if(options.reportConditioning) {
         const Eigen::SelfAdjointEigenSolver<MatrixNT> eigen(m_current.H);
         if(eigen.info() == Eigen::Success) {
