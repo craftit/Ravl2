@@ -349,6 +349,64 @@ namespace Ravl2
     return {volume.frame(), gaussianFilter(volume.voxels(), sigma / volume.frame().mVoxelSize)};
   }
 
+  size_t markPoints(VoxelVolume<uint8_t> &occupancy, const std::vector<Point<float, 3>> &points, float pointSize)
+  {
+    const auto &frame = occupancy.frame();
+    const auto &range = occupancy.range();
+    const double v = double(frame.mVoxelSize);
+    const double half = double(pointSize) / 2;
+    size_t missed = 0;
+    for(const auto &p : points) {
+      IndexRange<3> cover;
+      if(pointSize > 0) {
+        for(unsigned a = 0; a < 3; a++) {
+          const double lo = (double(p[a]) - half - double(frame.mOrigin[a])) / v;
+          const double hi = (double(p[a]) + half - double(frame.mOrigin[a])) / v;
+          // Centres c with lo <= c < hi.
+          cover[a] = IndexRange<1>(int(std::ceil(lo)), int(std::ceil(hi)) - 1);
+        }
+      }
+      if(cover.empty()) {
+        const Index<3> at = frame.nearest(p);
+        cover = IndexRange<3>(at, at);
+      }
+      const IndexRange<3> inside = range.clip(cover);
+      if(inside.empty()) {
+        missed++;
+        continue;
+      }
+      for(int i : inside[0])
+        for(int j : inside[1])
+          for(int k : inside[2])
+            occupancy.voxels()[i][j][k] = 1;
+    }
+    return missed;
+  }
+
+  size_t fillCavities(VoxelVolume<float> &distance, float level)
+  {
+    const auto &r = distance.range();
+    auto &d = distance.voxels();
+    Array<uint8_t, 3> inside(r);
+    for(int i : r[0])
+      for(int j : r[1])
+        for(int k : r[2])
+          inside[i][j][k] = d[i][j][k] < level ? 1 : 0;
+    const auto filled = fillHoles(inside);
+    size_t changed = 0;
+    for(int i : r[0])
+      for(int j : r[1])
+        for(int k : r[2]) {
+          float &x = d[i][j][k];
+          if(filled[i][j][k] == 0 || inside[i][j][k] != 0 || std::isnan(x))
+            continue;
+          // Mirror about the level, strictly inside.
+          x = std::min(2 * level - x, std::nextafter(level, -std::numeric_limits<float>::infinity()));
+          changed++;
+        }
+    return changed;
+  }
+
   void boundByPlane(VoxelVolume<float> &distance, const Vector<float, 3> &normal, float offset)
   {
     const auto &r = distance.range();

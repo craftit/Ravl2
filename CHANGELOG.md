@@ -547,6 +547,8 @@ may have relied on or worked around: check code that uses them.
     a saved state.
   - `ViewCounts`: per voxel, the mask views it was in the image of, in the silhouette of, and the depth views that
     saw past it; `hull()` gives the visual hull, tolerating views that didn't see a voxel.
+  - `markPoints` rasterises points as cubes (every voxel whose centre a point's cube holds, without gaps or ties);
+    `fillCavities` fills the bubbles inside a distance; `largestComponents` keeps a mesh's largest pieces.
   - `marchingCubes` to a closed, outward `TriMesh` (ambiguous cells resolved consistently, no cracks; NaN cells
     skipped; a step for coarser meshes). `projectVoxels`: the one voxel-to-pixel projection they all use.
   - Volumes save as numpy `.npy` with a `.json` frame beside them (`saveVoxels`, `loadVoxels`,

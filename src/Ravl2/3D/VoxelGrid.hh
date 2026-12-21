@@ -122,6 +122,12 @@ namespace Ravl2
       return mVoxels.range();
     }
 
+    //! The range along one axis.
+    [[nodiscard]] const IndexRange<1> &range(unsigned axis) const
+    {
+      return mVoxels.range()[axis];
+    }
+
     [[nodiscard]] DataT &operator[](const Index<3> &index)
     {
       return mVoxels[index];
@@ -254,6 +260,20 @@ namespace Ravl2
 
   //! gaussianFilter() with sigma in world units.
   [[nodiscard]] VoxelVolume<float> gaussianFilter(const VoxelVolume<float> &volume, float sigma);
+
+  //! Mark the voxels points cover. With pointSize 0, each point marks its nearest voxel (halves rounding to even).
+  //! Otherwise each point stands for an axis-aligned cube of that size centred on it, and marks every voxel whose
+  //! centre is inside the cube, taking each axis as [p - size/2, p + size/2): cubes on a lattice of that spacing
+  //! (such as a coarser grid's voxel centres) then mark every voxel they cover exactly once, without gaps or ties.
+  //! A cube holding no voxel centre marks its nearest voxel. Returns the number of points that marked nothing,
+  //! being outside the grid.
+  size_t markPoints(VoxelVolume<uint8_t> &occupancy, const std::vector<Point<float, 3>> &points, float pointSize = 0);
+
+  //! Fill the cavities of a signed distance: values at or above level (outside) that can't reach the edge of the
+  //! grid through outside voxels (6-connected; NaN counts as outside) become inside, their sign flipped about
+  //! level. Removes the bubbles inside an object, which would otherwise be meshed as small closed surfaces.
+  //! Returns the number of voxels changed.
+  size_t fillCavities(VoxelVolume<float> &distance, float level = 0);
 
   //! Make everything on the far side of a plane outside: value = max(value, offset - normal.x) for each voxel
   //! centre x. With a unit normal, the surface then stays where normal.x >= offset (e.g. above a table).

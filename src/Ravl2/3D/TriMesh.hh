@@ -9,7 +9,9 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <vector>
@@ -396,6 +398,63 @@ namespace Ravl2
     }
     mHaveTexture = true;
     return true;
+  }
+
+  //! The largest n connected pieces of a mesh (faces joined through shared vertices), by number of faces. Removes
+  //! the small separate surfaces marching cubes makes of noise and of bubbles inside an object. Vertices no kept
+  //! face uses are dropped; faces keep their order.
+  template<class RealT>
+  [[nodiscard]] TriMesh<RealT> largestComponents(const TriMesh<RealT> &mesh, size_t n = 1)
+  {
+    const auto &verts = mesh.vertices();
+    const auto &faces = mesh.faces();
+    // Union-find over the vertices.
+    std::vector<unsigned> parent(verts.size());
+    for(size_t i = 0; i < parent.size(); i++)
+      parent[i] = unsigned(i);
+    auto find = [&parent](unsigned x) {
+      while(parent[x] != x) {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+      }
+      return x;
+    };
+    for(const auto &face : faces) {
+      const unsigned a = find(face.vertexIndex(0));
+      parent[find(face.vertexIndex(1))] = a;
+      parent[find(face.vertexIndex(2))] = a;
+    }
+    // Faces per component, then the n biggest (ties to the component met first).
+    std::vector<size_t> faceCount(verts.size(), 0);
+    std::vector<unsigned> order;
+    for(const auto &face : faces) {
+      const unsigned root = find(face.vertexIndex(0));
+      if(faceCount[root]++ == 0)
+        order.push_back(root);
+    }
+    std::stable_sort(order.begin(), order.end(), [&faceCount](unsigned a, unsigned b) { return faceCount[a] > faceCount[b]; });
+    order.resize(std::min(order.size(), n));
+    std::vector<uint8_t> keep(verts.size(), 0);
+    for(unsigned root : order)
+      keep[root] = 1;
+
+    std::vector<unsigned> newIndex(verts.size(), ~0u);
+    std::vector<Vertex<RealT>> newVerts;
+    std::vector<Tri<RealT>> newFaces;
+    for(auto face : faces) {
+      if(keep[find(face.vertexIndex(0))] == 0)
+        continue;
+      for(unsigned j = 0; j < 3; j++) {
+        unsigned &at = newIndex[face.vertexIndex(j)];
+        if(at == ~0u) {
+          at = unsigned(newVerts.size());
+          newVerts.push_back(verts[face.vertexIndex(j)]);
+        }
+        face.setVertexIndex(j, at);
+      }
+      newFaces.push_back(face);
+    }
+    return TriMesh<RealT>(std::move(newVerts), std::move(newFaces), mesh.haveTextureCoord());
   }
 
   extern template class TriMesh<float>;

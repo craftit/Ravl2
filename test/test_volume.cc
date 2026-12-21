@@ -260,6 +260,77 @@ namespace Ravl2
     CHECK(mesh.volume() > 0.0f);
   }
 
+  TEST_CASE("Points mark the voxels their cubes cover, once and without ties")
+  {
+    const VoxelFrame unit {toPoint<float>(0, 0, 0), 1.0f};
+    const IndexRange<3> range({{-2, 14}, {-2, 14}, {-2, 14}});
+    auto marked = [](const VoxelVolume<uint8_t> &v) {
+      size_t n = 0;
+      for(int i : v.range(0))
+        for(int j : v.range(1))
+          for(int k : v.range(2))
+            n += v.voxels()[i][j][k];
+      return n;
+    };
+    // Cubes of 2 on the even numbers: their faces fall on voxel centres, each counted on one side only, so the
+    // cubes at 2..10 cover centres 1..10 exactly.
+    std::vector<Point<float, 3>> even;
+    for(int i = 1; i <= 5; i++)
+      for(int j = 1; j <= 5; j++)
+        for(int k = 1; k <= 5; k++)
+          even.push_back(toPoint<float>(float(2 * i), float(2 * j), float(2 * k)));
+    VoxelVolume<uint8_t> occ(unit, range, uint8_t(0));
+    CHECK(markPoints(occ, even, 2.0f) == 0);
+    CHECK(marked(occ) == 1000);
+    CHECK(occ[Index<3>(1, 1, 1)] == 1);
+    CHECK(occ[Index<3>(10, 10, 10)] == 1);
+    CHECK(occ[Index<3>(0, 5, 5)] == 0);
+    CHECK(occ[Index<3>(11, 5, 5)] == 0);
+    // A 1.5 lattice on a unit grid (EnkiVision's hull on its 1 mm grid): every voxel under the cubes, no gaps.
+    std::vector<Point<float, 3>> lattice;
+    for(int i = 1; i <= 8; i++)
+      for(int j = 1; j <= 8; j++)
+        for(int k = 1; k <= 8; k++)
+          lattice.push_back(toPoint<float>(1.5f * float(i), 1.5f * float(j), 1.5f * float(k)));
+    VoxelVolume<uint8_t> hull(unit, range, uint8_t(0));
+    CHECK(markPoints(hull, lattice, 1.5f) == 0);
+    CHECK(marked(hull) == 12 * 12 * 12);// centres 1..12: the cubes span [0.75, 12.75)
+    // Size 0, or a cube holding no centre: the nearest voxel. Outside the grid: counted.
+    VoxelVolume<uint8_t> single(unit, range, uint8_t(0));
+    CHECK(markPoints(single, {toPoint<float>(3.2f, 4.0f, 5.0f), toPoint<float>(6.5f, 6.9f, 7.1f), toPoint<float>(40, 0, 0)}, 0.3f) == 1);
+    CHECK(marked(single) == 2);
+    CHECK(single[Index<3>(3, 4, 5)] == 1);
+    CHECK(single[Index<3>(6, 7, 7)] == 1);// 6.5 rounds to even
+  }
+
+  TEST_CASE("Cavities fill and small pieces drop")
+  {
+    // A hollow ball: outer radius 0.3, a bubble of radius 0.1 inside.
+    auto [frame, range] = VoxelFrame::covering(toPoint<float>(-0.4f, -0.4f, -0.4f), toPoint<float>(0.4f, 0.4f, 0.4f), 0.02f);
+    VoxelVolume<float> hollow(frame, range);
+    for(int i : range[0])
+      for(int j : range[1])
+        for(int k : range[2]) {
+          const float r = frame.centre(Index<3>(i, j, k)).norm();
+          hollow.voxels()[i][j][k] = std::max(r - 0.3f, 0.1f - r);
+        }
+    const auto both = marchingCubes(hollow);
+    CHECK(closedAndOriented(both));
+    const auto outer = largestComponents(both);
+    CHECK(closedAndOriented(outer));
+    CHECK(outer.faces().size() < both.faces().size());
+    CHECK(largestComponents(both, 2).faces().size() == both.faces().size());
+    auto filled = clone(hollow);
+    CHECK(fillCavities(filled) > 0);
+    CHECK(filled[Index<3>(20, 20, 20)] < 0);// the centre, in the bubble, now inside
+    CHECK(filled[range.min()] > 0);         // the corner stays outside
+    const auto solid = marchingCubes(filled);
+    CHECK(closedAndOriented(solid));
+    CHECK(solid.faces().size() == outer.faces().size());
+    const double ideal = 4.0 / 3.0 * std::numbers::pi * std::pow(0.3, 3);
+    CHECK(std::abs(double(solid.volume()) - ideal) / ideal < 0.01);
+  }
+
   TEST_CASE("Depth fusion recovers a sphere")
   {
     const float radius = 0.08f;

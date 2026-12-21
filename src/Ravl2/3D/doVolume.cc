@@ -21,6 +21,7 @@
 //! A pipeline like EnkiVision's turntable_surface_mesh.py:
 //! @code
 //! doVolume occupancy --points hull_points.npy --box x0 y0 z0 x1 y1 z1 --voxel 0.001 --out occ.npy
+//!   (or --point-size 0.0015 to mark every voxel under each 1.5 mm hull voxel: no gaps, so no --dilate below)
 //! doVolume fuse --views views.json --like occ.npy --trunc 0.006 --depth-offset 0.003 --out tsdf.npy
 //! doVolume distance --in occ.npy --dilate 0.001 --close 0.001 --fill --out hull.npy
 //! doVolume select --in tsdf.npy --views tsdf_views.npy --min-views 3 --out fused.npy
@@ -28,7 +29,7 @@
 //! doVolume combine --a s.npy --b hull.npy --op max --offset -0.002 --out s.npy
 //! doVolume plane --in s.npy --normal 0 0 1 --offset -0.047 --out s.npy
 //! doVolume smooth --in s.npy --sigma 0.0007 --out s.npy
-//! doVolume mesh --in s.npy --step 4 --out mesh.ply
+//! doVolume mesh --in s.npy --step 4 --fill-cavities --largest 1 --out mesh.ply
 //! @endcode
 //!
 //! A views file (paths relative to it; poses map the volume's frame to the camera, OpenCV camera axes, as
@@ -227,7 +228,11 @@ int main(int argc, char **argv)
   auto *occupancy = app.add_subcommand("occupancy", "Rasterise points (N x 3 .npy) into a grid: their nearest voxels");
   std::string points;
   GridArgs occGrid;
+  float pointSize = 0;
   occupancy->add_option("--points", points, "N x 3 points (float32 or float64)")->required();
+  occupancy->add_option("--point-size", pointSize,
+                        "Each point is a cube of this size: mark every voxel whose centre it holds (e.g. the hull's voxel size). 0: the nearest voxel")
+    ->capture_default_str();
   occGrid.add(occupancy);
   occupancy->add_option("--out", out, "Occupancy .npy (uint8)")->required();
 
@@ -292,7 +297,11 @@ int main(int argc, char **argv)
   float level = 0;
   int step = 1;
   bool ascii = false;
+  bool fillCavitiesFirst = false;
+  size_t largest = 0;
   mesh->add_option("--in", in, "Volume")->required();
+  mesh->add_flag("--fill-cavities", fillCavitiesFirst, "Fill the bubbles inside the object first (outside voxels that can't reach the grid's edge)");
+  mesh->add_option("--largest", largest, "Keep only this many of the largest connected pieces (0: all)")->capture_default_str();
   mesh->add_option("--level", level, "Iso level")->capture_default_str();
   mesh->add_option("--step", step, "Cell size in voxels")->capture_default_str();
   mesh->add_flag("--ascii", ascii, "ASCII PLY");
@@ -379,7 +388,8 @@ int main(int argc, char **argv)
       if(npy.mShape.size() != 2 || npy.mShape[1] != 3 || (npy.mDescr != "<f4" && npy.mDescr != "<f8"))
         throw std::runtime_error("points must be N x 3 float32 or float64");
       VoxelVolume<uint8_t> occ(f, range, uint8_t(0));
-      size_t outside = 0;
+      std::vector<Point<float, 3>> pts;
+      pts.reserve(npy.mShape[0]);
       for(size_t p = 0; p < npy.mShape[0]; p++) {
         std::array<double, 3> xyz {};
         for(size_t c = 0; c < 3; c++) {
@@ -391,12 +401,9 @@ int main(int argc, char **argv)
             std::memcpy(&xyz[c], npy.mBytes.data() + (p * 3 + c) * 8, 8);
           }
         }
-        const auto idx = f.nearest(toPoint<float>(float(xyz[0]), float(xyz[1]), float(xyz[2])));
-        if(range.contains(idx))
-          occ[idx] = 1;
-        else
-          outside++;
+        pts.push_back(toPoint<float>(float(xyz[0]), float(xyz[1]), float(xyz[2])));
       }
+      const size_t outside = markPoints(occ, pts, pointSize);
       saveVoxels(out, occ);
       fmt::print("{} points, {} outside the grid\n", npy.mShape[0], outside);
     } else if(threshold->parsed()) {
@@ -444,7 +451,15 @@ int main(int argc, char **argv)
     } else if(smooth->parsed()) {
       saveVoxels(out, gaussianFilter(loadVoxelsAsFloat(in), sigma));
     } else if(mesh->parsed()) {
-      const auto m = marchingCubes(loadVoxelsAsFloat(in), level, step);
+      auto v = loadVoxelsAsFloat(in);
+      if(fillCavitiesFirst)
+        fmt::print("filled {} voxels of cavities\n", fillCavities(v, level));
+      auto m = marchingCubes(v, level, step);
+      if(largest > 0) {
+        const size_t before = m.faces().size();
+        m = largestComponents(m, largest);
+        fmt::print("kept the {} largest pieces: {} of {} triangles\n", largest, m.faces().size(), before);
+      }
       if(!ioSave(out, m, ascii ? nlohmann::json {{"plyFormat", "ascii"}} : nlohmann::json::object()))
         throw std::runtime_error(fmt::format("Can't save '{}'", out));
       fmt::print("{} vertices, {} triangles, volume {}\n", m.vertices().size(), m.faces().size(), m.volume());
