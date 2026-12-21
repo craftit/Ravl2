@@ -70,11 +70,13 @@ Left in the library, none blocking, roughly by use:
 
 ## 3. Volumes and model building
 
-- Voxel grid, voxel sets and octree, stepping a ray through voxels, turning a mesh into voxels (port: `3D/Voxels`).
-- Silhouette carving (visual hull), voxel distance transform (port: `3D/VisualHull`).
-- Fusing depth maps into a signed distance volume (TSDF), and marching cubes to a mesh (new: RAVL has neither).
-  EnkiVision does these in Python today (`scripts/vision/turntable_surface_mesh.py`, `turntable_bop.py`).
-- The largest item: about 7k lines of RAVL plus the new parts.
+- Done: dense voxel grids (`VoxelVolume`), fusing depth maps into a signed distance volume (TSDF), the voxel
+  distance transform, morphology on voxel grids, the visual hull from silhouette and free-space counts, and
+  marching cubes to a mesh (`DepthFusion.hh`, `VoxelGrid.hh`,
+  `MarchingCubes.hh`, the `doVolume` tool). They match EnkiVision's Python
+  (`scripts/vision/turntable_surface_mesh.py`).
+- Left: voxel sets and octrees, stepping a ray through voxels, turning a mesh into voxels (port: `3D/Voxels`);
+  smoothing that skips NaN voxels; threads for fusion; a 3D view of volumes in Display.
 
 ## 4. Later, as needed
 

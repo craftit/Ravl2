@@ -93,6 +93,9 @@ namespace Ravl2
     //! The smallest box holding every vertex; none for an empty mesh.
     [[nodiscard]] std::optional<Range<RealT,3>> bounds() const;
 
+    //! The volume enclosed by a closed mesh: positive when its faces point outwards, negative when they point in.
+    [[nodiscard]] RealT volume() const;
+
     //! Recompute each face's unit normal from its vertices (zero for a degenerate face).
     void updateFaceNormals();
 
@@ -280,6 +283,19 @@ namespace Ravl2
       hi = hi.cwiseMax(v.position());
     }
     return Range<RealT,3>(lo, hi);
+  }
+
+  template<class RealT>
+  RealT TriMesh<RealT>::volume() const
+  {
+    double sum = 0;
+    for(const auto &face : mFaces) {
+      const Vector<double,3> a = position(face, 0).template cast<double>();
+      const Vector<double,3> b = position(face, 1).template cast<double>();
+      const Vector<double,3> c = position(face, 2).template cast<double>();
+      sum += a.dot(b.cross(c));
+    }
+    return RealT(sum / 6.0);
   }
 
   template<class RealT>

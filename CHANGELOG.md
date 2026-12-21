@@ -536,6 +536,25 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Signed distance volumes and model building (`3D/VoxelGrid.hh`, `3D/DepthFusion.hh`, `3D/MarchingCubes.hh`):
+  - `VoxelFrame` (a grid's origin and voxel size) and `VoxelVolume<T>` (a grid with its frame). Functions on a bare
+    `Array` work in voxels; on a `VoxelVolume`, in world units.
+  - Exact Euclidean distance transforms (`squaredDistanceToSet`, `signedDistance`: positive outside, measured to the
+    voxels' surface, or between centres as scipy's `distance_transform_edt`); `dilate`, `erode`, `close`,
+    `fillHoles`, `gaussianFilter` (as scipy's) and `boundByPlane`.
+  - `TsdfVolume` fuses depth maps (16 bit or float) into a truncated signed distance with weights and view counts
+    (constant, view angle or depth noise weighting; a depth offset; NaN where no view reached), and carries on from
+    a saved state.
+  - `ViewCounts`: per voxel, the mask views it was in the image of, in the silhouette of, and the depth views that
+    saw past it; `hull()` gives the visual hull, tolerating views that didn't see a voxel.
+  - `marchingCubes` to a closed, outward `TriMesh` (ambiguous cells resolved consistently, no cracks; NaN cells
+    skipped; a step for coarser meshes). `projectVoxels`: the one voxel-to-pixel projection they all use.
+  - Volumes save as numpy `.npy` with a `.json` frame beside them (`saveVoxels`, `loadVoxels`,
+    `loadVoxelsAsFloat`, `readNpy`). `TriMesh::volume()`.
+  - Matches scipy and EnkiVision's Python fusion; 27 M voxels × 64 views of 848×480 fuse in 8 s on one thread.
+- `doVolume`: the steps above as subcommands (`fuse`, `count`, `hull`, `occupancy`, `threshold`, `distance`,
+  `select`, `combine`, `plane`, `smooth`, `mesh`, `slice`, `stats`) on `.npy` volumes, lengths in metres, for
+  trying variants without code.
 - Mesh files (`3D/MeshIO.hh`): `readObj`/`writeObj` (Wavefront OBJ with MTL materials: textures, colours) and
   `readPly`/`writePly` (ASCII, binary little and big endian; BOP's and MeshLab's texture layouts), registered with
   RavlIO, so `ioLoad`/`ioSave` read and write `TriMesh<float>` and `TexTriMesh<float>` as `.obj` and `.ply`

@@ -16,6 +16,9 @@ add_library (Ravl2x3D
   TexTriMesh.cc TexTriMesh.hh
   MeshShapes.cc MeshShapes.hh
   MeshIO.cc MeshIO.hh
+  VoxelGrid.cc VoxelGrid.hh
+  MarchingCubes.cc MarchingCubes.hh
+  DepthFusion.cc DepthFusion.hh
 )
 
 add_library(ravl2::Ravl2x3D ALIAS Ravl2x3D)
@@ -41,3 +44,7 @@ if(NOT BUILD_SHARED_LIBS)
 endif()
 
 
+
+# doVolume: signed distance volumes a step at a time (fuse, distance, combine, smooth, mesh, slice).
+add_executable(doVolume doVolume.cc)
+target_link_libraries(doVolume PRIVATE RAVL2_options RAVL2_warnings Ravl2x3D Ravl2ImageIO CLI11::CLI11)

@@ -51,7 +51,9 @@ cmake -DRAVL2_BUILD_EXAMPLES=OFF ..
 
 The library is organized into modules under `src/Ravl2/`:
 
-- **3D**: 3D geometry, pinhole cameras, triangle meshes (faces hold vertex indices), mesh files (OBJ, PLY; `MeshIO.hh`)
+- **3D**: 3D geometry, pinhole cameras, triangle meshes (faces hold vertex indices), mesh files (OBJ, PLY; `MeshIO.hh`),
+  signed distance volumes: depth fusion, distance transforms, marching cubes (`DepthFusion.hh`, `VoxelGrid.hh`,
+  `MarchingCubes.hh`; the `doVolume` tool)
 - **Display**: Debug visualization system with multiple backends (SDL2+bgfx+ImGui)
   - `Backends/`: Rendering backend implementations
   - `Commands/`: Display command handling
