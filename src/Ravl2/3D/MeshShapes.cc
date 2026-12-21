@@ -27,11 +27,11 @@ namespace Ravl2 {
     vertex[3] = Vertex<float>(toPoint<float>( hSize,-hSize,0),norm);
     
     std::vector<Tri<float>> tri(2);
-    tri[0] = Tri<float>(vertex[0],vertex[2],vertex[1],TexPnt(0,0),TexPnt(1,1),TexPnt(0,1));
-    tri[1] = Tri<float>(vertex[0],vertex[3],vertex[2],TexPnt(0,0),TexPnt(1,0),TexPnt(1,1));
+    tri[0] = Tri<float>(0,2,1,TexPnt(0,0),TexPnt(1,1),TexPnt(0,1));
+    tri[1] = Tri<float>(0,3,2,TexPnt(0,0),TexPnt(1,0),TexPnt(1,1));
     
-    tri[0].SetFaceNormal(norm);
-    tri[1].SetFaceNormal(norm);
+    tri[0].setFaceNormal(norm);
+    tri[1].setFaceNormal(norm);
     
     return TriMesh<float>(std::move(vertex),std::move(tri),true);
   }
@@ -70,31 +70,31 @@ namespace Ravl2 {
     float tc5 = 1.0f - sep;
     
     // Front
-    tri[tn++] = Tri<float>(vertex[0],vertex[1],vertex[2],TexPnt(tr0,tc0),TexPnt(tr0,tc1),TexPnt(tr1,tc1));
-    tri[tn++] = Tri<float>(vertex[2],vertex[3],vertex[0],TexPnt(tr1,tc1),TexPnt(tr1,tc0),TexPnt(tr0,tc0));
+    tri[tn++] = Tri<float>(0,1,2,TexPnt(tr0,tc0),TexPnt(tr0,tc1),TexPnt(tr1,tc1));
+    tri[tn++] = Tri<float>(2,3,0,TexPnt(tr1,tc1),TexPnt(tr1,tc0),TexPnt(tr0,tc0));
     
     // Back
-    tri[tn++] = Tri<float>(vertex[6],vertex[5],vertex[4],TexPnt(tr2,tc0),TexPnt(tr2,tc1),TexPnt(tr3,tc1));
-    tri[tn++] = Tri<float>(vertex[4],vertex[7],vertex[6],TexPnt(tr3,tc1),TexPnt(tr3,tc0),TexPnt(tr2,tc0));
+    tri[tn++] = Tri<float>(6,5,4,TexPnt(tr2,tc0),TexPnt(tr2,tc1),TexPnt(tr3,tc1));
+    tri[tn++] = Tri<float>(4,7,6,TexPnt(tr3,tc1),TexPnt(tr3,tc0),TexPnt(tr2,tc0));
     
     // Top
-    tri[tn++] = Tri<float>(vertex[4],vertex[5],vertex[1],TexPnt(tr0,tc2),TexPnt(tr0,tc3),TexPnt(tr1,tc3));
-    tri[tn++] = Tri<float>(vertex[0],vertex[4],vertex[1],TexPnt(tr1,tc2),TexPnt(tr0,tc2),TexPnt(tr1,tc3));
+    tri[tn++] = Tri<float>(4,5,1,TexPnt(tr0,tc2),TexPnt(tr0,tc3),TexPnt(tr1,tc3));
+    tri[tn++] = Tri<float>(0,4,1,TexPnt(tr1,tc2),TexPnt(tr0,tc2),TexPnt(tr1,tc3));
     
     // Bottom
-    tri[tn++] = Tri<float>(vertex[7],vertex[3],vertex[2],TexPnt(tr2,tc2),TexPnt(tr3,tc2),TexPnt(tr3,tc3));
-    tri[tn++] = Tri<float>(vertex[2],vertex[6],vertex[7],TexPnt(tr3,tc3),TexPnt(tr2,tc3),TexPnt(tr2,tc2));
+    tri[tn++] = Tri<float>(7,3,2,TexPnt(tr2,tc2),TexPnt(tr3,tc2),TexPnt(tr3,tc3));
+    tri[tn++] = Tri<float>(2,6,7,TexPnt(tr3,tc3),TexPnt(tr2,tc3),TexPnt(tr2,tc2));
     
     // Left
-    tri[tn++] = Tri<float>(vertex[4],vertex[0],vertex[7],TexPnt(tr0,tc4),TexPnt(tr0,tc5),TexPnt(tr1,tc4));
-    tri[tn++] = Tri<float>(vertex[0],vertex[3],vertex[7],TexPnt(tr0,tc5),TexPnt(tr1,tc5),TexPnt(tr1,tc4));
+    tri[tn++] = Tri<float>(4,0,7,TexPnt(tr0,tc4),TexPnt(tr0,tc5),TexPnt(tr1,tc4));
+    tri[tn++] = Tri<float>(0,3,7,TexPnt(tr0,tc5),TexPnt(tr1,tc5),TexPnt(tr1,tc4));
     
     // Right
-    tri[tn++] = Tri<float>(vertex[1],vertex[5],vertex[2],TexPnt(tr2,tc5),TexPnt(tr2,tc4),TexPnt(tr3,tc5));
-    tri[tn++] = Tri<float>(vertex[5],vertex[6],vertex[2],TexPnt(tr2,tc4),TexPnt(tr3,tc4),TexPnt(tr3,tc5));
+    tri[tn++] = Tri<float>(1,5,2,TexPnt(tr2,tc5),TexPnt(tr2,tc4),TexPnt(tr3,tc5));
+    tri[tn++] = Tri<float>(5,6,2,TexPnt(tr2,tc4),TexPnt(tr3,tc4),TexPnt(tr3,tc5));
     
     TriMesh<float> ret(std::move(vertex),std::move(tri),true);
-    ret.UpdateVertexNormals();
+    ret.updateVertexNormals();
     return ret;
   }
   
@@ -103,14 +103,12 @@ namespace Ravl2 {
   // TODO: Fill in normals as we go
   
   TriMesh<float> createTriMeshSphere(unsigned layers,unsigned slices,float radius) {
-    RavlAssert(layers >= 1);
-    RavlAssert(slices >= 2);
     if(slices < 3) {
-      SPDLOG_ERROR("Can't create sphere with less than two slices");
+      SPDLOG_ERROR("Can't create sphere with less than three slices");
       return TriMesh<float>();
     }
     if(layers < 2) {
-      SPDLOG_ERROR("Can't create sphere with less than two layer");
+      SPDLOG_ERROR("Can't create sphere with less than two layers");
       return TriMesh<float>();
     }
     float texRowSize = 1.0f/float(layers);
@@ -162,7 +160,7 @@ namespace Ravl2 {
       float texCol0 = texColSize * float(s);
       float texCol1 = texCol0 + texColSize;
       
-      tri[tn++] = Tri<float>(vertex[topVert],vertex[vn-1],vertex[vn],
+      tri[tn++] = Tri<float>(topVert,vn-1,vn,
                        TexPnt(texRow0,texCol0 + texColSize/2.0f),TexPnt(texRow1,texCol0),TexPnt(texRow1,texCol1));
       
       vLastLayer[s] = vn;
@@ -173,7 +171,7 @@ namespace Ravl2 {
       float texCol0 = 0;
       float texCol1 = texColSize;
 
-      tri[tn++] = Tri<float>(vertex[topVert], vertex[vn - 1], vertex[vLastLayer[0]],
+      tri[tn++] = Tri<float>(topVert,vn - 1,vLastLayer[0],
                              TexPnt(texRow0, texCol0 + texColSize / 2.0f), TexPnt(texRow1, texCol0), TexPnt(texRow1, texCol1));
     }
     
@@ -198,10 +196,10 @@ namespace Ravl2 {
         float texCol1 = texCol0 + texColSize;
         
 	// Put in face triangles.
-        tri[tn++] = Tri<float>(vertex[vn],vertex[lastTopVert],vertex[lastBotVert],
+        tri[tn++] = Tri<float>(vn,lastTopVert,lastBotVert,
                          TexPnt(texRow1,texCol1),TexPnt(texRow0,texCol0),TexPnt(texRow1,texCol0));
         
-        tri[tn++] = Tri<float>(vertex[vLastLayer[s]],vertex[lastTopVert],vertex[vn],
+        tri[tn++] = Tri<float>(vLastLayer[s],lastTopVert,vn,
                          TexPnt(texRow0,texCol1),TexPnt(texRow0,texCol0),TexPnt(texRow1,texCol1));
         
 	// Put in new vertex.
@@ -215,10 +213,10 @@ namespace Ravl2 {
       float texCol1 = texColSize;
       
       // Put in final face triangles.
-      tri[tn++] = Tri<float>(vertex[firstVirt],vertex[lastTopVert],vertex[lastBotVert],
+      tri[tn++] = Tri<float>(firstVirt,lastTopVert,lastBotVert,
                        TexPnt(texRow1,texCol1),TexPnt(texRow0,texCol0),TexPnt(texRow1,texCol0));
       
-      tri[tn++] = Tri<float>(vertex[vLastLayer[0]],vertex[lastTopVert],vertex[firstVirt],
+      tri[tn++] = Tri<float>(vLastLayer[0],lastTopVert,firstVirt,
                        TexPnt(texRow0,texCol1),TexPnt(texRow0,texCol0),TexPnt(texRow1,texCol1));
       
       vLastLayer[0] = firstVirt;
@@ -238,10 +236,10 @@ namespace Ravl2 {
       float texCol0 = 0;
       float texCol1 = texColSize;
 
-      //tri[tn++] = Tri<float>(vertex[vLastLayer[slices-1]],vertex[botVert],vertex[nextVert],
+      //tri[tn++] = Tri<float>(vLastLayer[slices-1],botVert,nextVert,
       //                 TexPnt(texRow0,texCol1),TexPnt(texRow0,texCol0),TexPnt(texRow1,texCol0 + texColSize/2.0));
 
-      tri[tn++] = Tri<float>(vertex[nextVert], vertex[vLastLayer[slices - 1]], vertex[botVert],
+      tri[tn++] = Tri<float>(nextVert,vLastLayer[slices - 1],botVert,
                              TexPnt(texRow0, texCol1), TexPnt(texRow0, texCol0), TexPnt(texRow1, texCol0 + texColSize / 2.0f));
     }
     
@@ -255,7 +253,7 @@ namespace Ravl2 {
       float texCol0 = texColSize * float(s);
       float texCol1 = texCol0 + texColSize;
       
-      tri[tn++] = Tri<float>(vertex[nextVert],vertex[lastVert],vertex[botVert],
+      tri[tn++] = Tri<float>(nextVert,lastVert,botVert,
                        TexPnt(texRow0,texCol1),TexPnt(texRow0,texCol0),TexPnt(texRow1,texCol0 + texColSize/2.0f));
       
       lastVert = nextVert;
@@ -266,7 +264,7 @@ namespace Ravl2 {
     
     TriMesh<float> ret(std::move(vertex),std::move(tri),true);
     //ret.GenerateTextureCoords();
-    ret.UpdateVertexNormals();
+    ret.updateVertexNormals();
     return ret;
   }
   

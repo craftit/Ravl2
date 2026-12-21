@@ -33,10 +33,10 @@ namespace Ravl2
   {
     if(!model)
       return;
-    center = model->Centroid();
+    center = model->centroid();
     extent = 0;
 
-    for(auto const &vert : model->Vertices()) {
+    for(auto const &vert : model->vertices()) {
       RealT dist = euclidDistance(vert.position(), center);
       if(dist > extent)
 	extent = dist;
@@ -95,7 +95,7 @@ namespace Ravl2
     }
     // Render
     Canvas3DRenderMode eMode = canvas.GetRenderMode();
-    const std::vector<Vertex<RealT>> &verts = model->Vertices();
+    const std::vector<Vertex<RealT>> &verts = model->vertices();
 
     if(mUseMeshColour) {
       glEnable(GL_COLOR_MATERIAL);
@@ -121,11 +121,11 @@ namespace Ravl2
       }
 	break;
       case C3D_WIRE: {
-	for(auto const &it : model->Faces()) {
+	for(auto const &it : model->faces()) {
 	  glBegin(GL_LINE_LOOP);// GL_LINE is a polygon mode, not a primitive
-	  glArrayElement(GLint(model->index(it, 0)));
-	  glArrayElement(GLint(model->index(it, 1)));
-	  glArrayElement(GLint(model->index(it, 2)));
+	  glArrayElement(GLint(it.vertexIndex(0)));
+	  glArrayElement(GLint(it.vertexIndex(1)));
+	  glArrayElement(GLint(it.vertexIndex(2)));
 	  glEnd();
 	}
       } break;
@@ -135,15 +135,15 @@ namespace Ravl2
 	glGetIntegerv(GL_SHADE_MODEL, &eGLShadeModel);
 	glShadeModel(GL_FLAT); // Flat shading
 	// Draw filled polygon
-	for(auto const &it : model->Faces()) {
+	for(auto const &it : model->faces()) {
 	  if(mUseMeshColour) {
 	    GLColour(it.Colour());
 	  }
 	  GLNormal(it.FaceNormal());
 	  glBegin(GL_POLYGON);
-	  glArrayElement(GLint(model->index(it, 0)));
-	  glArrayElement(GLint(model->index(it, 1)));
-	  glArrayElement(GLint(model->index(it, 2)));
+	  glArrayElement(GLint(it.vertexIndex(0)));
+	  glArrayElement(GLint(it.vertexIndex(1)));
+	  glArrayElement(GLint(it.vertexIndex(2)));
 	  glEnd();
 	}
 	glShadeModel(GLenum(eGLShadeModel)); // Restore old shade model
@@ -154,14 +154,14 @@ namespace Ravl2
 	glGetIntegerv(GL_SHADE_MODEL, &eGLShadeModel);
 	glShadeModel(GL_SMOOTH); // Flat shading
 	// Draw filled polygon
-	for(auto const &it : model->Faces()) {
+	for(auto const &it : model->faces()) {
 	  if(mUseMeshColour) {
 	    GLColour(it.Colour());
 	  }
 	  glBegin(GL_POLYGON);
-	  glArrayElement(GLint(model->index(it, 0)));
-	  glArrayElement(GLint(model->index(it, 1)));
-	  glArrayElement(GLint(model->index(it, 2)));
+	  glArrayElement(GLint(it.vertexIndex(0)));
+	  glArrayElement(GLint(it.vertexIndex(1)));
+	  glArrayElement(GLint(it.vertexIndex(2)));
 	  glEnd();
 	}
 	glShadeModel(GLenum(eGLShadeModel)); // Restore old shade model

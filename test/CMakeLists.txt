@@ -66,6 +66,7 @@ add_executable(tests
         test_quaternion.cc
         test_RankedScoreArray.cc
         test_3d.cc
+        test_mesh.cc
         test_io.cc
         test_ThreadedQueue.cc
         test_warpScale.cc

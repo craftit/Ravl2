@@ -1,4 +1,4 @@
-// This file is part of RAVL, Recognition And Vision Library 
+// This file is part of RAVL, Recognition And Vision Library
 // Copyright (C) 2002, University of Surrey
 // This code may be redistributed under the terms of the GNU Lesser
 // General Public License (LGPL). See the lgpl.licence file for details or
@@ -9,122 +9,148 @@
 
 #pragma once
 
+#include <string>
+#include <type_traits>
 #include <vector>
+#include <cereal/types/base_class.hpp>
+#include <cereal/types/string.hpp>
 #include "Ravl2/3D/TriMesh.hh"
 #include "Ravl2/Array.hh"
 #include "Ravl2/Pixel/Pixel.hh"
 
 namespace Ravl2 {
-  
-  //: Textured tri mesh body.
-  // Adds texture to a TriMeshC
+
+  //! A triangle mesh with texture images.
+  //! A face's texture number picks the image, and its texture coordinates (row, col) in [0, 1] place it.
+  //! Each texture may have a file name, which mesh files refer to.
+  //!
+  //! Copies are deep: a copied mesh has its own copies of the texture images, as of the vertices.
 
   template<class RealT,class PixelT = PixelRGB8>
   class TexTriMesh
     : public TriMesh<RealT>
   {
   public:
-    //: Default constructor
+    //! An empty mesh.
     TexTriMesh() = default;
 
-    //: Copy constructor
-    TexTriMesh(const TexTriMesh& oth);
-
-    //: Construct from an array of vertices and an array of indices.
-    // Successive triples are taken from faceIndices to form the faces in the mesh.
-    // A texture map and texture coordinates are generated for the mesh.
-    TexTriMesh(const std::vector<Vector<RealT,3>> &newVertices,
-		    const std::vector<unsigned> &faceIndices)
-      : TriMesh<RealT>(newVertices,faceIndices)
-    { GenerateTextureMap(); }
-
-    //: Construct from an array of vertices and an array of tri's.
-    // The Tri<RealT>'s must refer to elements in 'v'.
-    // A texture map and texture coordinates are generated for the mesh.
-    TexTriMesh(std::vector<Vertex<RealT>> &&newVertices,
-		std::vector<Tri<RealT>> &&newFaces,
-                    bool generateTexCoords = true)
-      : TriMesh<RealT>(std::move(newVertices),std::move(newFaces),false)
-    { if(generateTexCoords) GenerateTextureMap(); }
-
-    //: Construct from an array of vertices, an array of tri's and the texture images.
-    // The Tri<RealT>'s must refer to elements in 'v' and must have texture coordinates.
-    TexTriMesh(std::vector<Vertex<RealT>> &&newVertices,
-		std::vector<Tri<RealT>> &&newFaces,
-		    const std::vector< Array<PixelT,2> >& textures,
-		    const std::vector< std::string >& texFilenames = std::vector< std::string >())
-      : TriMesh<RealT>(std::move(newVertices),std::move(newFaces),true),
-	m_textures(textures),
-	m_strFilenames(texFilenames)
+    //! A textured mesh from a mesh and its textures.
+    explicit TexTriMesh(TriMesh<RealT> mesh,
+                        std::vector<Array<PixelT,2>> textures = {},
+                        std::vector<std::string> texFilenames = {})
+      : TriMesh<RealT>(std::move(mesh)),
+        mTextures(std::move(textures)),
+        mFilenames(std::move(texFilenames))
     {}
 
+    //! A textured mesh from vertices, faces with texture coordinates, and the textures.
+    //! @throws std::out_of_range if a face refers to a vertex that isn't in the list.
+    TexTriMesh(std::vector<Vertex<RealT>> vertices,
+               std::vector<Tri<RealT>> faces,
+               std::vector<Array<PixelT,2>> textures,
+               std::vector<std::string> texFilenames = {})
+      : TriMesh<RealT>(std::move(vertices),std::move(faces),true),
+        mTextures(std::move(textures)),
+        mFilenames(std::move(texFilenames))
+    {}
 
-  public:
-    [[nodiscard]] std::vector< Array<PixelRGB8,2> >& Textures()
-    { return m_textures; }
-    //: Access the textures.
+    //! Deep copy.
+    TexTriMesh(const TexTriMesh &oth)
+      : TriMesh<RealT>(oth),
+        mTextures(cloneTextures(oth.mTextures)),
+        mFilenames(oth.mFilenames)
+    {}
 
-    [[nodiscard]] const std::vector< Array<PixelRGB8,2> >& Textures() const
-    { return m_textures; }
-    //: Access the textures.
+    //! Deep copy.
+    TexTriMesh &operator=(const TexTriMesh &oth)
+    {
+      if(this != &oth) {
+        TriMesh<RealT>::operator=(oth);
+        mTextures = cloneTextures(oth.mTextures);
+        mFilenames = oth.mFilenames;
+      }
+      return *this;
+    }
 
-    [[nodiscard]] auto NumTextures() const
-    { return m_textures.size(); }
-    //: Return the number of textures
+    TexTriMesh(TexTriMesh &&) noexcept = default;
+    TexTriMesh &operator=(TexTriMesh &&) noexcept = default;
+    ~TexTriMesh() = default;
 
-    [[nodiscard]] std::vector< std::string >& TexFilenames()
-    { return m_strFilenames; }
-    //: Access the textures.
+    //! The texture images.
+    [[nodiscard]] std::vector<Array<PixelT,2>> &textures()
+    { return mTextures; }
 
-    [[nodiscard]] const std::vector< std::string >& TexFilenames() const
-    { return m_strFilenames; }
-    //: Access the textures.
-    
-    bool GenerateTextureMap(void);
-    //: Automatically generate texture coordinates and a texture image
+    //! The texture images.
+    [[nodiscard]] const std::vector<Array<PixelT,2>> &textures() const
+    { return mTextures; }
 
-    //! Serialization support
+    //! The number of textures.
+    [[nodiscard]] size_t numTextures() const
+    { return mTextures.size(); }
+
+    //! The textures' file names, by texture number (may be fewer than the textures).
+    [[nodiscard]] std::vector<std::string> &texFilenames()
+    { return mFilenames; }
+
+    //! The textures' file names, by texture number (may be fewer than the textures).
+    [[nodiscard]] const std::vector<std::string> &texFilenames() const
+    { return mFilenames; }
+
+    //! Give every face its own patch of one new texture (see TriMesh::generateTextureCoords()), replacing
+    //! any textures: a size x size image (light grey for PixelRGB8, else PixelT {}), named "texture.png".
+    //! @return false for a mesh with no faces.
+    bool generateTextureMap(int size = 1024);
+
+    //! Serialization: the mesh, then the textures and their file names.
+    //! (save and load, not serialize, so they hide TriMesh's rather than conflict with them.)
     template <class Archive>
-    void serialize(Archive &archive)
+    void save(Archive &archive) const
     {
       archive(cereal::base_class<TriMesh<RealT>>(this),
-              CEREAL_NVP(m_textures),
-              CEREAL_NVP(m_strFilenames));
+              cereal::make_nvp("textures", mTextures),
+              cereal::make_nvp("filenames", mFilenames));
     }
-    
-  protected:
-    // The texture images and associated filenames
-    std::vector< Array<PixelT ,2> > m_textures;
-    std::vector< std::string > m_strFilenames;
+
+    //! Serialization.
+    template <class Archive>
+    void load(Archive &archive)
+    {
+      archive(cereal::base_class<TriMesh<RealT>>(this),
+              cereal::make_nvp("textures", mTextures),
+              cereal::make_nvp("filenames", mFilenames));
+    }
+
+  private:
+    static std::vector<Array<PixelT,2>> cloneTextures(const std::vector<Array<PixelT,2>> &from)
+    {
+      std::vector<Array<PixelT,2>> ret;
+      ret.reserve(from.size());
+      for(const auto &tex : from) {
+        ret.push_back(clone(tex));
+      }
+      return ret;
+    }
+
+    std::vector<Array<PixelT,2>> mTextures;
+    std::vector<std::string> mFilenames;
   };
 
   template<class RealT,class PixelT>
-  TexTriMesh<RealT,PixelT>::TexTriMesh(const TexTriMesh<RealT,PixelT>& oth)
-   : TriMesh<RealT>(oth)
+  bool TexTriMesh<RealT,PixelT>::generateTextureMap(int size)
   {
-    // Copy the textures
-    m_strFilenames = oth.m_strFilenames;
-    m_textures.reserve(oth.m_textures.size());
-    for(auto &tex : oth.m_textures) {
-      m_textures.push_back(clone(tex));
+    if(!this->generateTextureCoords())
+      return false;
+    Array<PixelT,2> image({size, size});
+    if constexpr(std::is_same_v<PixelT, PixelRGB8>) {
+      fill(image, Tri<RealT>().colour());
+    } else {
+      fill(image, PixelT {});
     }
-  }
-
-  template<class RealT,class PixelT>
-  bool TexTriMesh<RealT,PixelT>::GenerateTextureMap(void)
-  {
-    // Create coordinates.
-    this->GenerateTextureCoords();
-
-    // Create the texture image
-    m_textures.push_back(Array<PixelT,2>({1024,1024}));
-    m_strFilenames.emplace_back("texture.ppm");
-
-    // Done
+    mTextures = {image};
+    mFilenames = {"texture.png"};
     return true;
   }
 
   extern template class TexTriMesh<float,PixelRGB8>;
 
 }
-

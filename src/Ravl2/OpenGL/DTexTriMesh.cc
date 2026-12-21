@@ -44,7 +44,7 @@ namespace Ravl2 {
       return false;
 #if 0
     // Setup GL texturing if it's not already done
-    if (texNames.size() == 0 && tmodel->NumTextures() != 0) {
+    if (texNames.size() == 0 && tmodel->numTextures() != 0) {
       ONDEBUG(std::cerr << "creating tex names\n");
 
       //roate texture coordinates
@@ -55,14 +55,14 @@ namespace Ravl2 {
       // Not sure what this line does...
       glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
       // Allocate textures
-      texNames = std::vector<unsigned int>(tmodel->NumTextures());
+      texNames = std::vector<unsigned int>(tmodel->numTextures());
       
       // Remeber the context we about to allocate the textures in
       m_glContext = canvas.GUIGLContext();
       
       // Create texture name
-      glGenTextures(tmodel->NumTextures(), &(texNames[0]));
-      for(int i = 0; i < tmodel.NumTextures(); i++)
+      glGenTextures(tmodel->numTextures(), &(texNames[0]));
+      for(int i = 0; i < tmodel->numTextures(); i++)
       {
         //cerr << "texture:" << i << std::endl;
         glBindTexture(GL_TEXTURE_2D, texNames[i]);
@@ -73,7 +73,7 @@ namespace Ravl2 {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 
         // Setup texture image
-        const Array<PixelRGB8,2> &curTexture = tmodel.Textures()[i];
+        const Array<PixelRGB8,2> &curTexture = tmodel->textures()[i];
         //cerr << "size:" << curTexture.range(1).size() << "  " << curTexture.range(0).size() << std::endl;
 
         int newRows = PowerOfTwo(curTexture.range(0).size());
@@ -116,7 +116,7 @@ namespace Ravl2 {
     }
     // Render
     Canvas3DRenderMode eMode = canvas.GetRenderMode();
-    const std::vector<Vertex<RealT>> &verts = tmodel.Vertices();
+    const std::vector<Vertex<RealT>> &verts = tmodel->vertices();
 
 #if USEMESHCOLOUR
     glEnable(GL_COLOR_MATERIAL);
@@ -155,15 +155,15 @@ namespace Ravl2 {
       glDrawArrays(GL_POINTS,0,verts.size());
       break;
     case C3D_WIRE:
-      for(SArray1dIterC<Tri<RealT>> it(tmodel.Faces());it;it++) {
+      for(SArray1dIterC<Tri<RealT>> it(tmodel->faces());it;it++) {
         glBindTexture(GL_TEXTURE_2D,texNames[it->TextureID()]);
         glBegin(GL_LINE_LOOP);
-        GLTexCoord(it->TextureCoord(0));
-        glArrayElement(tmodel.Index(*it,0));
-        GLTexCoord(it->TextureCoord(1));
-        glArrayElement(tmodel.Index(*it,1));
-        GLTexCoord(it->TextureCoord(2));
-        glArrayElement(tmodel.Index(*it,2));
+        GLTexCoord(it->textureCoord(0));
+        glArrayElement(it->vertexIndex(0));
+        GLTexCoord(it->textureCoord(1));
+        glArrayElement(it->vertexIndex(1));
+        GLTexCoord(it->textureCoord(2));
+        glArrayElement(it->vertexIndex(2));
         glEnd();
       }
       break;
@@ -173,7 +173,7 @@ namespace Ravl2 {
       glGetIntegerv(GL_SHADE_MODEL,&eGLShadeModel);
       glShadeModel(GL_FLAT); // Flat shading
       // Draw filled polygon
-      for(SArray1dIterC<Tri<RealT>> it(tmodel.Faces());it;it++) {
+      for(SArray1dIterC<Tri<RealT>> it(tmodel->faces());it;it++) {
 #if USEMESHCOLOUR
         glColor3ubv(&(it->Colour()[0]));
 #endif
@@ -181,13 +181,13 @@ namespace Ravl2 {
         //cerr << "textureid:" << int(it->TextureID()) << std::endl;
         glBindTexture(GL_TEXTURE_2D, texNames[it->TextureID()]);
         glBegin(GL_POLYGON);
-        //cerr << "tc: " << it->TextureCoord(0) << "  " << it->TextureCoord(1) << "  " << it->TextureCoord(2) << std::endl;
-        GLTexCoord(it->TextureCoord(0));
-        glArrayElement(tmodel.Index(*it, 0));
-        GLTexCoord(it->TextureCoord(1));
-        glArrayElement(tmodel.Index(*it, 1));
-        GLTexCoord(it->TextureCoord(2));
-        glArrayElement(tmodel.Index(*it, 2));
+        //cerr << "tc: " << it->textureCoord(0) << "  " << it->textureCoord(1) << "  " << it->textureCoord(2) << std::endl;
+        GLTexCoord(it->textureCoord(0));
+        glArrayElement(it->vertexIndex(0));
+        GLTexCoord(it->textureCoord(1));
+        glArrayElement(it->vertexIndex(1));
+        GLTexCoord(it->textureCoord(2));
+        glArrayElement(it->vertexIndex(2));
         glEnd();
       }
       glShadeModel((GLenum)eGLShadeModel); // Restore old shade model
@@ -198,7 +198,7 @@ namespace Ravl2 {
       glGetIntegerv(GL_SHADE_MODEL, &eGLShadeModel);
       glShadeModel(GL_SMOOTH); // smooth shading
       // Draw filled polygon
-      for(SArray1dIterC<Tri<RealT>> it(model.Faces()); it; it++)
+      for(SArray1dIterC<Tri<RealT>> it(model->faces()); it; it++)
       {
 #if USEMESHCOLOUR
         glColor3ubv(&(it->Colour()[0]));
@@ -207,13 +207,13 @@ namespace Ravl2 {
         glBindTexture(GL_TEXTURE_2D, texNames[it->TextureID()]);
         //glBegin(GL_POLYGON);
         glBegin(GL_TRIANGLES);
-        //cerr << "tc: " << it->TextureCoord(0) << "  " << it->TextureCoord(1) << "  " << it->TextureCoord(2) << std::endl;
-        GLTexCoord(it->TextureCoord(0));
-        glArrayElement(tmodel.Index(*it, 0));
-        GLTexCoord(it->TextureCoord(1));
-        glArrayElement(tmodel.Index(*it, 1));
-        GLTexCoord(it->TextureCoord(2));
-        glArrayElement(tmodel.Index(*it, 2));
+        //cerr << "tc: " << it->textureCoord(0) << "  " << it->textureCoord(1) << "  " << it->textureCoord(2) << std::endl;
+        GLTexCoord(it->textureCoord(0));
+        glArrayElement(it->vertexIndex(0));
+        GLTexCoord(it->textureCoord(1));
+        glArrayElement(it->vertexIndex(1));
+        GLTexCoord(it->textureCoord(2));
+        glArrayElement(it->vertexIndex(2));
         glEnd();
       }
       glShadeModel((GLenum)eGLShadeModel); // Restore old shade model

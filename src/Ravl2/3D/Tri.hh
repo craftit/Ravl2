@@ -1,4 +1,4 @@
-// This file is part of RAVL, Recognition And Vision Library 
+// This file is part of RAVL, Recognition And Vision Library
 // Copyright (C) 2002, University of Surrey
 // This code may be redistributed under the terms of the GNU Lesser
 // General Public License (LGPL). See the lgpl.licence file for details or
@@ -10,203 +10,138 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
+#include <cereal/cereal.hpp>
+#include <cereal/types/array.hpp>
 #include "Ravl2/3D/Vertex.hh"
 #include "Ravl2/Assert.hh"
 #include "Ravl2/Types.hh"
 #include "Ravl2/Pixel/Pixel.hh"
-#include "Ravl2/Geometry/Geometry.hh"
 
 namespace Ravl2
 {
-  //! Triangle in TriMesh.
-  // Tri's must be associated with a tri set, in the parent
-  // triset goes out of scope the behaviour of a tri from
-  // it is undefined.
+  //! A triangle in a TriMesh: the indices of its three vertices in the mesh's vertex list, a texture
+  //! coordinate for each corner, its face normal, a colour and a texture number.
+  //!
+  //! The vertices are in counter-clockwise order seen from the front: the face normal is
+  //! (v1 - v0) x (v2 - v0), normalised. Texture coordinates are (row, col) in [0, 1] with row 0 at the
+  //! top of the texture image, the same order as image indices. Everything starts at zero, except the
+  //! colour, which is light grey (196, 196, 196).
 
   template <typename RealT,typename PixelT = PixelRGB8>
   class Tri
   {
   public:
-    //! Default constructor.
+    //! Default constructor: all three corners on vertex 0.
     Tri() = default;
-    
-    //! Construct from another vector.
-    explicit Tri(const std::array<Vertex<RealT> *,3> &v)
-      : mVertices(v)
-    {}
-    
-    //! Construct from vertices and texture coordinates.
-    Tri(Vertex<RealT> &v0,Vertex<RealT> &v1,Vertex<RealT> &v2)
-    {
-      mVertices[0] = &v0;
-      mVertices[1] = &v1;
-      mVertices[2] = &v2;
-    }
 
-    //! Construct from vertices and texture coordinates.
-    Tri(Vertex<RealT> &v0,Vertex<RealT> &v1,Vertex<RealT> &v2,
-	 const Point<RealT,2> &tex0,const Point<RealT,2> &tex1, const Point<RealT,2> &tex2,
-	 uint8_t texId = 0
-	 )
-    {
-      mVertices[0] = &v0;
-      mVertices[1] = &v1;
-      mVertices[2] = &v2;
-      mTexture[0] = tex0;
-      mTexture[1] = tex1;
-      mTexture[2] = tex2;
-      mTextureID = texId;
-      mColour[0] = 196;
-      mColour[1] = 196;
-      mColour[2] = 196;
-    }
-    
-    //! Construct from vertices, texture co-ords, and texture ID.
-    Tri(const std::array<Vertex<RealT> *,3> &v,
-	 const std::array<Vector<RealT,2>,3> &t,
-	 uint8_t texID)
+    //! Construct from vertex indices.
+    Tri(unsigned v0,unsigned v1,unsigned v2)
+      : mVertices {v0, v1, v2}
+    {}
+
+    //! Construct from vertex indices and texture coordinates.
+    Tri(unsigned v0,unsigned v1,unsigned v2,
+        const Point<RealT,2> &tex0,const Point<RealT,2> &tex1, const Point<RealT,2> &tex2,
+        uint8_t textureId = 0)
+      : mVertices {v0, v1, v2},
+        mTexture {tex0, tex1, tex2},
+        mTextureId(textureId)
+    {}
+
+    //! Construct from vertex indices, texture coordinates and texture number.
+    Tri(const std::array<unsigned,3> &v,
+        const std::array<Point<RealT,2>,3> &t,
+        uint8_t textureId = 0)
       : mVertices(v),
         mTexture(t),
-        mTextureID(texID)
+        mTextureId(textureId)
     {}
 
-    //! Flips the triangle.
-    // Reverse the order of the vertices in the triangle.
-    void Flip()
+    //! Reverse the order of the vertices (and their texture coordinates), and negate the face normal.
+    void flip()
     {
       std::swap(mVertices[0],mVertices[2]);
       std::swap(mTexture[0],mTexture[2]);
-      mNormal = mNormal * -1;
+      mNormal = -mNormal;
     }
-    
-    //! Access vertex.
-    Vertex<RealT> &vertex(unsigned ind) {
-      RavlAssert(ind < 3);
-      return *(mVertices[ind]);
-    }
-    
-    //! Access vertex.
-    [[nodiscard]] const Vertex<RealT> &vertex(unsigned ind) const
-    { return *(mVertices[ind]); }
-    
-    //! Access position of vertex.
-    const Vector<RealT,3> &operator[](unsigned ind) const
-    { return mVertices[ind]->position(); }
 
-    //! Access position of vertex.
-    Vector<RealT,3> &operator[](unsigned ind)
-    { return mVertices[ind]->position(); }
-    
-    //! Unit normal orthogonal to triangle plane
-    [[nodiscard]] const Vector<RealT,3> &FaceNormal() const
-    { return mNormal; }
-    
-    //! Unit normal orthogonal to triangle plane
-    Vector<RealT,3> &FaceNormal()
-    { return mNormal; }
-    
-    //! Update the face normal.
-    void SetFaceNormal(const Vector<RealT,3> &val)
-    { mNormal = val; }
-    
-    //! Access normal for a vertex.
-    [[nodiscard]] Vector<RealT,3> &normal(unsigned n)
-    { return mVertices[n]->normal(); }
-    
-    //! Access normal for a vertex.
-    [[nodiscard]] Vector<RealT,3> normal(unsigned n) const
-    { return mVertices[n]->normal(); }
-
-    //! Access normal for a vertex.
-    [[nodiscard]] Vector<RealT,3> &Position(unsigned n)
-    { return mVertices[n]->position(); }
-    
-    //! Access normal for a vertex.
-    [[nodiscard]] const Vector<RealT,3> &Position(unsigned n) const
-    { return mVertices[n]->position(); }
-    
-    //! Update the face normal.
-    void UpdateFaceNormal()
+    //! Index of corner n's vertex in the mesh; n is 0 to 2.
+    [[nodiscard]] unsigned vertexIndex(unsigned n) const
     {
-      mNormal = cross<RealT>(Vector<RealT,3>(Position(1) - Position(0)),(Position(2) - Position(0)));
-      mNormal /= mNormal.norm();
+      RavlAssert(n < 3);
+      return mVertices[n];
     }
 
-    //! Access vertex pointer.
-    // Advanced users only.
-    Vertex<RealT> *&VertexPtr(unsigned n)
-    { return mVertices[n]; }
-    
-    //! Access vertex pointer.
-    // Advanced users only.
-    void SetVertexPtr(unsigned n,Vertex<RealT> *vp)
-    { mVertices[n] = vp; }
-    
-    //! Access vertex pointer.
-    // Advanced users only.
-    [[nodiscard]] Vertex<RealT> *VertexPtr(unsigned n) const
-    { return mVertices[n]; }
-    
-    //! Access the texture ID.
-    [[nodiscard]] uint8_t& TextureID()
-    { return mTextureID; }
-    
-    //! Access the texture ID.
-    [[nodiscard]] uint8_t TextureID() const
-    { return mTextureID; }
-    
-    //! Set the mTexture id.
-    void SetTextureID(uint8_t id)
-    { mTextureID = id; }
-    
-    //! Access texture co-ordinates.
-    [[nodiscard]] Vector<RealT,2> &TextureCoord(unsigned n)
-    { return mTexture[n]; }
-    
-    //! Access texture co-ordinates.
-    void SetTextureCoord(unsigned n,const Vector<RealT,2> &tc) 
-    { mTexture[n] = tc; }
-    
-    //! Access texture co-ordinates.
-    [[nodiscard]] const Vector<RealT,2> &TextureCoord(unsigned n) const
-    { return mTexture[n]; }
-    
-    //! Access texture co-ordinates.
-    [[nodiscard]] std::array<Vector<RealT,2>,3> &TextureCoords()
+    //! Set the index of corner n's vertex in the mesh.
+    void setVertexIndex(unsigned n,unsigned index)
+    {
+      RavlAssert(n < 3);
+      mVertices[n] = index;
+    }
+
+    //! The three vertex indices.
+    [[nodiscard]] const std::array<unsigned,3> &vertexIndices() const
+    { return mVertices; }
+
+    //! Unit normal of the triangle's plane (zero for a degenerate triangle).
+    [[nodiscard]] const Vector<RealT,3> &faceNormal() const
+    { return mNormal; }
+
+    //! Set the face normal.
+    void setFaceNormal(const Vector<RealT,3> &val)
+    { mNormal = val; }
+
+    //! The texture number.
+    [[nodiscard]] uint8_t textureId() const
+    { return mTextureId; }
+
+    //! Set the texture number.
+    void setTextureId(uint8_t id)
+    { mTextureId = id; }
+
+    //! Texture coordinate (row, col) of corner n.
+    [[nodiscard]] const Point<RealT,2> &textureCoord(unsigned n) const
+    {
+      RavlAssert(n < 3);
+      return mTexture[n];
+    }
+
+    //! Set the texture coordinate (row, col) of corner n.
+    void setTextureCoord(unsigned n,const Point<RealT,2> &tc)
+    {
+      RavlAssert(n < 3);
+      mTexture[n] = tc;
+    }
+
+    //! The texture coordinates of the three corners.
+    [[nodiscard]] const std::array<Point<RealT,2>,3> &textureCoords() const
     { return mTexture; }
-    
-    //! Access texture co-ordinates.
-    [[nodiscard]] const std::array<Vector<RealT,2>,3> &TextureCoords() const
-    { return mTexture; }
-    
+
     //! Colour of face.
-    [[nodiscard]] PixelT &Colour()
-    { return mColour; }
-    
-    //! Set colour of face.
-    void SetColour(const PixelT &col)
-    { mColour = col; }
-    
-    //! Colour of face.
-    [[nodiscard]] const auto &Colour() const
+    [[nodiscard]] const PixelT &colour() const
     { return mColour; }
 
+    //! Set colour of face.
+    void setColour(const PixelT &col)
+    { mColour = col; }
+
+    //! Serialization of everything but the vertex indices, which the mesh saves (see TriMesh::save()).
     template <class Archive>
     void serialize(Archive &archive)
     {
-      // We can't save vertices directly, so we save the indices of the vertices elsewhere
       archive(cereal::make_nvp("texture", mTexture),
               cereal::make_nvp("normal", mNormal),
               cereal::make_nvp("colour", mColour),
-              cereal::make_nvp("textureID", mTextureID));
+              cereal::make_nvp("textureID", mTextureId));
     }
 
-  protected:
-    std::array<Vertex<RealT> *,3> mVertices;
-    std::array<Vector<RealT,2>,3> mTexture;
-    Vector<RealT,3> mNormal {0,0,0} ;
+  private:
+    std::array<unsigned,3> mVertices {0, 0, 0};
+    std::array<Point<RealT,2>,3> mTexture {Point<RealT,2>::Zero(), Point<RealT,2>::Zero(), Point<RealT,2>::Zero()};
+    Vector<RealT,3> mNormal = Vector<RealT,3>::Zero();
     PixelT mColour { 196, 196, 196 };
-    uint8_t mTextureID = 0;
+    uint8_t mTextureId = 0;
   };
 
   extern template class Tri<float>;

@@ -7,6 +7,8 @@
 //! docentry="Ravl.API.3D.Mesh"
 //! author="Charles Galambos"
 
+#pragma once
+
 #include "Ravl2/3D/TriMesh.hh"
 
 namespace Ravl2 {
@@ -22,7 +24,7 @@ namespace Ravl2 {
   TriMesh<float> createTriMeshCube(float size = 1.0, const Point<float,3> &origin = toPoint<float>(0, 0, 0));
   
   //: Create a sphere.
-  // There must be at least 2 layers, and 2 slices.
+  // There must be at least 2 layers and 3 slices; otherwise an empty mesh is returned.
   TriMesh<float> createTriMeshSphere(unsigned layers,unsigned slices,float radius = 1.0);
   
 }

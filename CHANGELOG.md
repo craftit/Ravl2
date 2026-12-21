@@ -140,8 +140,29 @@ may have relied on or worked around: check code that uses them.
   no monitor showing it (switched off, asleep, or used remotely) rendered one frame and then froze.
 - Programs using the display stop on Ctrl-C and SIGTERM: SDL's signal handlers turned them into a "close window"
   event, which closed the display while the program carried on.
-- **Breaking:** `TriMesh::Vertices()` (non-const) returns `std::span<Vertex<RealT>>`: vertices can be changed in
-  place but not added or removed, which reallocated the vector and left every face pointing at freed memory.
+- **Breaking: a mesh's faces hold vertex indices, not pointers,** and the mesh classes use camelCase names.
+  `Tri` holds three indices into its mesh's vertex list (`vertexIndex()`, `setVertexIndex()`, `vertexIndices()`),
+  so vertices and faces can be added and removed freely (`vertices()`, `faces()` return the vectors); positions
+  are reached through the mesh (`mesh.position(face, n)`). Renamed: `Vertices`, `Faces`, `FlipTriangles`,
+  `Centroid`, `Transform`, `FaceIndices`, `UpdateVertexNormals`, `OffsetScale`, `HaveTextureCoord`,
+  `SetTextureCoord`, `GenerateTextureCoords` to camelCase; `Tri`'s `Flip`, `FaceNormal`, `SetFaceNormal`,
+  `TextureID`, `SetTextureID`, `TextureCoord(s)`, `Colour`, `SetColour` to `flip`, `faceNormal`, ...,
+  `textureId`, `setTextureId`, `textureCoord(s)`, `colour`, `setColour`; `TexTriMesh`'s `Textures`,
+  `NumTextures`, `TexFilenames` to `textures`, `numTextures`, `texFilenames`. `Limits(min, max)` is
+  `bounds()`, returning an optional `Range<RealT,3>`. Removed: `Tri`'s vertex accessors (`vertex()`,
+  `operator[]`, `Position()`, `normal(n)`, `VertexPtr()`), `TriMesh::index()`, the `TriMesh(nVertices, nFaces)`
+  constructor, and the stream operators of `Vertex` and `TriMesh` (they didn't compile). `TexTriMesh` no longer
+  makes a blank 1024 x 1024 texture when built from vertices and faces; it is built from a `TriMesh` and its
+  textures, and `generateTextureMap()` makes one when asked. Saved meshes keep their layout: files load either
+  way.
+- Mesh normals: a vertex normal is the area weighted mean of its faces' normals (it was the unweighted sum).
+  A degenerate face (zero area) has a zero normal and adds nothing; it used to give NaN normals to its corners.
+  A vertex with no faces has a zero normal (it was NaN or uninitialised). `flipTriangles()` negates vertex
+  normals too, and `offsetScale()` with a negative scale flips the faces so they still face out.
+- `TriMesh` + `TriMesh` keeps texture coordinates, colours and texture numbers (they were lost, and the texture
+  coordinates left uninitialised). Loading a mesh checks its face indices (a damaged file read out of bounds).
+  `TexTriMesh` copies are deep both ways (assignment shared the textures); `textures()` has the mesh's pixel
+  type (it was always `PixelRGB8`).
 - `BayesianOptimise` batches are spread out: candidates closer than half the local search radius to one already
   in the batch are skipped while others remain (the best expected improvements cluster around one optimum).
 - The `BayesianOptimise(bool verbose)` and `ParticleSwarmOptimise(bool verbose)` constructors take only a `bool`,

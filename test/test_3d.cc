@@ -8,13 +8,9 @@
 #include "Ravl2/3D/PinholeCamera3.hh"
 #include "Ravl2/3D/PinholeCamera4.hh"
 #include "Ravl2/3D/PinholeCameraFisheye.hh"
-#include "Ravl2/3D/TriMesh.hh"
 #include "Ravl2/3D/PinholeCamera1.hh"
 #include "Ravl2/3D/PinholeCamera2.hh"
-#include "Ravl2/3D/MeshShapes.hh"
 #include "Ravl2/Geometry/Range.hh"
-#include "Ravl2/Geometry/Polygon.hh"
-#include "Ravl2/Image/DrawPolygon.hh"
 #include "Ravl2/Array.hh"
 
 namespace Ravl2
@@ -250,111 +246,6 @@ namespace Ravl2
 
 
   }
-
-  // Display the texture coordinates of a mesh.
-
-  bool testTexCoords(const Ravl2::TriMesh<float> &mesh)
-  {
-
-    Ravl2::Array<uint8_t,2> img({512,512});
-    fill(img,0);
-
-    Range<float,2> texRect({0,0},{1,1});
-
-    for(auto it : mesh.Faces()) {
-      Polygon<float> poly;
-      // Check texture coordinates are legal.
-      if(!texRect.contains(it.TextureCoord(0)))
-        return false;
-      if(!texRect.contains(it.TextureCoord(1)))
-        return false;
-      if(!texRect.contains(it.TextureCoord(2)))
-        return false;
-      // Check area.
-      poly.push_back(it.TextureCoord(0)*512);
-      poly.push_back(it.TextureCoord(1)*512);
-      poly.push_back(it.TextureCoord(2)*512);
-
-      if(poly.area() == 0) {
-        SPDLOG_WARN("Warning: Texture map for tri has zero area. ");
-        return false;
-      }
-
-      // For visual check.
-      Ravl2::DrawPolygon(img,uint8_t(255),poly);
-
-    }
-#if 0
-    // Enable to display mapping for faces onto the texture.
-    static int testCount =0;
-    save(std::string("@X:Tex") + std::string(testCount++),img);
-#endif
-    return true;
-  }
-
-
-
-  TEST_CASE("TriMesh")
-  {
-
-    SECTION("MeshPlane")
-    {
-      TriMesh<float> mesh = createTriMeshPlane(1.0);
-
-      auto ns = mesh.Vertices()[0].normal()[2];
-      mesh.UpdateVertexNormals();
-      // Check the normals are consistant
-      CHECK(sign(ns) == sign(mesh.Vertices()[0].normal()[2]));
-      CHECK(testTexCoords(mesh));
-
-    }
-
-    SECTION("MeshCub")
-    {
-      TriMesh<float> mesh = createTriMeshCube(1.0);
-      CHECK(testTexCoords(mesh));
-    }
-
-    SECTION("Sphere")
-    {
-      TriMesh<float> mesh = createTriMeshSphere(3,8,1.0);
-      CHECK(testTexCoords(mesh));
-    }
-
-    SECTION("Edits, copies and joins keep faces pointing at the right vertices")
-    {
-      // Two triangles sharing an edge, in the z=0 plane.
-      std::vector<Vector<float, 3>> verts {toVector<float>(0, 0, 0), toVector<float>(1, 0, 0), toVector<float>(0, 1, 0), toVector<float>(1, 1, 0)};
-      TriMesh<float> mesh(verts, std::vector<Index<3>> {Index<3>(0, 1, 2), Index<3>(1, 3, 2)});
-      // Shared vertices are normalised (they used to keep |n| == 2).
-      CHECK(std::abs(mesh.Vertices()[1].normal().norm() - 1.0f) < 1e-5f);
-      mesh.UpdateVertexNormals();
-      mesh.UpdateVertexNormals();
-      CHECK(std::abs(mesh.Vertices()[1].normal().norm() - 1.0f) < 1e-5f);
-
-      // FlipTriangles used to flip copies.
-      const unsigned before = mesh.index(mesh.Faces()[0], 0);
-      mesh.FlipTriangles();
-      CHECK(mesh.index(mesh.Faces()[0], 2) == before);
-
-      // Copy assignment re-points faces at the copy's own vertices.
-      TriMesh<float> copy;
-      copy = mesh;
-      const auto *facePtr = copy.Faces()[0].VertexPtr(0);
-      CHECK((facePtr >= copy.Vertices().data() && facePtr < copy.Vertices().data() + copy.Vertices().size()));
-      CHECK(copy.index(copy.Faces()[1], 1) == mesh.index(mesh.Faces()[1], 1));
-
-      // Joining: the second mesh's faces refer to its vertices, offset after the first mesh's.
-      TriMesh<float> joined = mesh + mesh;
-      REQUIRE(joined.Vertices().size() == 8);
-      REQUIRE(joined.Faces().size() == 4);
-      CHECK(joined.index(joined.Faces()[2], 0) == mesh.index(mesh.Faces()[0], 0) + 4);
-      CHECK(joined.index(joined.Faces()[3], 2) == mesh.index(mesh.Faces()[1], 2) + 4);
-
-      CHECK_THROWS_AS(TriMesh<float>(verts, std::vector<Index<3>> {Index<3>(0, 1, 9)}), std::out_of_range);
-    }
-  }
-
 
   //! The camera convention every constructor must share: image points are (row, col) and the
   //! 3D camera frame is OpenCV's (x right, y down, z forward). The images are non-square with an
