@@ -55,14 +55,21 @@ namespace Ravl2
     }
 
     //! A frame and range whose voxels cover the box [lo, hi]: the first voxel is centred on lo, and the last on
-    //! or beyond hi.
-    [[nodiscard]] static std::pair<VoxelFrame, IndexRange<3>> covering(const Point<float, 3> &lo, const Point<float, 3> &hi, float voxelSize)
+    //! or beyond hi; ceil((hi - lo) / voxelSize) + 1 voxels along each axis, worked in double as numpy would, so
+    //! the same double bounds give numpy's grid.
+    [[nodiscard]] static std::pair<VoxelFrame, IndexRange<3>> covering(const Point<double, 3> &lo, const Point<double, 3> &hi, double voxelSize)
     {
-      VoxelFrame frame {lo, voxelSize};
+      VoxelFrame frame {lo.cast<float>(), float(voxelSize)};
       IndexRange<3> range;
       for(unsigned i = 0; i < 3; i++)
         range[i] = IndexRange<1>(0, int(std::ceil((hi[i] - lo[i]) / voxelSize)));
       return {frame, range};
+    }
+
+    //! covering() with float bounds (worked in double from them).
+    [[nodiscard]] static std::pair<VoxelFrame, IndexRange<3>> covering(const Point<float, 3> &lo, const Point<float, 3> &hi, float voxelSize)
+    {
+      return covering(Point<double, 3>(lo.cast<double>()), Point<double, 3>(hi.cast<double>()), double(voxelSize));
     }
 
     [[nodiscard]] bool operator==(const VoxelFrame &other) const

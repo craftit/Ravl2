@@ -260,6 +260,22 @@ namespace Ravl2
     CHECK(mesh.volume() > 0.0f);
   }
 
+  TEST_CASE("A covering grid has numpy's size")
+  {
+    // (hi - lo) / v just over 266: numpy's ceil((hi - lo) / v) + 1 gives 268 voxels. In float the quotient
+    // rounds to 266, which would lose one.
+    const double lo = 0.1;
+    const double v = 0.001;
+    const double hi = lo + 266 * v + 1e-9;
+    REQUIRE(std::ceil((hi - lo) / v) == 267.0);
+    const auto [frame, range] = VoxelFrame::covering(toPoint<double>(lo, lo, lo), toPoint<double>(hi, lo, lo + 2 * v), v);
+    CHECK(range.size(0) == 268);
+    CHECK(range.size(1) == 1);
+    CHECK(range.size(2) == 4);// 0.1 + 0.002 is a hair over 0.102 in double, so numpy's grid has 4 here too
+    CHECK(frame.mOrigin[0] == float(lo));
+    CHECK(frame.mVoxelSize == float(v));
+  }
+
   TEST_CASE("Points mark the voxels their cubes cover, once and without ties")
   {
     const VoxelFrame unit {toPoint<float>(0, 0, 0), 1.0f};

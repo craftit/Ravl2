@@ -163,8 +163,8 @@ namespace
   //! The grid to build: like an existing volume's, or a box at a voxel size.
   struct GridArgs {
     std::string mLike;
-    std::vector<float> mBox;
-    float mVoxel = 0.001f;
+    std::vector<double> mBox;
+    double mVoxel = 0.001;
 
     void add(CLI::App *app)
     {
@@ -181,7 +181,7 @@ namespace
       }
       if(mBox.size() != 6)
         throw std::runtime_error("give --like or --box");
-      return VoxelFrame::covering(toPoint<float>(mBox[0], mBox[1], mBox[2]), toPoint<float>(mBox[3], mBox[4], mBox[5]), mVoxel);
+      return VoxelFrame::covering(toPoint<double>(mBox[0], mBox[1], mBox[2]), toPoint<double>(mBox[3], mBox[4], mBox[5]), mVoxel);
     }
   };
 
