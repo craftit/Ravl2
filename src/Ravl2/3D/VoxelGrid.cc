@@ -355,13 +355,21 @@ namespace Ravl2
     const auto &range = occupancy.range();
     const double v = double(frame.mVoxelSize);
     const double half = double(pointSize) / 2;
+    // A face this close to a voxel centre (in voxels) is taken to be on it. Ties are what a lattice of cubes on a
+    // finer grid is made of, and the rounding of the points (float, ~1e-5 voxel at 1 mm voxels and 0.1 m) would
+    // otherwise decide them: neighbouring cubes would leave a centre to neither, a gap, as often as to both.
+    constexpr double tieTolerance = 1e-3;
+    auto snap = [](double x) {
+      const double r = std::nearbyint(x);
+      return std::abs(x - r) < tieTolerance ? r : x;
+    };
     size_t missed = 0;
     for(const auto &p : points) {
       IndexRange<3> cover;
       if(pointSize > 0) {
         for(unsigned a = 0; a < 3; a++) {
-          const double lo = (double(p[a]) - half - double(frame.mOrigin[a])) / v;
-          const double hi = (double(p[a]) + half - double(frame.mOrigin[a])) / v;
+          const double lo = snap((double(p[a]) - half - double(frame.mOrigin[a])) / v);
+          const double hi = snap((double(p[a]) + half - double(frame.mOrigin[a])) / v);
           // Centres c with lo <= c < hi.
           cover[a] = IndexRange<1>(int(std::ceil(lo)), int(std::ceil(hi)) - 1);
         }

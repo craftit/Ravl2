@@ -131,6 +131,10 @@ namespace
     for(const auto &v : j.at("views")) {
       const auto viewName = fmt::format("view {}{}", views.size(), v.contains("depth") ? " (" + v["depth"].get<std::string>() + ")" : std::string());
       const Matrix<float, 3, 3> K = toMatrix3(v.contains("K") ? v["K"] : j.at("K"), "K");
+      // A pinhole matrix: zeros under the diagonal, 1 in the corner, no skew (the camera has none). This catches
+      // a K flattened by columns, which would otherwise put the principal point at 0.
+      if(K(1, 0) != 0 || K(2, 0) != 0 || K(2, 1) != 0 || std::abs(K(2, 2) - 1.0f) > 1e-6f || std::abs(K(0, 1)) > 1e-6f * std::abs(K(0, 0)))
+        throw std::runtime_error(fmt::format("views file: {}: K isn't [[fx, 0, cx], [0, fy, cy], [0, 0, 1]] in row order", viewName));
       const Matrix<float, 3, 3> R = toMatrix3(v.at("R"), "R");
       // A rotation: orthonormal rows, determinant +1. (A transposed rotation passes: it is one too.)
       const float orthoError = (R * R.transpose() - Matrix<float, 3, 3>::Identity()).cwiseAbs().maxCoeff();

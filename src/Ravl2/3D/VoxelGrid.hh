@@ -272,8 +272,9 @@ namespace Ravl2
   //! Otherwise each point stands for an axis-aligned cube of that size centred on it, and marks every voxel whose
   //! centre is inside the cube, taking each axis as [p - size/2, p + size/2): cubes on a lattice of that spacing
   //! (such as a coarser grid's voxel centres) then mark every voxel they cover exactly once, without gaps or ties.
-  //! A cube holding no voxel centre marks its nearest voxel. Returns the number of points that marked nothing,
-  //! being outside the grid.
+  //! A face within 1e-3 voxel of a centre counts as on it, so the rounding of the points can't open gaps between
+  //! neighbouring cubes. A cube holding no voxel centre marks its nearest voxel. Returns the number of points that
+  //! marked nothing, being outside the grid.
   size_t markPoints(VoxelVolume<uint8_t> &occupancy, const std::vector<Point<float, 3>> &points, float pointSize = 0);
 
   //! Fill the cavities of a signed distance: values at or above level (outside) that can't reach the edge of the

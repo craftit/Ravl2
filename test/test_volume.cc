@@ -311,6 +311,20 @@ namespace Ravl2
     VoxelVolume<uint8_t> hull(unit, range, uint8_t(0));
     CHECK(markPoints(hull, lattice, 1.5f) == 0);
     CHECK(marked(hull) == 12 * 12 * 12);// centres 1..12: the cubes span [0.75, 12.75)
+    // The same in metres at an awkward origin: the float points put the ties a hair either side, and none may be
+    // left to neither cube (a gap) or given to both.
+    {
+      const double s = 0.0015;
+      const double x0 = 0.123456789;
+      const auto [frame, metreRange] = VoxelFrame::covering(toPoint<double>(x0 - s / 2, x0 - s / 2, x0 - s / 2), toPoint<double>(x0 + 9.5 * s, x0 + s / 2, x0 + s / 2), 0.001);
+      VoxelVolume<uint8_t> row(frame, metreRange, uint8_t(0));
+      std::vector<Point<float, 3>> pts;
+      for(int i = 0; i < 10; i++)
+        pts.push_back(toPoint<float>(float(x0 + i * s), float(x0), float(x0)));
+      CHECK(markPoints(row, pts, float(s)) == 0);
+      CHECK(metreRange == IndexRange<3>({{0, 15}, {0, 2}, {0, 2}}));
+      CHECK(marked(row) == 15 * 2 * 2);// [0, 15) along the row, [0, 1.5) across
+    }
     // Size 0, or a cube holding no centre: the nearest voxel. Outside the grid: counted.
     VoxelVolume<uint8_t> single(unit, range, uint8_t(0));
     CHECK(markPoints(single, {toPoint<float>(3.2f, 4.0f, 5.0f), toPoint<float>(6.5f, 6.9f, 7.1f), toPoint<float>(40, 0, 0)}, 0.3f) == 1);
