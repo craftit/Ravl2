@@ -65,6 +65,10 @@ namespace Ravl2::RealSense
     nlohmann::json settings = nlohmann::json::object();
     std::string playbackFile;               //!< A recording to play instead of a device: .bag, or .db3 (rosbag2)
                                             //!< for librealsense built for ROS 2, such as ROS Jazzy's
+    //! Play a recording at the speed it was recorded, dropping frames when the reader falls behind. Off (the
+    //! default), it plays as fast as frames are read and drops none, so processing it gives the same frames
+    //! however busy the machine is.
+    bool playbackRealTime = false;
     StreamRequest color {true, 1280, 720, 30};
     StreamRequest depth {true, 1280, 720, 30};
     StreamRequest infrared {false, 0, 0, 0};//!< The infrared imagers (Y8): left, and right unless infraredRight is false

@@ -279,6 +279,8 @@ namespace Ravl2::RealSense
                                                                          : "serial " + options.serial,
                                            e.what(), attached.empty() ? std::string(" none") : attached));
     }
+    if(!options.playbackFile.empty() && mProfile.get_device().is<rs2::playback>())
+      mProfile.get_device().as<rs2::playback>().set_real_time(options.playbackRealTime);
     mInfo = describe(mProfile.get_device());
     mAttributes = makeDeviceAttributes(mProfile.get_device());
     if(options.colorAutoExposurePriority && options.playbackFile.empty()) {

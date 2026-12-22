@@ -27,6 +27,9 @@ may have relied on or worked around: check code that uses them.
 
 ### Changed
 
+- RealSense recordings play as fast as they are read, dropping no frames (`Options::playbackRealTime`, off by
+  default). At recorded speed, a busy machine could drop frames, or all of a short recording's.
+
 - Video read from files is converted when a frame becomes the current one, not when it's decoded: frames read ahead
   (32 or more) and frames a seek passes over on the way to its target are never converted. A 4K HEVC clip: a precise
   seek 955 -> 168 ms, `previous()` 1735 -> 307 ms. Planes whose samples don't move when chroma is relocated

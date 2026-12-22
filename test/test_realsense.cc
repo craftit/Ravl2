@@ -144,8 +144,9 @@ namespace Ravl2::RealSense
       // The software camera stamps frame i at 1000 + i/30 s, in both streams.
       CHECK(frames.colorTimestamp == Video::MediaTime(std::llround((1000.0 + double(frames.colorFrameNumber) * (1000.0 / 30.0)) * 1000.0)));
       CHECK(frames.infraredTimestamp == Video::MediaTime(0));// not enabled
-      // Each set once: the next one has a new frame, and says which streams' frames are old. (Playback runs as
-      // fast as it can, so the first set may already hold the last frames; then there's no next set.)
+      // Each set once: the next one has a new frame, and says which streams' frames are old. (Playback waits for
+      // the reader, but the first frames can pass before it is switched from real time; if the first set holds
+      // the last frames, there's no next set.)
       std::optional<FrameSet> second;
       try {
         second = camera.next(std::chrono::milliseconds(1000));
