@@ -544,7 +544,8 @@ may have relied on or worked around: check code that uses them.
 
 ### Added
 - Edges with sub-pixel positions (`Image/EdgeDetector.hh`): `gaussianGradient()`; `detectEdges()` (Canny with
-  Devernay's sub-pixel step: edgels within 0.015 pixel of clean sharp steps at sigma 1, 0.004 at sigma 2);
+  Devernay's sub-pixel step: on clean sharp steps, edgels spread 0.015 pixel about the edge at sigma 1, 0.004 at
+  sigma 2);
   `fitSegments()`, straight segments of a chain with their normal and offset; `searchAlongNormal()`, every edge
   crossing a line along a normal, with its signed strength and an uncertainty from the image's noise, for measuring
   an outline against an image.
@@ -571,7 +572,8 @@ may have relied on or worked around: check code that uses them.
   - Matches scipy and EnkiVision's Python fusion; 27 M voxels × 64 views of 848×480 fuse in 8 s on one thread.
 - `doVolume`: the steps above as subcommands (`fuse`, `count`, `hull`, `occupancy`, `threshold`, `distance`,
   `select`, `combine`, `plane`, `smooth`, `mesh`, `slice`, `stats`) on `.npy` volumes, lengths in metres, for
-  trying variants without code.
+  trying variants without code. Its views file takes K and R as nested rows or 9 numbers in row order (BOP's), and
+  refuses a K that isn't a pinhole matrix in row order or an R that isn't a rotation.
 - Mesh files (`3D/MeshIO.hh`): `readObj`/`writeObj` (Wavefront OBJ with MTL materials: textures, colours) and
   `readPly`/`writePly` (ASCII, binary little and big endian; BOP's and MeshLab's texture layouts), registered with
   RavlIO, so `ioLoad`/`ioSave` read and write `TriMesh<float>` and `TexTriMesh<float>` as `.obj` and `.ply`

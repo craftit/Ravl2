@@ -39,8 +39,10 @@
 //!  "views": [{"depth": "depth_0.png", "mask": "mask_0.png", "R": [[...], [...], [...]], "t": [x, y, z]}, ...]}
 //! @endcode
 //! A view may have its own "K". K and R may also be flat, 9 numbers in row order (as BOP's cam_K and cam_R_m2c),
-//! and t a column ([[x], [y], [z]]). R must be a rotation (orthonormal, determinant +1, to 1e-3); a transposed one
-//! (camera to model, or flattened by columns) can't be told apart. Masks are 8 bit, non-zero inside.
+//! and t a column ([[x], [y], [z]]). K must be a pinhole matrix in row order (zeros below the diagonal, 1 in the
+//! corner, no skew), which catches a K flattened by columns. R must be a rotation (orthonormal, determinant +1, to
+//! 1e-3); a transposed one (camera to model, or flattened by columns) can't be told apart. A view that fails either
+//! check is named in the error. Masks are 8 bit, non-zero inside.
 
 #include <cmath>
 #include <cstring>
