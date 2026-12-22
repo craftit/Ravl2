@@ -249,6 +249,8 @@ GL notes: GL-1/GL-2 were checked by build and reading only (no display here).
   (a + b cos 2θ + c sin 2θ) would fit such frames, where the two corners at a shared point now differ by 1.0-1.6
   pixels. Also: OpenCV 4.6's ChArUco corners (`interpolateCornersCharuco`) come out (+0.5, +0.5) pixel from a
   convention-consistent position (a half turn of the image moves them by 1 pixel); EnkiVision calibrates from them.
+  Confirmed by EnkiVision on a rendered board: +0.47 to +0.50 with 4.6.0, +0.48 to +0.49 with 4.13.0
+  (`CharucoDetector::detectBoard`); `cv::cornerSubPix` from the same corners is within 0.01, so it's the ChArUco path.
 
 ## Pending checks and follow-ups (2026-11-30)
 
