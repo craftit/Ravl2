@@ -27,9 +27,10 @@
 //! pixel this adds round a region doesn't matter, as only the rough corners come from it.
 //!
 //! Only squares seen as regions are refined and reported, and only those that agree with the rest of the chart
-//! seen through a lens: a square partly hidden is left out (ChartParams::consistency), and the rest still found. Squares that touch (a chessboard) merge into one region at a corner unless they're found
-//! separately, so detection is for charts with gaps between squares; refineSquares() works on any squares,
-//! chessboards included, given rough corners.
+//! seen through a lens: a square partly hidden is left out (ChartParams::consistency), and the rest still found.
+//! Squares that touch (a chessboard) can merge into one region at a corner; where they're found separately (as on
+//! the ChArUco board below) the black squares alone make a chart, and refineSquares() works on any squares given
+//! rough corners.
 //!
 //! Use a gradient sigma of 1.5 or more where the squares allow (edges a few sigma apart): at sigma 1 an edge close
 //! to a row or column is placed with an error that changes slowly along it, and a short edge doesn't average it out.
@@ -51,6 +52,16 @@
 //! squares at 1080p (159 regions). Matching tries every region as every square of its kind in each turn, so its work
 //! grows with regions times squares; coded squares (hole counts) cut it, as a wrong match soon puts squares where
 //! others of another kind are.
+//!
+//! On real video (2026-12-22): a phone's 1280 x 720 H.264 frames of a printed 7 x 5 ChArUco board, squares about 50
+//! pixels, handheld with some motion blur, the 18 black squares as the chart. All 18 were matched in each of 9
+//! frames, the half turn reported as ambiguous (the board's black squares look the same turned, with no markers
+//! read); 14-18 kept after the lens check, the rest one column of the board (likely not flat on its box). The
+//! squares came out 0.003-0.009 square thinner than the model each side (0.15-0.45 pixel), varying from frame to
+//! frame, more along one axis than the other: blur in gamma-encoded video thins dark squares along the motion.
+//! The lens model, inset included, fitted to 0.2-0.38 pixel RMS. Where two black squares meet, the mean of their
+//! two corners was 0.13-0.21 pixel RMS from OpenCV 4.6's ChArUco corners, after taking 0.5 pixel off each of
+//! OpenCV's coordinates: its corners turn out half a pixel larger than a half turn of the image gives, in both.
 //!
 //! Deterministic, no threads. Thread-safe: no shared state.
 
@@ -103,9 +114,10 @@ namespace Ravl2
     float spacing = 1;           //!< Between searches along an edge (pixels)
     float minStrength = 2;       //!< Weakest edge taken (gradient, image units per pixel)
     int iterations = 2;          //!< Rounds of searching and refitting each square
-    //! A refined square is dropped if a corner is farther than this (pixels) from a model of the chart's view
-    //! through a lens (a homography, then radial distortion), fitted robustly to all the corners: a square cut by
-    //! something in front of it looks like a smaller square.
+    //! A refined square is dropped if a corner is farther than this (pixels), and than 4 times the median corner,
+    //! from a model of the chart's view through a lens (a homography, then radial distortion, and the squares'
+    //! edges inset by a common amount), fitted robustly to all the corners: a square cut by something in front of
+    //! it looks like a smaller square.
     float consistency = 0.3f;
   };
 
@@ -130,6 +142,11 @@ namespace Ravl2
     //! RMS distance of the corners from the lens model of ChartParams::consistency (pixels); 0 if fewer than four
     //! squares, when no model is fitted or squares checked.
     float lensRms = 0;
+    //! How far the squares' edges are inside the chart's (chart units; negative: outside), fitted with the lens
+    //! model: printing commonly thins black squares by a fraction of a millimetre, and the corners found are the
+    //! printed squares'. chartPosition(model, id, inset) is where each corner found is on the chart. 0 if no model
+    //! was fitted.
+    float inset = 0;
     //! Another match, with different ids, explains as many squares: the corners' positions are good, their ids
     //! may not be. 'alternatives' holds the other matches' homographies.
     bool ambiguous = false;
@@ -153,6 +170,14 @@ namespace Ravl2
   [[nodiscard]] std::vector<ChartCorner> refineSquares(const ChartModel &model,
                                                        const std::vector<std::optional<std::array<Point<float, 2>, 4>>> &rough,
                                                        const ImageGradient &gradient, const ChartParams &params = {});
+
+  //! @brief Which way, and how far, corner 'id' (square * 4 + corner) moves on the chart when its square's edges
+  //! move inwards by 1 (chart units): (1, 1) towards the centre for a square's corner.
+  [[nodiscard]] Vector<float, 2> insetDirection(const ChartModel &model, int id);
+
+  //! @brief Where corner 'id' is on the chart when the squares' edges are 'inset' inside the model's
+  //! (ChartMatch::inset): the chart point to pair with the corner found, for a calibration.
+  [[nodiscard]] Point<float, 2> chartPosition(const ChartModel &model, int id, float inset = 0);
 
   //! @brief The homography (chart to image, as ChartMatch::homography) best fitting point pairs, by the normalised
   //! direct linear transform. Nothing if fewer than four pairs or they're degenerate.

@@ -243,6 +243,13 @@ GL notes: GL-1/GL-2 were checked by build and reading only (no display here).
   error doesn't average out. Suspect the bicubic sampling of a narrow gradient; check against sampling the gradient
   exactly (convolving at the point) before changing it. The chart detector recommends sigma 1.5 meanwhile.
 
+- [ ] **IMP-17** Chart detector on real video: the inset of black squares differs between the chart's two axes
+  (frame 20 of the S20 ChArUco capture: 0.011 square along one, 0.005 along the other), likely blur along the
+  motion under gamma. `ChartMatch::inset` is one number; an inset that depends on the edge's direction in the image
+  (a + b cos 2θ + c sin 2θ) would fit such frames, where the two corners at a shared point now differ by 1.0-1.6
+  pixels. Also: OpenCV 4.6's ChArUco corners (`interpolateCornersCharuco`) come out (+0.5, +0.5) pixel from a
+  convention-consistent position (a half turn of the image moves them by 1 pixel); EnkiVision calibrates from them.
+
 ## Pending checks and follow-ups (2026-11-30)
 
 Work that can't be finished or verified on the development machine, dragon (no camera; it has an X display, `:0`,

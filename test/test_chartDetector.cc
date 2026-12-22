@@ -134,13 +134,14 @@ namespace Ravl2
     //! painted background; blurred by 0.7 pixel, as a lens and demosaicing do (a perfectly sharp edge aliases); plus
     //! noise.
     Array<uint8_t, 2> renderGrid(const IndexRange<2> &range, const ChartModel &model, int cols, float size, float pitch,
-                                 const Camera &cam, double noise, Noise &rng, const IndexRange<2> &hidden = {})
+                                 const Camera &cam, double noise, Noise &rng, const IndexRange<2> &hidden = {}, double inset = 0)
     {
       Array<double, 2> dark(range);
       fill(dark, 0.0);
       for(std::size_t q = 0; q < model.squares.size(); ++q) {
         const double r0 = double(int(q) / cols) * double(pitch), c0 = double(int(q) % cols) * double(pitch);
-        std::vector<std::pair<Poly, double>> parts {{seen(cam, r0, c0, r0 + double(size), c0 + double(size)), 1.0}};
+        // The square as printed: its edges 'inset' inside the model's.
+        std::vector<std::pair<Poly, double>> parts {{seen(cam, r0 + inset, c0 + inset, r0 + double(size) - inset, c0 + double(size) - inset), 1.0}};
         if(model.squares[q].holes > 0)
           parts.push_back({seen(cam, r0 + double(size) / 3, c0 + double(size) / 3, r0 + 2 * double(size) / 3, c0 + 2 * double(size) / 3), -1.0});
         for(const auto &[poly, weight] : parts) {
@@ -354,6 +355,31 @@ namespace Ravl2
     CHECK(worstClear < 0.1);
     CHECK(worst < double(ChartParams().consistency));
     CHECK(match->lensRms < 0.1f);
+  }
+
+  TEST_CASE("Squares printed thinner than the chart's are all kept, and how much thinner measured")
+  {
+    // Black squares commonly print thinner (ink, toner) or come out so in video (blur, then gamma); here by 0.06 of
+    // the 10 unit square each side, about 0.2 pixel. With no inset in the model every square looks inconsistent.
+    Noise rng(5);
+    const ChartModel model = codedGrid(5, 7, 10, 15);
+    const Camera cam = obliqueCamera(0.25, 90, 60, -0.04);
+    const IndexRange<2> range({{0, 359}, {0, 479}});
+    const auto image = renderGrid(range, model, 7, 10, 15, cam, 2.0, rng, {}, 0.06);
+    const auto match = detectChart(model, darkRegions(image), gaussianGradient(image, 1.5f));
+    REQUIRE(match.has_value());
+    CHECK(match->squares == 35);
+    CHECK(std::abs(match->inset - 0.06f) < 0.01f);
+    CHECK(match->lensRms < 0.1f);
+    // The corners are the printed squares', where chartPosition() puts them.
+    double worst = 0;
+    for(const auto &corner : match->corners) {
+      const auto p = chartPosition(model, corner.id, 0.06f);
+      worst = std::max(worst, distance(corner.image, cam.project(p)));
+    }
+    CHECK(worst < 0.1);
+    CHECK(std::abs(insetDirection(model, 0)[0] - 1) < 1e-5f);
+    CHECK(std::abs(insetDirection(model, 2)[1] + 1) < 1e-5f);
   }
 
   TEST_CASE("A large chart is found quickly among many regions")

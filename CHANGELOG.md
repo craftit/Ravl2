@@ -551,7 +551,10 @@ may have relied on or worked around: check code that uses them.
   included) and drops squares that disagree with a lens model of the rest (a homography and radial distortion), so
   a partly hidden chart gives the corners it has. Corners come with ids and a standard deviation; on rendered
   charts 0.03 pixel RMS at noise 2 (gradient sigma 1.5), the standard deviations right to within 15%, with 4%
-  barrel distortion. `fitHomography()`: the normalised DLT.
+  barrel distortion. The lens model fits how much thinner the squares are than the chart's (`ChartMatch::inset`:
+  print, and blur in video, thin black squares; `chartPosition()` gives the chart point each corner found is), and
+  drops only squares off by 4 times the median as well as `consistency`, so a real view keeps its squares. Tried on
+  a phone's video of a ChArUco board (its black squares as the chart). `fitHomography()`: the normalised DLT.
 - Straight lines by the Progressive Probabilistic Hough Transform (`Image/PPHT.hh`, after Matas, Galambos and
   Kittler, 2000): `houghSegments()` on `detectEdges()` chains or edgels. Edgels vote only near their gradient's
   direction, a line is accepted when its count is unlikely from random votes, and segments are fitted to the

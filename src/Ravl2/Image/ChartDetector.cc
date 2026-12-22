@@ -30,6 +30,30 @@ namespace Ravl2
     return model;
   }
 
+  Vector<float, 2> insetDirection(const ChartModel &model, int id)
+  {
+    const auto &q = model.squares.at(std::size_t(id / 4)).corners;
+    const auto i = std::size_t(id % 4);
+    const Point<float, 2> &p = q[i], &prev = q[(i + 3) % 4], &next = q[(i + 1) % 4];
+    const Point<float, 2> mid = (q[0] + q[1] + q[2] + q[3]) / 4.0f;
+    // Each edge's unit normal, inwards; the corner moves by d with d . n = 1 for both.
+    auto inward = [&](const Point<float, 2> &a, const Point<float, 2> &b) {
+      Vector<float, 2> n(-(b - a)[1], (b - a)[0]);
+      n.normalize();
+      return n.dot(mid - a) < 0 ? Vector<float, 2>(-n) : n;
+    };
+    const Vector<float, 2> n1 = inward(prev, p), n2 = inward(p, next);
+    const float det = n1[0] * n2[1] - n1[1] * n2[0];
+    if(std::abs(det) < 1e-6f)
+      return Vector<float, 2>::Zero();
+    return {(n2[1] - n1[1]) / det, (n1[0] - n2[0]) / det};
+  }
+
+  Point<float, 2> chartPosition(const ChartModel &model, int id, float inset)
+  {
+    return model.squares.at(std::size_t(id / 4)).corners[std::size_t(id % 4)] + inset * insetDirection(model, id);
+  }
+
   namespace
   {
     using Quad = std::array<Point<float, 2>, 4>;
@@ -451,7 +475,7 @@ namespace Ravl2
     //! A view of a chart through a lens: a homography, then radial distortion (k1, k2) about a centre near the
     //! image's. Chart points are normalised (mean 0, mean distance 1), image points by the image's centre and
     //! half diagonal. State: h00 h01 h02 h10 h11 h12 h20 h21 (h22 = 1), k1, k2, centre row, centre col.
-    using LensState = Eigen::Matrix<double, 12, 1>;
+    using LensState = Eigen::Matrix<double, 13, 1>;// homography (8), k1, k2, centre (2), inset
 
     struct LensView {
       Eigen::Vector2d chartMean = Eigen::Vector2d::Zero();
@@ -472,8 +496,13 @@ namespace Ravl2
       }
     };
 
-    //! Fit the view to the corners; each corner's distance from it (pixels), or nothing if the fit fails.
-    std::optional<std::vector<double>> lensResiduals(const ChartModel &model, const std::vector<ChartCorner> &corners, const IndexRange<2> &range)
+    struct LensFit {
+      std::vector<double> residuals;// each corner's distance from the model (pixels)
+      double inset = 0;             // chart units
+    };
+
+    //! Fit the view to the corners, or nothing if the fit fails.
+    std::optional<LensFit> lensResiduals(const ChartModel &model, const std::vector<ChartCorner> &corners, const IndexRange<2> &range)
     {
       if(corners.size() < 16)
         return std::nullopt;
@@ -505,67 +534,81 @@ namespace Ravl2
       LMWorkspace<LensState> ws;
       constexpr double kSigma = 0.1;// pixels: the corners' accuracy, about
       ws.group(0).kernel = RobustKernel::cauchy(3.0);
-      std::vector<Eigen::Vector2d> chartX;
-      for(const auto &p : chartPts)
-        chartX.push_back(view.chartPoint(p));
+      std::vector<Eigen::Vector2d> chartX, insetX;
+      for(std::size_t k = 0; k < corners.size(); ++k) {
+        chartX.push_back(view.chartPoint(chartPts[k]));
+        insetX.push_back(insetDirection(model, corners[k].id).cast<double>() * view.chartScale);
+      }
+      auto at = [&](const LensState &s, std::size_t k) { return view.project(s, chartX[k] + s[12] * insetX[k]); };
       LMOptions options;
       options.maxIterations = 50;
       const auto report = solveLM(state, ws, options, [&](auto &acc, const LensState &s) {
         for(std::size_t k = 0; k < corners.size(); ++k) {
-          const Eigen::Vector2d predicted = view.project(s, chartX[k]);
+          const Eigen::Vector2d predicted = at(s, k);
           const Eigen::Vector2d r = predicted - corners[k].image.cast<double>();
-          Eigen::Matrix<double, 2, 12> jac = Eigen::Matrix<double, 2, 12>::Zero();
+          Eigen::Matrix<double, 2, 13> jac = Eigen::Matrix<double, 2, 13>::Zero();
           if(acc.wantsJacobian())
-            for(int q = 0; q < 12; ++q) {
+            for(int q = 0; q < 13; ++q) {
               LensState t = s;
               const double step = 1e-7 * std::max(1.0, std::abs(s[q]));
               t[q] += step;
-              jac.col(q) = (view.project(t, chartX[k]) - predicted) / step;
+              jac.col(q) = (at(t, k) - predicted) / step;
             }
           acc.add(0, r, jac, kSigma);
         }
         // Keep the centre near the image's (a tenth of the half diagonal): with little distortion nothing else fixes it.
-        Eigen::Matrix<double, 2, 12> jc = Eigen::Matrix<double, 2, 12>::Zero();
+        Eigen::Matrix<double, 2, 13> jc = Eigen::Matrix<double, 2, 13>::Zero();
         jc(0, 10) = 1;
         jc(1, 11) = 1;
         acc.add(1, Eigen::Vector2d(s[10], s[11]), jc, 0.1);
       });
       if(!std::isfinite(report.finalCost))
         return std::nullopt;
-      std::vector<double> residuals;
+      LensFit fit;
       for(std::size_t k = 0; k < corners.size(); ++k)
-        residuals.push_back((view.project(state, chartX[k]) - corners[k].image.cast<double>()).norm());
-      return residuals;
+        fit.residuals.push_back((at(state, k) - corners[k].image.cast<double>()).norm());
+      fit.inset = state[12];
+      return fit;
     }
 
+    struct Consistency {
+      float rms = 0;
+      float inset = 0;
+    };
+
     //! Drop the squares (four corners each, in order) with a corner off the lens model of all the corners, the
-    //! worst first, refitting after each round. The RMS of what's left about the model.
-    float dropInconsistent(const ChartModel &model, std::vector<ChartCorner> &corners, const IndexRange<2> &range, float tolerance)
+    //! worst first, refitting after each round. Off means farther than the tolerance and than 4 times the median
+    //! corner's distance (a view the model fits less well, say a chart not quite flat, mustn't lose every square),
+    //! and at least half the worst's. The RMS of what's left about the model, and the inset fitted.
+    Consistency dropInconsistent(const ChartModel &model, std::vector<ChartCorner> &corners, const IndexRange<2> &range, float tolerance)
     {
       for(int round = 0; round < 8; ++round) {
-        const auto residuals = lensResiduals(model, corners, range);
-        if(!residuals)
-          return 0;
-        // The squares off by more than the tolerance; drop those with at least half the worst's error.
+        const auto fit = lensResiduals(model, corners, range);
+        if(!fit)
+          return {};
+        const auto &residuals = fit->residuals;
+        std::vector<double> sorted = residuals;
+        std::nth_element(sorted.begin(), sorted.begin() + std::ptrdiff_t(sorted.size() / 2), sorted.end());
+        const double limit = std::max(double(tolerance), 4 * sorted[sorted.size() / 2]);
         std::vector<double> worst(corners.size() / 4, 0);
         double worstAll = 0;
         for(std::size_t k = 0; k < corners.size(); ++k) {
-          worst[k / 4] = std::max(worst[k / 4], (*residuals)[k]);
-          worstAll = std::max(worstAll, (*residuals)[k]);
+          worst[k / 4] = std::max(worst[k / 4], residuals[k]);
+          worstAll = std::max(worstAll, residuals[k]);
         }
-        if(worstAll <= double(tolerance)) {
+        if(worstAll <= limit) {
           double sum = 0;
-          for(double r : *residuals)
+          for(double r : residuals)
             sum += r * r;
-          return float(std::sqrt(sum / double(residuals->size())));
+          return {float(std::sqrt(sum / double(residuals.size()))), float(fit->inset)};
         }
         std::vector<ChartCorner> kept;
         for(std::size_t q = 0; q < worst.size(); ++q)
-          if(worst[q] <= double(tolerance) || worst[q] < worstAll / 2)
+          if(worst[q] <= limit || worst[q] < worstAll / 2)
             kept.insert(kept.end(), corners.begin() + std::ptrdiff_t(4 * q), corners.begin() + std::ptrdiff_t(4 * q + 4));
         corners = std::move(kept);
       }
-      return 0;
+      return {};
     }
   }// namespace
 
@@ -787,7 +830,9 @@ namespace Ravl2
       }
 
     match.corners = refineSquares(model, rough, gradient, params);
-    match.lensRms = dropInconsistent(model, match.corners, gradient.range(), params.consistency);
+    const Consistency consistency = dropInconsistent(model, match.corners, gradient.range(), params.consistency);
+    match.lensRms = consistency.rms;
+    match.inset = consistency.inset;
     // What's left.
     std::vector<int> found(model.squares.size(), -1);
     match.squares = 0;
@@ -801,7 +846,7 @@ namespace Ravl2
     if(match.corners.size() >= 4) {
       std::vector<Point<float, 2>> chart, image;
       for(const auto &c : match.corners) {
-        chart.push_back(model.squares[std::size_t(c.id / 4)].corners[std::size_t(c.id % 4)]);
+        chart.push_back(chartPosition(model, c.id, match.inset));
         image.push_back(c.image);
       }
       if(const auto h = fitHomography(chart, image)) {
