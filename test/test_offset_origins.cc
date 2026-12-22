@@ -20,6 +20,7 @@
 #include "Ravl2/Image/BilinearInterpolation.hh"
 #include "Ravl2/Image/Convolve.hh"
 #include "Ravl2/Image/DrawPolygon.hh"
+#include "Ravl2/Image/EdgeDetector.hh"
 #include "Ravl2/Image/EdgeSobel.hh"
 #include "Ravl2/Image/PatchCorrelation.hh"
 #include "Ravl2/Image/SummedAreaTable2.hh"
@@ -184,6 +185,37 @@ namespace Ravl2
     CHECK(movedSums->a == atZeroSums->a);
     CHECK(std::abs(movedSums->ab - atZeroSums->ab) <= 1e-4 * atZeroSums->ab);
     CHECK(std::abs(movedSums->zncc() - atZeroSums->zncc()) < 1e-4);
+  }
+
+  TEST_CASE("Edge chains and searches are the same on a view with an offset origin")
+  {
+    // A bright square: every chain, edgel and search in the view at (-17, 33) is the one from zero, moved.
+    Array<float, 2> image(IndexRange<2>({{-17, 22}, {33, 72}}));
+    for(int r : image.range(0))
+      for(int c : image.range(1))
+        image(r, c) = (r >= -7 && r < 12 && c >= 43 && c < 61) ? 200.0f : 50.0f;
+    const auto zero = atZero(image);
+    const Vector<float, 2> shift(-17, 33);
+    const auto gradient = gaussianGradient(image, 1.5f);
+    const auto gradientZero = gaussianGradient(zero, 1.5f);
+    checkSameRelative(gradient.dRow, gradientZero.dRow, Index<2>(-17, 33));
+    checkSameRelative(gradient.dCol, gradientZero.dCol, Index<2>(-17, 33));
+    const auto chains = detectEdges(gradient);
+    const auto chainsZero = detectEdges(gradientZero);
+    REQUIRE(chains.size() == chainsZero.size());
+    REQUIRE_FALSE(chains.empty());
+    for(std::size_t i = 0; i < chains.size(); ++i) {
+      CHECK(chains[i].closed == chainsZero[i].closed);
+      REQUIRE(chains[i].edgels.size() == chainsZero[i].edgels.size());
+      for(std::size_t j = 0; j < chains[i].edgels.size(); ++j)
+        CHECK((chains[i].edgels[j].at - chainsZero[i].edgels[j].at - shift).norm() < 1e-4f);
+    }
+    const auto found = searchAlongNormal(gradient, Point<float, 2>(2, 52), Vector<float, 2>(0, 1), {.minOffset = -12, .maxOffset = 12, .minStrength = 1});
+    const auto foundZero = searchAlongNormal(gradientZero, Point<float, 2>(19, 19), Vector<float, 2>(0, 1), {.minOffset = -12, .maxOffset = 12, .minStrength = 1});
+    REQUIRE(found.size() == foundZero.size());
+    REQUIRE(found.size() == 2);
+    for(std::size_t i = 0; i < found.size(); ++i)
+      CHECK(std::abs(found[i].offset - foundZero[i].offset) < 1e-4f);
   }
 
   TEST_CASE("ZigZag order is the same whatever the block's origin")

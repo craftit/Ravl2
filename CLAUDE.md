@@ -61,7 +61,8 @@ The library is organized into modules under `src/Ravl2/`:
   - `3D/`: 3D scene rendering nodes
 - **DLib**: Interoperability with DLib library
 - **Geometry**: Affine transforms and geometric constructions
-- **Image**: Image processing, segmentation, boundaries, region growing
+- **Image**: Image processing, segmentation, boundaries, region growing, edges (sub-pixel chains, segments, search
+  along a normal; `EdgeDetector.hh`)
 - **IO**: File handling and input/output operations
 - **Math**: Linear algebra, statistics, optimization algorithms
 - **LeastSquares**: Non-linear least squares: `solveLM` (fixed size, real time), `SparseLM` (bundle adjustment),

@@ -10,8 +10,9 @@
 namespace Ravl2
 {
   //! @brief Edge element: image location, intensity gradient and magnitude.
-  //! @details Location is (row, col). The gradient is (dRow, dCol); the edge tangent is
-  //! perpendicular to it. Produced by detectEdgeChains() as ordered, spatially-contiguous chains.
+  //! @details Location is (row, col), sub-pixel: on the edge, at the maximum of the gradient across it. The
+  //! gradient (dRow, dCol) is the one at the pixel the edgel was found in, in the image's units per pixel; the edge
+  //! runs perpendicular to it. Produced by detectEdges() (EdgeDetector.hh) in chains.
   struct Edgel
   {
     Point<float, 2> at = Point<float, 2>::Zero();    //!< location (row, col)

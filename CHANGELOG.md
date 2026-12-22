@@ -27,9 +27,13 @@ may have relied on or worked around: check code that uses them.
 
 ### Changed
 
+- **Breaking: `detectEdgeChains()` is replaced by `detectEdges()`** (`Image/EdgeDetector.hh`), which returns
+  `EdgeChain`s (edgels and whether the chain is a closed loop) with sub-pixel positions. The gradient is a
+  derivative of Gaussian at `EdgeDetectorParams::sigma`, in the image's units per pixel (Sobel's was 8 times a
+  ramp's slope), so thresholds are new: `lowThreshold` 5, `highThreshold` 15 by default. It takes uint8, uint16
+  and float images, or an `ImageGradient`.
 - RealSense recordings play as fast as they are read, dropping no frames (`Options::playbackRealTime`, off by
   default). At recorded speed, a busy machine could drop frames, or all of a short recording's.
-
 - Video read from files is converted when a frame becomes the current one, not when it's decoded: frames read ahead
   (32 or more) and frames a seek passes over on the way to its target are never converted. A 4K HEVC clip: a precise
   seek 955 -> 168 ms, `previous()` 1735 -> 307 ms. Planes whose samples don't move when chroma is relocated
@@ -539,6 +543,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Edges with sub-pixel positions (`Image/EdgeDetector.hh`): `gaussianGradient()`; `detectEdges()` (Canny with
+  Devernay's sub-pixel step: edgels within 0.015 pixel of clean sharp steps at sigma 1, 0.004 at sigma 2);
+  `fitSegments()`, straight segments of a chain with their normal and offset; `searchAlongNormal()`, every edge
+  crossing a line along a normal, with its signed strength and an uncertainty from the image's noise, for measuring
+  an outline against an image.
 - RealSense: each frame's metadata in `FrameSet` (`colorMetadata`, `depthMetadata`, `infraredMetadata`: every value
   librealsense reports, such as `actual_exposure` and `gain_level`, by its snake case name; read before alignment;
   `Options::readMetadata`), and `Camera::activeProfiles()`, the streams as the camera is streaming them.
