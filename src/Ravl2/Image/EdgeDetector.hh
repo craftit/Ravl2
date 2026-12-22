@@ -12,16 +12,16 @@
 //! gradient's sigma combined with the blur already in the image. Thresholds are in the same units.
 //!
 //! Accuracy, on straight antialiased steps of 100 grey levels at every orientation and sub-pixel position
-//! (test_edgeDetector.cc measures it), as bias / standard deviation in pixels:
+//! (test_edgeDetector.cc measures it), as bias / standard deviation in pixels (2026-12-22):
 //! | gradient sigma | image blur | noise | edgels          | searchAlongNormal() |
 //! |----------------|------------|-------|-----------------|---------------------|
-//! | 1              | none       | 0     | 0.001 / 0.015   | 0.001 / 0.024       |
-//! | 1              | 0.7        | 0     | 0.000 / 0.0004  | 0.001 / 0.015       |
-//! | 1              | 0.7        | 5     | 0.001 / 0.058   | 0.005 / 0.057       |
-//! | 2              | none       | 0     | 0.000 / 0.004   | 0.000 / 0.008       |
-//! | 2              | 0.7        | 5     | 0.001 / 0.040   | 0.000 / 0.040       |
-//! The error left on clean sharp steps is aliasing: a Gaussian of sigma 1 doesn't smooth a step enough to
-//! interpolate exactly between pixels. Speed, one thread: a 1280 x 720 grey image takes about 10 ms for the
+//! | 1              | none       | 0     | 0.005 / 0.025   | 0.004 / 0.026       |
+//! | 1              | 0.7        | 0     | 0.000 / 0.0004  | 0.000 / 0.002       |
+//! | 1              | 0.7        | 5     | 0.002 / 0.059   | 0.001 / 0.057       |
+//! | 2              | none       | 0     | 0.003 / 0.018   | 0.002 / 0.018       |
+//! | 2              | 0.7        | 5     | 0.005 / 0.039   | 0.007 / 0.038       |
+//! The error on sharp steps (no blur) is mostly the test images': each pixel is the mean of 8 x 8 points, so a step
+//! moves in eighths of a pixel. Speed, one thread: a 1280 x 720 grey image takes about 10 ms for the
 //! gradient at sigma 1 and 7 ms to detect and link; a search along a normal 16 pixels each way about 1 us.
 //!
 //! @code
@@ -137,8 +137,9 @@ namespace Ravl2
   };
 
   //! @brief The edges crossing a line through 'point' along 'normal': the extrema of the gradient along the
-  //! normal, sampled every pixel (bicubic in the gradient), each placed by a parabola through the logarithms of
-  //! the three samples about it. Every extremum is returned, not only the strongest, ordered by offset, so a
+  //! normal, sampled where the line crosses each row (or column, if it crosses more columns), so 1 to 1.4 pixels
+  //! apart and interpolated (bicubic) only along that row, each placed by a parabola through the logarithms of the
+  //! three samples about it. The result doesn't depend on where along the normal the search starts. Every extremum is returned, not only the strongest, ordered by offset, so a
   //! caller can tell the outline it wants from print beside it. Edges closer together than about two sigma merge.
   //! @details EdgeCandidate::sigma is from the noise and the curvature of the gradient's peak,
   //! sigma_t = noise * |d2G| / |d''(t)|, where |d2G| = sqrt(3 / (16 pi sigma^6)) is the norm of the Gaussian's

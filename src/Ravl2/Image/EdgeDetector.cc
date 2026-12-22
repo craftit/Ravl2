@@ -441,19 +441,29 @@ namespace Ravl2
     if(!(length > 0) || !std::isfinite(length) || !(params.maxOffset > params.minOffset))
       return found;
     const Vector<float, 2> u = normal / length;
-    constexpr float spacing = 1.0f;
-    const int first = int(std::ceil(params.minOffset / spacing));
-    const int last = int(std::floor(params.maxOffset / spacing));
-    if(last - first < 2)
+    // Samples where the line crosses whole rows (or columns, whichever it crosses more often), so the gradient is
+    // interpolated only along them, where an edge's profile is stretched by at least sqrt 2: interpolating across a
+    // narrow profile (sigma 1) misplaces it by up to 0.03 pixel, depending on where the samples fall.
+    const int major = std::abs(u[0]) >= std::abs(u[1]) ? 0 : 1;
+    const float step = u[major] > 0 ? 1.0f : -1.0f; // along 'major', per sample
+    const float spacing = 1.0f / std::abs(u[major]);// along the line, per sample
+    const double startAt = double(point[major]) + double(params.minOffset) * double(u[major]);
+    const double firstLine = step > 0 ? std::ceil(startAt - 1e-6) : std::floor(startAt + 1e-6);
+    const float t0 = float((firstLine - double(point[major])) / double(u[major]));
+    if(!std::isfinite(t0) || !(params.maxOffset >= t0))
+      return found;
+    const std::size_t count = std::size_t(std::floor((params.maxOffset - t0) / spacing + 1e-4f)) + 1;
+    if(count < 3 || count > 100000)
       return found;
     // The gradient along the normal, and its magnitude, at each sample; NaN outside the image.
-    const std::size_t count = std::size_t(last - first + 1);
     std::vector<float> along(count), magnitude(count);
     const float nan = std::numeric_limits<float>::quiet_NaN();
     for(std::size_t i = 0; i < count; ++i) {
-      const float t = float(first + int(i)) * spacing;
-      const float r = point[0] + t * u[0];
-      const float c = point[1] + t * u[1];
+      const float t = t0 + float(i) * spacing;
+      std::array<float, 2> at {point[0] + t * u[0], point[1] + t * u[1]};
+      at[std::size_t(major)] = float(firstLine + double(step) * double(i));// exactly on the row (or column)
+      const float r = at[0];
+      const float c = at[1];
       float gr = 0, gc = 0;
       if(sample(gr, gc, gradient.dRow, gradient.dCol, r, c)) {
         along[i] = gr * u[0] + gc * u[1];
@@ -476,7 +486,7 @@ namespace Ravl2
       if(!(m > a && m >= b))
         continue;
       const Peak peak = peakOf(a, m, b);
-      const float offset = (float(first + int(i)) + peak.at) * spacing;
+      const float offset = t0 + (float(i) + peak.at) * spacing;
       if(peak.height < params.minStrength)
         continue;
       EdgeCandidate edge;

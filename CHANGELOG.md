@@ -26,6 +26,10 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- `searchAlongNormal()` samples where the line crosses whole rows (or columns), 1 to 1.4 pixels apart, and
+  interpolates only along them: edges no longer move by up to 0.03 pixel (sigma 1) with where the search starts.
+  Offsets change by that much; candidates closer than about two sigma still merge. The chart detector's corners at
+  sigma 1 are 25% closer (0.030 pixel RMS on rendered charts).
 
 - **Breaking: `detectEdgeChains()` is replaced by `detectEdges()`** (`Image/EdgeDetector.hh`), which returns
   `EdgeChain`s (edgels and whether the chain is a closed loop) with sub-pixel positions. The gradient is a

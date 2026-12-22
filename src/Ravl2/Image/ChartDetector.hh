@@ -32,20 +32,21 @@
 //! the ChArUco board below) the black squares alone make a chart, and refineSquares() works on any squares given
 //! rough corners.
 //!
-//! Use a gradient sigma of 1.5 or more where the squares allow (edges a few sigma apart): at sigma 1 an edge close
-//! to a row or column is placed with an error that changes slowly along it, and a short edge doesn't average it out.
-//!
 //! Measured (2026-12-22, GCC 13 Release), a 5 x 7 chart of squares 30 pixels across, rendered exactly (area of each
 //! pixel covered) through a homography at turns of -23 to +17 degrees, half of them with barrel distortion of 4% at
-//! 300 pixels, blurred 0.7 pixel; corners against the truth:
+//! 300 pixels, blurred 0.7 pixel; corners against the truth, 8 views each:
 //!
 //! | noise | gradient sigma | RMS error | worst | RMS error / predicted (ChartCorner::sigma) |
 //! |---|---|---|---|---|
-//! | 2 | 1   | 0.041 px | 0.14 px | 0.93 |
-//! | 2 | 1.5 | 0.029 px | 0.09 px | 0.92 |
-//! | 2 | 2   | 0.024 px | 0.07 px | 1.01 |
-//! | 5 | 1.5 | 0.050 px | 0.15 px | 1.04 |
-//! | 5 | 2   | 0.047 px | 0.14 px | 1.14 |
+//! | 2 | 1   | 0.030 px | 0.10 px | 1.15 |
+//! | 2 | 1.5 | 0.023 px | 0.07 px | 1.24 |
+//! | 2 | 2   | 0.022 px | 0.06 px | 1.34 |
+//! | 5 | 1   | 0.054 px | 0.15 px | 1.06 |
+//! | 5 | 1.5 | 0.047 px | 0.12 px | 1.14 |
+//! | 5 | 2   | 0.046 px | 0.12 px | 1.24 |
+//!
+//! Sigma 1 suits small squares; larger is a little more accurate where the squares' edges are a few sigma apart.
+//! The predicted sigma is low by up to a third on these views, more at larger sigma.
 //!
 //! 99% of the corners were found. Detection, refinement and checks included (gradient and regions not), takes about
 //! 10 ms for a chart of 35 squares and 114 regions (74 from the chart, 40 others), and 40 ms for a chart of 108

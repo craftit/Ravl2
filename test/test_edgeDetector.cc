@@ -119,7 +119,34 @@ namespace Ravl2
       CHECK(a.edgels.sd() < 0.03);
       CHECK(a.missed == 0);
       CHECK(std::abs(a.search.mean()) < 0.01);
-      CHECK(a.search.sd() < 0.04);
+      CHECK(a.search.sd() < (blur > 0 ? 0.005 : 0.04));
+    }
+  }
+
+  TEST_CASE("A search finds the same edge wherever along the normal it starts")
+  {
+    // The gradient is interpolated only along the rows the samples are on, not across the edge's narrow profile,
+    // which once moved the edge by up to 0.03 pixel with where the samples fell.
+    Noise rng(1);
+    const IndexRange<2> range({{0, 79}, {0, 79}});
+    for(const double degrees : {0.0, 2.0, 30.0}) {
+      const double angle = degrees * std::numbers::pi / 180;
+      const double nr = std::cos(angle), nc = std::sin(angle);
+      const double offset = 40 * nr + 40 * nc + 0.3;
+      const auto gradient = gaussianGradient(stepImage(range, std::numbers::pi / 2 - angle, offset, 0.7, 0, rng), 1.0f);
+      double lo = 1e9, hi = -1e9;
+      for(int f = 0; f < 20; ++f) {
+        const double start = 1 + 0.05 * f;// from the edge, along the normal
+        const Point<float, 2> point(float(40 + 0.3 * nr + start * nr), float(40 + 0.3 * nc + start * nc));
+        const auto found = searchAlongNormal(gradient, point, Vector<float, 2>(float(nr), float(nc)), {.minOffset = -6, .maxOffset = 6, .minStrength = 5});
+        REQUIRE(found.size() == 1);
+        const double error = start + double(found[0].offset);
+        lo = std::min(lo, error);
+        hi = std::max(hi, error);
+      }
+      CAPTURE(degrees, lo, hi);
+      CHECK(hi - lo < 0.006);
+      CHECK(std::abs(lo) < 0.01);
     }
   }
 
@@ -143,7 +170,9 @@ namespace Ravl2
     Array<uint8_t, 2> image(range);
     for(int r : range[0])
       for(int c : range[1])
-        image[r][c] = uint8_t(c < 20 ? 100 : c < 25 ? 200 : c < 30 ? 100 : 40);
+        image[r][c] = uint8_t(c < 20 ? 100 : c < 25 ? 200
+                                : c < 30            ? 100
+                                                    : 40);
     const auto gradient = gaussianGradient(image, 1.0f);
     const auto found = searchAlongNormal(gradient, toPoint<float>(10, 27), toVector<float>(0, 1), {.minOffset = -12, .maxOffset = 12, .minStrength = 10});
     REQUIRE(found.size() == 3);
@@ -211,7 +240,7 @@ namespace Ravl2
       CHECK(s.length() > 30);// corners are rounded by the gradient's sigma
       CHECK(s.rms < 0.05f);
       CHECK(std::abs(std::abs(s.offset - s.normal.dot(toPoint<float>(40, 40))) - 20) < 0.05f);// 20 from the centre
-      CHECK(s.normal.dot(s.start - toPoint<float>(40, 40)) > 0);                                // pointing out
+      CHECK(s.normal.dot(s.start - toPoint<float>(40, 40)) > 0);                              // pointing out
       CHECK(std::abs(s.normal.norm() - 1) < 1e-5f);
     }
   }

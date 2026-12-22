@@ -120,6 +120,9 @@ the range). The fast DCT classes still need a zero-origin power-of-two square (G
 - [ ] **TEST-2** *(observed once; not reproduced)* `RealSense depth aligned to colour` failed once in a full
   `ctest -j16` run on dragon (2026-12-19) and passed 5 times alone and in the next full run. It uses librealsense's
   software device, not FFmpeg; the failure's message wasn't captured. Reopen with the output if it's seen again.
+  *(2026-12-22: `RealSense frames, depth scale and calibration from a recording` failed once the same way, in a full
+  `ctest -j8` with the load average about 15; it passed 3 times alone and in the next full run. Two RealSense tests
+  now: next time run `ctest --output-on-failure`.)*
 - [x] **TEST-1** *(observed; not reproduced)* `VideoStreamIO` and `FfmpegMultiStreamIterator_Successive_Frame_Timecodes`
   failed once under `ctest -j16`. After the video fixes (seek, EOF, iterator start) it didn't recur in 5 full
   parallel runs plus 15 parallel runs of the video tests. Cause unconfirmed; reopen if it's seen again.
@@ -236,13 +239,12 @@ GL notes: GL-1/GL-2 were checked by build and reading only (no display here).
 
   *(2026-12-05: considered and deferred 16-bit Euler histories. Saturating arithmetic would corrupt every cumulative total above a clamped level; wrap-around `uint16_t` changes read back as `int16_t` are exact while the true Euler number fits in `int16`, which is guaranteed when `P(t) < 131,072` since `holes <= P(t)/4`. For 8-bit images the expected gain is 0–1 ms/frame: the written-range clear already removed the main clearing cost, and the deferred-write trial showed history writes are not the bottleneck. It would add wrap-around handling, an exactness check, a fallback for huge noisy regions and a >32,768-hole test. For 16-bit/HDR the 8-byte core area/perimeter history (about 512 KB per region at a 65,535 limit) dominates, so revisit via IMP-13 level checkpoints for both the core and Euler histories once there is an HDR benchmark load, and only then reconsider 16-bit Euler entries. The remaining ER-vs-Matas `Regions` gap on 8-bit (about 48 vs 41 ms/frame) is mostly per-pixel Euler work, not history storage.)*
 
-- [ ] **IMP-16** `searchAlongNormal()` at gradient sigma 1: on an edge within a few degrees of a row or column, the
-  offset found swings about ±0.08 pixel with the edge's pixel phase (period 1/tan(angle), about 26 pixels at 2°), more
-  than the 0.015-0.024 spread its accuracy table gives over all orientations; blur in the image hardly changes it,
-  sigma 1.5 roughly halves it. Found by the chart detector (2026-12-22): a 30-pixel edge spans one period, so the
-  error doesn't average out. Suspect the bicubic sampling of a narrow gradient; check against sampling the gradient
-  exactly (convolving at the point) before changing it. The chart detector recommends sigma 1.5 meanwhile.
-
+- [x] **IMP-16** `searchAlongNormal()` placed an edge up to 0.03 pixel off at gradient sigma 1 (0.017 at 1.5),
+  depending on where its samples fell between rows: bicubic interpolation across the gradient's narrow profile.
+  *(Fixed 2026-12-22: samples are on whole rows (or columns), interpolated only along them; on blurred steps the
+  error is now 0.001 at every start, the search's spread 0.015 -> 0.002 pixel at sigma 1, and chart corners at
+  sigma 1 0.041 -> 0.030 pixel RMS, worst 0.15 -> 0.10. The ±0.08 first reported was mostly the test renderer:
+  8 x 8 point sampling moves a sharp step in eighths of a pixel.)*
 - [ ] **IMP-17** Chart detector on real video: the inset of black squares differs between the chart's two axes
   (frame 20 of the S20 ChArUco capture: 0.011 square along one, 0.005 along the other), likely blur along the
   motion under gamma. `ChartMatch::inset` is one number; an inset that depends on the edge's direction in the image
