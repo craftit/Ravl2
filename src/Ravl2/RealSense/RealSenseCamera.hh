@@ -83,8 +83,11 @@ namespace Ravl2::RealSense
 
   //! @brief A frame's metadata as librealsense gives it: every value the frame supports, by librealsense's name in
   //! snake case ("Actual Exposure" is "actual_exposure"; also "gain_level", "frame_timestamp", "sensor_timestamp",
-  //! "time_of_arrival", "backend_timestamp", ...), unchanged (units as rs_frame.h gives them: exposure and device
-  //! timestamps in microseconds, time of arrival in host milliseconds). Values a frame doesn't support are left out;
+  //! "time_of_arrival", "backend_timestamp", ...), unchanged. Units: exposure, frame_timestamp and
+  //! sensor_timestamp in microseconds (the device's clock); time_of_arrival and backend_timestamp in milliseconds
+  //! of the host's clock (a D455 under librealsense 2.59; rs_frame.h says microseconds for backend_timestamp).
+  //! What a camera fills in varies: a D455's colour frames carry no actual_exposure or gain_level, though its
+  //! depth and infrared frames do. Values a frame doesn't support are left out;
   //! on Linux without librealsense's kernel patch (or its RSUSB backend) the device sends none, and the map holds
   //! only what librealsense adds itself, if anything.
   using FrameMetadata = std::map<std::string, int64_t>;
