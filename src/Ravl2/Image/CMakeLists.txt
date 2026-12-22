@@ -5,6 +5,7 @@ add_library (Ravl2Image
         EdgeSobel.hh EdgeSobel.cc
         Edgel.hh
         EdgeDetector.hh EdgeDetector.cc
+        ChartDetector.hh ChartDetector.cc
         PPHT.hh PPHT.cc
         BilinearInterpolation.cc BilinearInterpolation.hh
         Array2Sqr2Iter.hh
@@ -49,6 +50,7 @@ add_library(ravl2::Ravl2Image ALIAS Ravl2Image)
 
 target_link_libraries(Ravl2Image PRIVATE RAVL2_options RAVL2_warnings)
 target_link_libraries(Ravl2Image PUBLIC Ravl2Core Ravl2Geometry )
+target_link_libraries(Ravl2Image PRIVATE Ravl2LeastSquares)
 
 target_include_directories(Ravl2Image ${WARNING_GUARD} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>
         $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/include>)

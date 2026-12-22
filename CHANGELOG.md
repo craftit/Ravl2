@@ -543,6 +543,15 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Calibration charts from regions already found (`Image/ChartDetector.hh`): `detectChart()` takes a chart as data
+  (squares, their polarity and hole counts, `ChartModel::grid()`), the caller's regions (MSER outlines, with hole
+  counts from `SegmentExtremaER` to code the chart) and the image's gradient. It matches regions to squares,
+  reports when the chart's identity is ambiguous (a plain grid's half turn, a part of a repeating chart) instead of
+  picking one, refines each square from its edges (`refineSquares()`, also usable on its own, chessboards
+  included) and drops squares that disagree with a lens model of the rest (a homography and radial distortion), so
+  a partly hidden chart gives the corners it has. Corners come with ids and a standard deviation; on rendered
+  charts 0.03 pixel RMS at noise 2 (gradient sigma 1.5), the standard deviations right to within 15%, with 4%
+  barrel distortion. `fitHomography()`: the normalised DLT.
 - Straight lines by the Progressive Probabilistic Hough Transform (`Image/PPHT.hh`, after Matas, Galambos and
   Kittler, 2000): `houghSegments()` on `detectEdges()` chains or edgels. Edgels vote only near their gradient's
   direction, a line is accepted when its count is unlikely from random votes, and segments are fitted to the

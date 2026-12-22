@@ -22,6 +22,7 @@
 #include "Ravl2/Image/DrawPolygon.hh"
 #include "Ravl2/Image/EdgeDetector.hh"
 #include "Ravl2/Image/EdgeSobel.hh"
+#include "Ravl2/Image/ChartDetector.hh"
 #include "Ravl2/Image/PPHT.hh"
 #include "Ravl2/Image/PatchCorrelation.hh"
 #include "Ravl2/Image/SummedAreaTable2.hh"
@@ -235,6 +236,44 @@ namespace Ravl2
     for(std::size_t i = 0; i < lines.size(); ++i) {
       CHECK((lines[i].start - linesZero[i].start - shift).norm() < 1e-3f);
       CHECK((lines[i].end - linesZero[i].end - shift).norm() < 1e-3f);
+    }
+  }
+
+  TEST_CASE("A chart is found the same on a view with an offset origin")
+  {
+    // A 3 x 4 grid of dark squares 9 pixels across, 15 apart, drawn from (-40, 25): the corners from that view are
+    // those from zero, moved.
+    Array<uint8_t, 2> image(IndexRange<2>({{-40, 39}, {25, 104}}));
+    for(int r : image.range(0))
+      for(int c : image.range(1)) {
+        const int lr = r + 30, lc = c - 37;
+        const bool dark = lr >= 0 && lc >= 0 && lr < 45 && lc < 60 && lr % 15 < 9 && lc % 15 < 9;
+        image(r, c) = dark ? 40 : 200;
+      }
+    const auto zero = atZero(image);
+    const Vector<float, 2> shift(-40, 25);
+    const ChartModel model = ChartModel::grid(3, 4, 9, 15);
+    auto regionsOf = [](const Array<uint8_t, 2> &img) {
+      SegmentExtrema<uint8_t> extrema(20, 10);
+      std::vector<ChartRegion> regions;
+      for(const auto &boundary : extrema.apply(img)) {
+        const auto polygon = toPolygon<float>(boundary);
+        regions.push_back({std::vector<Point<float, 2>>(polygon.begin(), polygon.end()), true, -1});
+      }
+      return regions;
+    };
+    const auto match = detectChart(model, regionsOf(image), gaussianGradient(image, 1.5f));
+    const auto matchZero = detectChart(model, regionsOf(zero), gaussianGradient(zero, 1.5f));
+    REQUIRE(match.has_value());
+    REQUIRE(matchZero.has_value());
+    REQUIRE(match->corners.size() == 48);
+    REQUIRE(matchZero->corners.size() == match->corners.size());
+    // A plain grid's ids are ambiguous, so compare positions.
+    for(const auto &corner : match->corners) {
+      float nearest = 1e9f;
+      for(const auto &other : matchZero->corners)
+        nearest = std::min(nearest, (corner.image - other.image - shift).norm());
+      CHECK(nearest < 1e-3f);
     }
   }
 

@@ -236,6 +236,13 @@ GL notes: GL-1/GL-2 were checked by build and reading only (no display here).
 
   *(2026-12-05: considered and deferred 16-bit Euler histories. Saturating arithmetic would corrupt every cumulative total above a clamped level; wrap-around `uint16_t` changes read back as `int16_t` are exact while the true Euler number fits in `int16`, which is guaranteed when `P(t) < 131,072` since `holes <= P(t)/4`. For 8-bit images the expected gain is 0–1 ms/frame: the written-range clear already removed the main clearing cost, and the deferred-write trial showed history writes are not the bottleneck. It would add wrap-around handling, an exactness check, a fallback for huge noisy regions and a >32,768-hole test. For 16-bit/HDR the 8-byte core area/perimeter history (about 512 KB per region at a 65,535 limit) dominates, so revisit via IMP-13 level checkpoints for both the core and Euler histories once there is an HDR benchmark load, and only then reconsider 16-bit Euler entries. The remaining ER-vs-Matas `Regions` gap on 8-bit (about 48 vs 41 ms/frame) is mostly per-pixel Euler work, not history storage.)*
 
+- [ ] **IMP-16** `searchAlongNormal()` at gradient sigma 1: on an edge within a few degrees of a row or column, the
+  offset found swings about ±0.08 pixel with the edge's pixel phase (period 1/tan(angle), about 26 pixels at 2°), more
+  than the 0.015-0.024 spread its accuracy table gives over all orientations; blur in the image hardly changes it,
+  sigma 1.5 roughly halves it. Found by the chart detector (2026-12-22): a 30-pixel edge spans one period, so the
+  error doesn't average out. Suspect the bicubic sampling of a narrow gradient; check against sampling the gradient
+  exactly (convolving at the point) before changing it. The chart detector recommends sigma 1.5 meanwhile.
+
 ## Pending checks and follow-ups (2026-11-30)
 
 Work that can't be finished or verified on the development machine, dragon (no camera; it has an X display, `:0`,

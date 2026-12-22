@@ -85,9 +85,11 @@ Left in the library, none blocking, roughly by use:
   `cv::HoughLinesP`; Hough lines (`Image/PPHT.hh`, a rewrite of `Lines/PPHT`). Left: gradients of colour images
   (EnkiVision's outline alignment uses the RGB change).
 - Morphology (dilate, erode, open, close) on RAVL2 images and `IndexRangeSet` masks. EnkiVision uses OpenCV's.
-- Calibration: chart detection and localisation (port: `Image/Processing/ChartDetector`, about 950 lines, for
-  RAVL's own chart, not ChArUco) only if it proves more precise than ChArUco corners; estimating intrinsics and
-  distortion from chart views would be new.
+- Done (2026-12-22): calibration charts (`Image/ChartDetector.hh`, a rewrite of `Image/Processing/ChartDetector`):
+  charts of squares as data, from the caller's regions, corners refined from the squares' edges with their standard
+  deviations; intrinsics and distortion from chart views were already in `LeastSquares/CameraIntrinsics.hh`. Left:
+  comparing its corners with ChArUco's on real captures (EnkiVision's S20 chart frames, with Charles's OK);
+  ChArUco's markers (not planned: `refineSquares()` can refine a board OpenCV has found).
 - A triangle-mesh rasteriser with a depth buffer (visibility, depth, texture) (new).
 - Mosaics from a moving camera (port: `Image/Processing/Tracking/MosaicBuilder`), if EnkiVision's table-top or
   flat-object enrolment needs it.
