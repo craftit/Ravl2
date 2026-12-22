@@ -22,6 +22,7 @@
 #include "Ravl2/Image/DrawPolygon.hh"
 #include "Ravl2/Image/EdgeDetector.hh"
 #include "Ravl2/Image/EdgeSobel.hh"
+#include "Ravl2/Image/PPHT.hh"
 #include "Ravl2/Image/PatchCorrelation.hh"
 #include "Ravl2/Image/SummedAreaTable2.hh"
 #include "Ravl2/Image/WarpScale.hh"
@@ -216,6 +217,25 @@ namespace Ravl2
     REQUIRE(found.size() == 2);
     for(std::size_t i = 0; i < found.size(); ++i)
       CHECK(std::abs(found[i].offset - foundZero[i].offset) < 1e-4f);
+  }
+
+  TEST_CASE("Hough lines are the same on a view with an offset origin")
+  {
+    // A bright square 40 across: its four sides from the view at (-37, 21) are those from zero, moved.
+    Array<float, 2> image(IndexRange<2>({{-37, 32}, {21, 90}}));
+    for(int r : image.range(0))
+      for(int c : image.range(1))
+        image(r, c) = (r >= -22 && r < 18 && c >= 36 && c < 76) ? 200.0f : 50.0f;
+    const auto zero = atZero(image);
+    const Vector<float, 2> shift(-37, 21);
+    const auto lines = houghSegments(detectEdges(gaussianGradient(image, 1.0f)), image.range());
+    const auto linesZero = houghSegments(detectEdges(gaussianGradient(zero, 1.0f)), zero.range());
+    REQUIRE(lines.size() == 4);
+    REQUIRE(linesZero.size() == lines.size());
+    for(std::size_t i = 0; i < lines.size(); ++i) {
+      CHECK((lines[i].start - linesZero[i].start - shift).norm() < 1e-3f);
+      CHECK((lines[i].end - linesZero[i].end - shift).norm() < 1e-3f);
+    }
   }
 
   TEST_CASE("ZigZag order is the same whatever the block's origin")

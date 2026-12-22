@@ -82,8 +82,8 @@ Left in the library, none blocking, roughly by use:
 
 - Done (2026-12-22): linked sub-pixel edges, straight segments and the search along a normal
   (`Image/EdgeDetector.hh`), for EnkiVision's outline measurements and to replace its `cv::Canny` and
-  `cv::HoughLinesP`. Left: gradients of colour images (EnkiVision's outline alignment uses the RGB change), and
-  Hough lines (`Lines/PPHT`) if segments from chains aren't enough.
+  `cv::HoughLinesP`; Hough lines (`Image/PPHT.hh`, a rewrite of `Lines/PPHT`). Left: gradients of colour images
+  (EnkiVision's outline alignment uses the RGB change).
 - Morphology (dilate, erode, open, close) on RAVL2 images and `IndexRangeSet` masks. EnkiVision uses OpenCV's.
 - Calibration: chart detection and localisation (port: `Image/Processing/ChartDetector`, about 950 lines, for
   RAVL's own chart, not ChArUco) only if it proves more precise than ChArUco corners; estimating intrinsics and

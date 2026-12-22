@@ -12,6 +12,9 @@ if(TARGET Ravl2OpenCV)
     add_executable(exHarrisAffine exHarrisAffine.cc)
     target_link_libraries (exHarrisAffine PUBLIC Ravl2Image Ravl2OpenCV CLI11::CLI11)
 
+    add_executable(exPPHT exPPHT.cc)
+    target_link_libraries (exPPHT PUBLIC Ravl2Image Ravl2OpenCV CLI11::CLI11)
+
     add_executable(extrema extrema.cc)
     target_link_libraries (extrema PUBLIC Ravl2Image Ravl2ImageSegmentation Ravl2OpenCV CLI11::CLI11)
 endif()

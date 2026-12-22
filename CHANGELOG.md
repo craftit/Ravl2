@@ -543,6 +543,13 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Straight lines by the Progressive Probabilistic Hough Transform (`Image/PPHT.hh`, after Matas, Galambos and
+  Kittler, 2000): `houghSegments()` on `detectEdges()` chains or edgels. Edgels vote only near their gradient's
+  direction, a line is accepted when its count is unlikely from random votes, and segments are fitted to the
+  edgels' sub-pixel positions. Unlike `fitSegments()`, lines run across gaps, junctions and occlusions. On
+  rendered rectangles under scattered occluders: 86-88% of the sides' length found, every segment on a side, ends
+  0.07 pixel from the true line (OpenCV `HoughLinesP` on Canny: 88-91%, 10-17% of segments off the sides,
+  0.4 pixel). `examples/exPPHT` draws the lines and, with `--opencv`, OpenCV's.
 - Edges with sub-pixel positions (`Image/EdgeDetector.hh`): `gaussianGradient()`; `detectEdges()` (Canny with
   Devernay's sub-pixel step: on clean sharp steps, edgels spread 0.015 pixel about the edge at sigma 1, 0.004 at
   sigma 2);
