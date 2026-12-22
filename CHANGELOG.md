@@ -536,6 +536,9 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- RealSense: each frame's metadata in `FrameSet` (`colorMetadata`, `depthMetadata`, `infraredMetadata`: every value
+  librealsense reports, such as `actual_exposure` and `gain_level`, by its snake case name; read before alignment;
+  `Options::readMetadata`), and `Camera::activeProfiles()`, the streams as the camera is streaming them.
 - Signed distance volumes and model building (`3D/VoxelGrid.hh`, `3D/DepthFusion.hh`, `3D/MarchingCubes.hh`):
   - `VoxelFrame` (a grid's origin and voxel size) and `VoxelVolume<T>` (a grid with its frame). Functions on a bare
     `Array` work in voxels; on a `VoxelVolume`, in world units.

@@ -12,6 +12,7 @@
 #include <fmt/format.h>
 
 #include "Ravl2/ArrayIterZip.hh"
+#include "Ravl2/IO/Attributes.hh"
 #include "Ravl2/RealSense/SensorAttributes.hh"
 
 namespace Ravl2::RealSense
@@ -41,6 +42,28 @@ namespace Ravl2::RealSense
     Video::MediaTime captureTime(const rs2::frame &frame)
     {
       return Video::MediaTime(static_cast<int64_t>(std::llround(frame.get_timestamp() * 1000.0)));
+    }
+
+    //! Every metadata value 'frame' supports, by snake case name. Empty for no frame.
+    FrameMetadata metadataOf(const rs2::frame &frame)
+    {
+      static const std::vector<std::string> names = [] {
+        std::vector<std::string> n;
+        for(int i = 0; i < RS2_FRAME_METADATA_COUNT; ++i) {
+          const char *text = rs2_frame_metadata_to_string(rs2_frame_metadata_value(i));
+          n.push_back(text != nullptr ? toAttributeName(text) : fmt::format("metadata_{}", i));
+        }
+        return n;
+      }();
+      FrameMetadata metadata;
+      if(!frame)
+        return metadata;
+      for(int i = 0; i < RS2_FRAME_METADATA_COUNT; ++i) {
+        const auto field = rs2_frame_metadata_value(i);
+        if(frame.supports_frame_metadata(field))
+          metadata.emplace(names[std::size_t(i)], int64_t(frame.get_frame_metadata(field)));
+      }
+      return metadata;
     }
 
     std::vector<DeviceInfo> devicesIn(rs2::context &context)
@@ -301,10 +324,17 @@ namespace Ravl2::RealSense
       mLastColor = colorNumber;
     if(infraredNumber)
       mLastInfrared = infraredNumber;
+    FrameSet set;
+    // Metadata before alignment, from the frames as the sensors sent them.
+    if(mOptions.readMetadata) {
+      set.depthMetadata = metadataOf(frames.get_depth_frame());
+      set.colorMetadata = metadataOf(frames.get_color_frame());
+      if(mOptions.infrared.enabled)
+        set.infraredMetadata = metadataOf(frames.get_infrared_frame(1));
+    }
     if(mAlign)
       frames = mAlign->process(frames);
 
-    FrameSet set;
     set.repeatsSkipped = repeats;
     set.depthRepeated = depthRepeated;
     set.colorRepeated = colorRepeated;
@@ -358,6 +388,25 @@ namespace Ravl2::RealSense
   std::optional<Intrinsics> Camera::infraredIntrinsics(int index) const
   {
     return intrinsicsOf(mProfile, RS2_STREAM_INFRARED, index);
+  }
+
+  std::vector<StreamProfile> Camera::activeProfiles() const
+  {
+    std::vector<StreamProfile> profiles;
+    for(const auto &p : mProfile.get_streams()) {
+      StreamProfile profile;
+      profile.stream = toAttributeName(rs2_stream_to_string(p.stream_type()));
+      profile.index = p.stream_index();
+      profile.fps = p.fps();
+      profile.format = rs2_format_to_string(p.format());
+      if(p.is<rs2::video_stream_profile>()) {
+        const auto video = p.as<rs2::video_stream_profile>();
+        profile.width = video.width();
+        profile.height = video.height();
+      }
+      profiles.push_back(profile);
+    }
+    return profiles;
   }
 
   Extrinsics Camera::depthToColor() const

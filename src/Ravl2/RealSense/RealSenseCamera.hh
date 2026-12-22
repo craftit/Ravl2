@@ -6,6 +6,8 @@
 
 #include <array>
 #include <chrono>
+#include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -70,6 +72,29 @@ namespace Ravl2::RealSense
     //! imagers loses frames below librealsense (seen with librealsense's own tools); with the left only it's clean.
     bool infraredRight = true;
     bool alignDepthToColor = false;         //!< Reproject depth into the colour camera (same size and intrinsics)
+    //! Read each frame's metadata into FrameSet (colorMetadata, ...). About 40 lookups a frame; off leaves the maps
+    //! empty.
+    bool readMetadata = true;
+  };
+
+  //! @brief A frame's metadata as librealsense gives it: every value the frame supports, by librealsense's name in
+  //! snake case ("Actual Exposure" is "actual_exposure"; also "gain_level", "frame_timestamp", "sensor_timestamp",
+  //! "time_of_arrival", "backend_timestamp", ...), unchanged (units as rs_frame.h gives them: exposure and device
+  //! timestamps in microseconds, time of arrival in host milliseconds). Values a frame doesn't support are left out;
+  //! on Linux without librealsense's kernel patch (or its RSUSB backend) the device sends none, and the map holds
+  //! only what librealsense adds itself, if anything.
+  using FrameMetadata = std::map<std::string, int64_t>;
+
+  //! A stream as the camera is streaming it (Camera::activeProfiles()).
+  struct StreamProfile {
+    std::string stream;//!< "color", "depth" or "infrared" (librealsense's name in snake case)
+    int index = 0;     //!< librealsense's stream index: infrared 1 is the left imager, 2 the right; 0 otherwise
+    int width = 0;
+    int height = 0;
+    int fps = 0;
+    std::string format;//!< librealsense's name, e.g. "RGB8", "Z16", "Y8"
+
+    [[nodiscard]] bool operator==(const StreamProfile &) const = default;
   };
 
   //! A stream's intrinsics as librealsense reports them (calibrated at the factory, stored on the device).
@@ -135,6 +160,12 @@ namespace Ravl2::RealSense
     bool colorRepeated = false;
     bool infraredRepeated = false;
     int repeatsSkipped = 0;           //!< Sets with no new frame at all, which next() passed over
+    //! Each stream's frame's metadata (see FrameMetadata), read before alignment, so aligned depth has the depth
+    //! frame's own. Empty if the set has no such frame or Options::readMetadata is off. A repeated frame has its
+    //! original metadata.
+    FrameMetadata colorMetadata;
+    FrameMetadata depthMetadata;
+    FrameMetadata infraredMetadata;//!< The left imager's
 
     //! Depth in metres (NaN where there's no depth).
     [[nodiscard]] Array<float, 2> depthMetres() const;
@@ -182,6 +213,10 @@ namespace Ravl2::RealSense
     [[nodiscard]] std::optional<Intrinsics> colorIntrinsics() const;
     [[nodiscard]] std::optional<Intrinsics> depthIntrinsics() const;
     [[nodiscard]] std::optional<Intrinsics> infraredIntrinsics(int index = 1) const;
+
+    //! @brief The streams as the camera is streaming them (a recording: as recorded), in librealsense's order.
+    //! Depth is listed at its own size when aligned to colour; FrameSet::depth then has colour's.
+    [[nodiscard]] std::vector<StreamProfile> activeProfiles() const;
 
     //! From the depth camera to the colour camera (identity if either isn't enabled).
     [[nodiscard]] Extrinsics depthToColor() const;

@@ -65,6 +65,10 @@ namespace Ravl2::RealSense
       void feed(int frameNumber)
       {
         const double time = 1000.0 + frameNumber * (1000.0 / 30.0);
+        // Metadata that says which frame it came with: depth exposure 8500 + n us, colour gain 64 + n.
+        depthSensor.set_metadata(RS2_FRAME_METADATA_ACTUAL_EXPOSURE, 8500 + frameNumber);
+        depthSensor.set_metadata(RS2_FRAME_METADATA_FRAME_LASER_POWER, 150);
+        colorSensor.set_metadata(RS2_FRAME_METADATA_GAIN_LEVEL, 64 + frameNumber);
         depthSensor.on_video_frame({depthPixels.data(), [](void *) {}, kWidth * 2, 2, time, RS2_TIMESTAMP_DOMAIN_HARDWARE_CLOCK, frameNumber,
                                     depthProfile.get(), 0.001f});
         colorSensor.on_video_frame({colorPixels.data(), [](void *) {}, kWidth * 3, 3, time, RS2_TIMESTAMP_DOMAIN_HARDWARE_CLOCK, frameNumber,
@@ -617,6 +621,47 @@ namespace Ravl2::RealSense
       CHECK(camera.attributes()->get("serial") == "000111222333");
       CHECK(camera.attributes()->get("depth.depth_units") == 0.001);
       CHECK_THROWS_AS(camera.attributes()->set("depth.depth_units", 0.002), AttributeError);
+    }
+    std::filesystem::remove(bag);
+  }
+}// namespace Ravl2::RealSense
+
+namespace Ravl2::RealSense
+{
+  TEST_CASE("RealSense frame metadata and active profiles", "[RealSense]")
+  {
+    const std::string bag = recordSoftwareCamera(10);
+    for(const bool align : {false, true}) {
+      Options options = playbackOptions(bag);
+      options.alignDepthToColor = align;
+      Camera camera = Camera::open(options);
+      const FrameSet frames = camera.next(std::chrono::milliseconds(3000));
+      CHECK(frames.depthAligned == align);
+      // Each frame's own values, by librealsense's names in snake case; aligned depth keeps the depth frame's.
+      REQUIRE(frames.depthMetadata.contains("actual_exposure"));
+      CHECK(frames.depthMetadata.at("actual_exposure") == 8500 + int64_t(frames.depthFrameNumber));
+      CHECK(frames.depthMetadata.at("frame_laser_power") == 150);
+      CHECK_FALSE(frames.depthMetadata.contains("gain_level"));
+      REQUIRE(frames.colorMetadata.contains("gain_level"));
+      CHECK(frames.colorMetadata.at("gain_level") == 64 + int64_t(frames.colorFrameNumber));
+      CHECK_FALSE(frames.colorMetadata.contains("actual_exposure"));
+      CHECK(frames.infraredMetadata.empty());// not enabled
+
+      const auto profiles = camera.activeProfiles();
+      REQUIRE(profiles.size() == 2);
+      const auto find = [&](const std::string &stream) {
+        return *std::find_if(profiles.begin(), profiles.end(), [&](const StreamProfile &p) { return p.stream == stream; });
+      };
+      CHECK(find("depth") == StreamProfile {"depth", 0, kWidth, kHeight, 30, "Z16"});
+      CHECK(find("color") == StreamProfile {"color", 0, kWidth, kHeight, 30, "RGB8"});
+    }
+    {
+      Options options = playbackOptions(bag);
+      options.readMetadata = false;
+      Camera camera = Camera::open(options);
+      const FrameSet frames = camera.next(std::chrono::milliseconds(3000));
+      CHECK(frames.depthMetadata.empty());
+      CHECK(frames.colorMetadata.empty());
     }
     std::filesystem::remove(bag);
   }

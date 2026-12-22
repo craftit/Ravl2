@@ -122,6 +122,12 @@ Notes from a D455:
   new; `FrameSet::depthRepeated` / `colorRepeated` / `infraredRepeated` mark old frames, and each stream has its
   own frame number and capture time (`colorTimestamp`, ...). To record, write a stream only when its frame isn't
   a repeat, at its own time.
+- **What the camera did.** Each stream's frame metadata (`FrameSet::colorMetadata`, `depthMetadata`,
+  `infraredMetadata`) holds the exposure, gain, laser power, device timestamps and so on that librealsense reports
+  for that frame, under its names in snake case (`actual_exposure`, `gain_level`, `sensor_timestamp`, ...).
+  On Linux the device sends them only with librealsense's kernel patch or its RSUSB backend; without, the maps
+  hold only what librealsense adds itself. `Camera::activeProfiles()` gives the size, rate and format each stream
+  actually has, which may not be what was asked for when a request left them at 0.
 - **Bandwidth.** Colour, depth and both infrared imagers at 1280x720@30 lose frames below librealsense (its own
   tools do the same); `Options::infraredRight = false` streams the left imager only, and then all streams keep
   30 fps.
