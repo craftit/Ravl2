@@ -17,6 +17,10 @@ if(TARGET Ravl2OpenCV)
 
     add_executable(extrema extrema.cc)
     target_link_libraries (extrema PUBLIC Ravl2Image Ravl2ImageSegmentation Ravl2OpenCV CLI11::CLI11)
+
+    # Undistortion and signed distances against OpenCV's; results in src/Ravl2/Image/ReadMe.md.
+    add_executable(benchmarkOpenCV benchmarkOpenCV.cc)
+    target_link_libraries (benchmarkOpenCV PRIVATE Ravl2Image Ravl2x3D Ravl2OpenCV CLI11::CLI11 fmt::fmt)
 endif()
 
 # Least squares: fitting with solveLM, and bundle adjustment with SparseLM

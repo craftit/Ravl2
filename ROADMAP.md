@@ -95,19 +95,16 @@ Left in the library, none blocking, roughly by use:
   comparing its corners with ChArUco's on real captures (EnkiVision's S20 chart frames, with Charles's OK);
   ChArUco's markers (not planned: `refineSquares()` can refine a board OpenCV has found).
 - Done (2026-12-23): distance transforms of images and masks (`Image/DistanceTransform.hh`), exact, unsigned and
-  signed, for EnkiVision's outline fields (it builds them from two `cv::distanceTransform` calls today). On one
-  core, a signed field of a 400 x 400 region takes about 1.7 ms (OpenCV's two exact transforms 1.5 ms), of a
-  1280 x 720 image 16 ms (OpenCV 11 ms). Not built: the index of the nearest set pixel, and seeds at sub-pixel edgel
-  positions (EnkiVision: no use yet).
+  signed, for EnkiVision's outline fields (it built them from two `cv::distanceTransform` calls). On one core, a
+  signed field takes about 1.2 times OpenCV's two exact transforms (400 x 400: 1.7 ms against 1.4). Not built: the
+  index of the nearest set pixel, and seeds at sub-pixel edgel positions (EnkiVision: no use yet).
 - Done (2026-12-23): undistorting whole images (`Image/Remap.hh`, a rewrite of RAVL's `RemoveDistortion`), for
-  EnkiVision's live `Undistorter` (`cv::initUndistortRectifyMap` and `cv::remap` today). The map equals OpenCV's
-  float map; nearest sampling of depth equals OpenCV's at every pixel; bilinear differs by at most one grey level
-  (OpenCV rounds positions to 1/32 pixel, we to 1/2048). Block-wise loops that vectorise (AVX2 chosen at run time on
-  x86-64), in integers, so the same bytes on every instruction set. On one core (dragon, loaded, so rough), against
-  cv::remap with fixed-point maps: 1280 x 720 RGB 2.6 to 3.1 ms (OpenCV 2.5 to 3.3), grey 1.7 to 1.9 (1.6 to 1.8),
-  16-bit depth 0.65 to 0.7 (0.6); 1920 x 1080 RGB 6.4 to 8.0 (6.2 to 8.3), depth 1.6 to 1.75 (1.35 to 1.4). Without
-  AVX2 (SSE2 only), RGB takes 1.3 to 1.8 times OpenCV. Left: checking speed on ARM (the plain code, vectorised by the
-  compiler); threads; rotation and new intrinsics (stereo rectification), not wanted yet.
+  EnkiVision's live `Undistorter`. The map equals OpenCV's; nearest depth equals OpenCV's at every pixel; bilinear
+  differs by at most one grey level (OpenCV samples at 1/32 pixel, we at 1/2048). The same bytes on every
+  instruction set. On one core, level with `cv::remap` on x86 (1280 x 720 RGB 2.5 ms); on an M1 Max colour in about
+  0.57 of its time, grey 1.3 and depth 3 times. Measurements and `examples/benchmarkOpenCV.cc`:
+  `src/Ravl2/Image/ReadMe.md`. Left: an Orin and phones, if EnkiVision finds them short of time; threads; rotation
+  and new intrinsics (stereo rectification), not wanted yet.
 - A triangle-mesh rasteriser with a depth buffer (visibility, depth, texture) (new).
 - Mosaics from a moving camera (port: `Image/Processing/Tracking/MosaicBuilder`), if EnkiVision's table-top or
   flat-object enrolment needs it.
