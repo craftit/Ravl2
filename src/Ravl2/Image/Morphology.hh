@@ -10,22 +10,27 @@
 //! value, as 0 and 255) these are binary dilation and erosion. Pixels outside the image are left out: neither
 //! operation grows or shrinks anything from beyond the image's edge, as OpenCV's defaults.
 //!
-//! An element is a list of horizontal runs of offsets (row, columns from, to), so any shape works. Each distinct
-//! run of columns is a sliding best along the rows, by doubling (bests of 2, 4, 8 ... neighbours: log2(width) + 1
-//! vectorised passes), and each block of consecutive element rows sharing it one down the columns (van Herk /
+//! An element is a list of horizontal runs of offsets (row, columns from, to), so any shape works. For elements up
+//! to 5 rows tall each output row is made directly: for each distinct run of columns the best of the image rows it
+//! takes, then the best along the row, in one or two vectorised passes over the row each. Taller elements take,
+//! for each run of columns, a sliding best along the rows by doubling (bests of 2, 4, 8 ... neighbours:
+//! log2(width) + 1 passes) and, for each block of consecutive element rows, one down the columns (van Herk /
 //! Gil-Werman over whole rows), worked in strips of rows that stay in cache. On x86-64 (GCC, Clang) the loops are
 //! also compiled for AVX2, used where the processor has it. Coordinates are (row, col) offsets; images keep their
 //! own ranges (which may start anywhere).
 //!
-//! Speed, one thread, dilating a 1920 x 1080 image (2026-12-23, GCC 13 Release, AVX2; OpenCV 4.6, one thread, on
-//! the same machine in brackets):
+//! Speed, one thread on one core, dilating a 1920 x 1080 image (2026-12-23, GCC 13 Release, AVX2; OpenCV 4.6, one
+//! thread, on the same machine in brackets):
 //! | element                  | uint8            | float            |
 //! |--------------------------|------------------|------------------|
-//! | rectangle(3, 3)          | 0.22 ms (0.10)   | 1.1 ms (0.40)    |
-//! | ellipse(5, 5)            | 0.31 ms (0.22)   | 1.2 ms (0.86)    |
-//! | rectangle(15, 15)        | 0.36 ms (0.32)   | 1.5 ms (1.2)     |
-//! | ellipse(15, 15)          | 1.1 ms (1.9)     | 4.1 ms (6.9)     |
-//! | ellipse(81, 81)          | 7.7 ms (55)      | 29 ms (205)      |
+//! | ellipse(3, 3) (a cross)  | 0.13 ms (0.10)   | 0.77 ms (0.39)   |
+//! | rectangle(3, 3)          | 0.09 ms (0.10)   | 0.60 ms (0.41)   |
+//! | ellipse(5, 5)            | 0.18 ms (0.22)   | 1.1 ms (0.86)    |
+//! | ellipse(9, 9)            | 0.49 ms (0.67)   | 2.2 ms (2.5)     |
+//! | rectangle(15, 15)        | 0.34 ms (0.33)   | 1.8 ms (1.2)     |
+//! | ellipse(15, 15)          | 1.1 ms (1.9)     | 4.8 ms (7.0)     |
+//! | ellipse(81, 81)          | 6.5 ms (56)      | 35 ms (210)      |
+//! Float's small elements are bound by memory; 0.1 ms of their time is the new array being zeroed.
 //!
 //! @code
 //! // OpenCV's cv::morphologyEx(mask, out, cv::MORPH_OPEN, cv::getStructuringElement(cv::MORPH_ELLIPSE, {5, 5})):
@@ -101,21 +106,24 @@ namespace Ravl2
   //! @brief The largest value of image at p - d over the element's offsets d, for each p. Throws
   //! std::invalid_argument for an empty element. Instantiated for uint8_t, uint16_t, int16_t, int32_t, float and
   //! double.
+  //! 'iterations' repeats it, as OpenCV's 'iterations' does (0 gives a copy; negative throws
+  //! std::invalid_argument); the same for erode, and for open and close all the erosions, then all the dilations
+  //! (or the other way round).
   template <typename PixelT>
-  [[nodiscard]] Array<PixelT, 2> dilate(const Array<PixelT, 2> &image, const StructuringElement &element);
+  [[nodiscard]] Array<PixelT, 2> dilate(const Array<PixelT, 2> &image, const StructuringElement &element, int iterations = 1);
 
   //! @brief The smallest value of image at p + d over the element's offsets d, for each p (the largest value of the
   //! type where they're all outside the image).
   template <typename PixelT>
-  [[nodiscard]] Array<PixelT, 2> erode(const Array<PixelT, 2> &image, const StructuringElement &element);
+  [[nodiscard]] Array<PixelT, 2> erode(const Array<PixelT, 2> &image, const StructuringElement &element, int iterations = 1);
 
   //! @brief Erode, then dilate: removes bright parts the element doesn't fit in.
   template <typename PixelT>
-  [[nodiscard]] Array<PixelT, 2> open(const Array<PixelT, 2> &image, const StructuringElement &element);
+  [[nodiscard]] Array<PixelT, 2> open(const Array<PixelT, 2> &image, const StructuringElement &element, int iterations = 1);
 
   //! @brief Dilate, then erode: fills dark gaps the element doesn't fit in.
   template <typename PixelT>
-  [[nodiscard]] Array<PixelT, 2> close(const Array<PixelT, 2> &image, const StructuringElement &element);
+  [[nodiscard]] Array<PixelT, 2> close(const Array<PixelT, 2> &image, const StructuringElement &element, int iterations = 1);
 
   //! @brief A rectangle set dilated by a rectangle of offsets: every p + d for p in the set and d in 'offsets' (as
   //! dilate() of its pixels by StructuringElement::rectangle(offsets)).
@@ -131,11 +139,11 @@ namespace Ravl2
   //! @brief Dilate then erode a rectangle set.
   [[nodiscard]] IndexRangeSet<2> close(const IndexRangeSet<2> &set, const IndexRange<2> &offsets);
 
-#define RAVL2_MORPHOLOGY_EXTERN(PixelT)                                                          \
-  extern template Array<PixelT, 2> dilate(const Array<PixelT, 2> &, const StructuringElement &); \
-  extern template Array<PixelT, 2> erode(const Array<PixelT, 2> &, const StructuringElement &);  \
-  extern template Array<PixelT, 2> open(const Array<PixelT, 2> &, const StructuringElement &);   \
-  extern template Array<PixelT, 2> close(const Array<PixelT, 2> &, const StructuringElement &);
+#define RAVL2_MORPHOLOGY_EXTERN(PixelT)                                                               \
+  extern template Array<PixelT, 2> dilate(const Array<PixelT, 2> &, const StructuringElement &, int); \
+  extern template Array<PixelT, 2> erode(const Array<PixelT, 2> &, const StructuringElement &, int);  \
+  extern template Array<PixelT, 2> open(const Array<PixelT, 2> &, const StructuringElement &, int);   \
+  extern template Array<PixelT, 2> close(const Array<PixelT, 2> &, const StructuringElement &, int);
   RAVL2_MORPHOLOGY_EXTERN(uint8_t)
   RAVL2_MORPHOLOGY_EXTERN(uint16_t)
   RAVL2_MORPHOLOGY_EXTERN(int16_t)

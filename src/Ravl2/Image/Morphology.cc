@@ -186,6 +186,33 @@ namespace Ravl2
         o[i] = OpT::best(o[i], OpT::best(a[i], OpT::best(b[i], c[i])));
     }
 
+    //! o[i] = best(o[i], a[i], b[i], c[i], d[i]) for i < n.
+    template <typename OpT, typename PixelT>
+    RAVL2_MORPHOLOGY_INLINE void foldInto4(PixelT *__restrict o, const PixelT *__restrict a, const PixelT *__restrict b, const PixelT *__restrict c,
+                                           const PixelT *__restrict d, std::size_t n)
+    {
+      for(std::size_t i = 0; i < n; ++i)
+        o[i] = OpT::best(o[i], OpT::best(OpT::best(a[i], b[i]), OpT::best(c[i], d[i])));
+    }
+
+    //! o[i] = best(a[i], b[i], c[i]) for i < n.
+    template <typename OpT, typename PixelT>
+    RAVL2_MORPHOLOGY_INLINE void bestOf3(PixelT *__restrict o, const PixelT *__restrict a, const PixelT *__restrict b, const PixelT *__restrict c,
+                                         std::size_t n)
+    {
+      for(std::size_t i = 0; i < n; ++i)
+        o[i] = OpT::best(a[i], OpT::best(b[i], c[i]));
+    }
+
+    //! o[i] = best(a[i], b[i], c[i], d[i]) for i < n.
+    template <typename OpT, typename PixelT>
+    RAVL2_MORPHOLOGY_INLINE void bestOf4(PixelT *__restrict o, const PixelT *__restrict a, const PixelT *__restrict b, const PixelT *__restrict c,
+                                         const PixelT *__restrict d, std::size_t n)
+    {
+      for(std::size_t i = 0; i < n; ++i)
+        o[i] = OpT::best(OpT::best(a[i], b[i]), OpT::best(c[i], d[i]));
+    }
+
     //! o[i] = best(a[i], b[i]) for i < n.
     template <typename OpT, typename PixelT>
     RAVL2_MORPHOLOGY_INLINE void bestOf(PixelT *__restrict o, const PixelT *a, const PixelT *b, std::size_t n)
@@ -276,10 +303,100 @@ namespace Ravl2
         }
         groups.push_back(std::move(g));
       }
+      const IndexRange<2> extent = element.range();
+
+      // Short elements, row by row: for each run of columns, the best of the image rows it takes (one pass, straight
+      // into its padded row), then the best along that row into the output (stored by the first run, folded in by
+      // the rest), so each output row is written once or twice and no strip of rows is kept.
+      if(extent[0].size() <= 5) {
+        struct Lane {
+          std::vector<PixelT> padded;// identity beyond the image's columns, set once
+          std::size_t from = 0, skip = 0, copied = 0, w = 1;
+          std::vector<int> rows;// image rows, relative to the output row
+        };
+        std::vector<Lane> lanes;
+        for(const Group &g : groups) {
+          Lane lane;
+          lane.w = std::size_t(g.hi - g.lo + 1);
+          lane.padded.assign(width + lane.w - 1, identity);
+          lane.from = std::size_t(std::clamp(-g.lo, 0, int(lane.padded.size())));
+          lane.skip = std::size_t(std::clamp(g.lo, 0, int(width)));
+          lane.copied = std::min(width - lane.skip, lane.padded.size() - lane.from);
+          for(const Block &block : g.blocks)
+            for(int d = 0; d < block.length; ++d)
+              lane.rows.push_back(block.top + d);
+          lanes.push_back(std::move(lane));
+        }
+        std::vector<const PixelT *> src;
+        std::vector<PixelT> bufferA, bufferB, rowBest(width);
+        for(int r = 0; r < height; ++r) {
+          PixelT *o = &out[range[0].min() + r][range[1].min()];
+          bool written = false;
+          for(Lane &lane : lanes) {
+            src.clear();
+            for(int dr : lane.rows) {
+              const int sRow = r + dr;
+              if(sRow >= 0 && sRow < height)
+                src.push_back(&image[range[0].min() + sRow][range[1].min()] + lane.skip);
+            }
+            if(src.empty())
+              continue;
+            PixelT *mid = lane.padded.data() + lane.from;
+            const std::size_t m = lane.copied;
+            switch(src.size()) {
+              case 1: std::copy(src[0], src[0] + m, mid); break;
+              case 2: bestOf<OpT>(mid, src[0], src[1], m); break;
+              case 3: bestOf3<OpT>(mid, src[0], src[1], src[2], m); break;
+              default:
+                bestOf4<OpT>(mid, src[0], src[1], src[2], src[3], m);
+                for(std::size_t k = 4; k < src.size(); ++k)
+                  foldInto<OpT>(mid, src[k], m);
+                break;
+            }
+            const PixelT *pr = lane.padded.data();
+            switch(lane.w) {
+              case 1:
+                if(written)
+                  foldInto<OpT>(o, pr, width);
+                else
+                  std::copy(pr, pr + width, o);
+                break;
+              case 2:
+                if(written)
+                  foldInto2<OpT>(o, pr, pr + 1, width);
+                else
+                  bestOf<OpT>(o, pr, pr + 1, width);
+                break;
+              case 3:
+                if(written)
+                  foldInto3<OpT>(o, pr, pr + 1, pr + 2, width);
+                else
+                  bestOf3<OpT>(o, pr, pr + 1, pr + 2, width);
+                break;
+              case 4:
+                if(written)
+                  foldInto4<OpT>(o, pr, pr + 1, pr + 2, pr + 3, width);
+                else
+                  bestOf4<OpT>(o, pr, pr + 1, pr + 2, pr + 3, width);
+                break;
+              default:
+                if(written) {
+                  slidingBest<OpT>(rowBest.data(), pr, width, lane.w, bufferA, bufferB);
+                  foldInto<OpT>(o, rowBest.data(), width);
+                } else
+                  slidingBest<OpT>(o, pr, width, lane.w, bufferA, bufferB);
+                break;
+            }
+            written = true;
+          }
+          if(!written)
+            std::fill_n(o, width, identity);
+        }
+        return out;
+      }
 
       // Strips of output rows, so the horizontal bests of the rows a strip reaches stay in cache; strips at least
       // twice the element's height, so rows worked out twice (where strips' reaches overlap) stay few.
-      const IndexRange<2> extent = element.range();
       const int strip = std::max(32, 2 * extent[0].size());
       std::vector<PixelT> padded, forward, backward, horizontal, rowsForward, rowsBackward, rowBest(width);
       for(int r0 = 0; r0 < height; r0 += strip) {
@@ -399,28 +516,46 @@ namespace Ravl2
     }
   }// namespace
 
-  template <typename PixelT>
-  Array<PixelT, 2> dilate(const Array<PixelT, 2> &image, const StructuringElement &element)
+  namespace
   {
-    return morph<Max<PixelT>>(image, element, -1);
+    template <typename OpT, typename PixelT>
+    Array<PixelT, 2> repeated(const Array<PixelT, 2> &image, const StructuringElement &element, int sign, int iterations)
+    {
+      if(iterations < 0)
+        throw std::invalid_argument("Morphology: iterations must not be negative");
+      if(element.empty())
+        throw std::invalid_argument("Morphology: the structuring element is empty");
+      if(iterations == 0)
+        return clone(image);
+      Array<PixelT, 2> out = morph<OpT>(image, element, sign);
+      for(int i = 1; i < iterations; ++i)
+        out = morph<OpT>(out, element, sign);
+      return out;
+    }
+  }// namespace
+
+  template <typename PixelT>
+  Array<PixelT, 2> dilate(const Array<PixelT, 2> &image, const StructuringElement &element, int iterations)
+  {
+    return repeated<Max<PixelT>>(image, element, -1, iterations);
   }
 
   template <typename PixelT>
-  Array<PixelT, 2> erode(const Array<PixelT, 2> &image, const StructuringElement &element)
+  Array<PixelT, 2> erode(const Array<PixelT, 2> &image, const StructuringElement &element, int iterations)
   {
-    return morph<Min<PixelT>>(image, element, 1);
+    return repeated<Min<PixelT>>(image, element, 1, iterations);
   }
 
   template <typename PixelT>
-  Array<PixelT, 2> open(const Array<PixelT, 2> &image, const StructuringElement &element)
+  Array<PixelT, 2> open(const Array<PixelT, 2> &image, const StructuringElement &element, int iterations)
   {
-    return dilate(erode(image, element), element);
+    return dilate(erode(image, element, iterations), element, iterations);
   }
 
   template <typename PixelT>
-  Array<PixelT, 2> close(const Array<PixelT, 2> &image, const StructuringElement &element)
+  Array<PixelT, 2> close(const Array<PixelT, 2> &image, const StructuringElement &element, int iterations)
   {
-    return erode(dilate(image, element), element);
+    return erode(dilate(image, element, iterations), element, iterations);
   }
 
   namespace
@@ -482,11 +617,11 @@ namespace Ravl2
     return erode(dilate(set, offsets), offsets);
   }
 
-#define RAVL2_MORPHOLOGY_INSTANTIATE(PixelT)                                              \
-  template Array<PixelT, 2> dilate(const Array<PixelT, 2> &, const StructuringElement &); \
-  template Array<PixelT, 2> erode(const Array<PixelT, 2> &, const StructuringElement &);  \
-  template Array<PixelT, 2> open(const Array<PixelT, 2> &, const StructuringElement &);   \
-  template Array<PixelT, 2> close(const Array<PixelT, 2> &, const StructuringElement &);
+#define RAVL2_MORPHOLOGY_INSTANTIATE(PixelT)                                                   \
+  template Array<PixelT, 2> dilate(const Array<PixelT, 2> &, const StructuringElement &, int); \
+  template Array<PixelT, 2> erode(const Array<PixelT, 2> &, const StructuringElement &, int);  \
+  template Array<PixelT, 2> open(const Array<PixelT, 2> &, const StructuringElement &, int);   \
+  template Array<PixelT, 2> close(const Array<PixelT, 2> &, const StructuringElement &, int);
   RAVL2_MORPHOLOGY_INSTANTIATE(uint8_t)
   RAVL2_MORPHOLOGY_INSTANTIATE(uint16_t)
   RAVL2_MORPHOLOGY_INSTANTIATE(int16_t)

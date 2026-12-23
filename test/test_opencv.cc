@@ -18,6 +18,7 @@
 #include "Ravl2/3D/PinholeCameraFisheye.hh"
 #include "Ravl2/Geometry/ScaleTranslate.hh"
 #include "Ravl2/Image/BilinearInterpolation.hh"
+#include "Ravl2/Image/Morphology.hh"
 #include "Ravl2/Image/Warp.hh"
 #include "Ravl2/Image/WarpScale.hh"
 #include <opencv2/calib3d.hpp>
@@ -350,6 +351,53 @@ namespace Ravl2
     const cv::Rect2f area = toCvRect(toRange<float>(pixels));
     CHECK(area == cv::Rect2f(9.5f, 2.5f, 12.0f, 5.0f));
     CHECK(toInnerIndexRange(toRange(area)) == pixels);
+  }
+
+  TEST_CASE("Morphology matches cv::morphologyEx with OpenCV's elements")
+  {
+    // The calls EnkiVision makes: ellipses 3 to 81 across (OpenCV's 3 x 3 ellipse is a cross), rectangles, closes
+    // repeated twice; on an odd-sized mask and a float image, so the edges count.
+    Array<uint8_t, 2> mask({97, 131});
+    Array<float, 2> grey({97, 131});
+    for(int r : mask.range(0))
+      for(int c : mask.range(1)) {
+        const auto h = std::uint32_t(r * 7919 + c * 104729) * 2654435761u;
+        mask[r][c] = (h >> 29) == 0 ? 255 : 0;
+        grey[r][c] = float(h >> 20) * 0.25f;
+      }
+    struct Case {
+      int shape;
+      int size;
+      int op;
+      int iterations;
+    };
+    for(const Case k : {Case {cv::MORPH_ELLIPSE, 3, cv::MORPH_OPEN, 1}, Case {cv::MORPH_ELLIPSE, 3, cv::MORPH_CLOSE, 2},
+                        Case {cv::MORPH_ELLIPSE, 5, cv::MORPH_OPEN, 1}, Case {cv::MORPH_RECT, 5, cv::MORPH_OPEN, 1},
+                        Case {cv::MORPH_ELLIPSE, 9, cv::MORPH_CLOSE, 1}, Case {cv::MORPH_RECT, 15, cv::MORPH_CLOSE, 1},
+                        Case {cv::MORPH_ELLIPSE, 15, cv::MORPH_ERODE, 1}, Case {cv::MORPH_ELLIPSE, 21, cv::MORPH_DILATE, 1},
+                        Case {cv::MORPH_ELLIPSE, 81, cv::MORPH_DILATE, 1}, Case {cv::MORPH_RECT, 3, cv::MORPH_ERODE, 2}}) {
+      const cv::Mat kernel = cv::getStructuringElement(k.shape, cv::Size(k.size, k.size));
+      const StructuringElement element = k.shape == cv::MORPH_RECT ? StructuringElement::rectangle(k.size, k.size) : StructuringElement::ellipse(k.size, k.size);
+      auto ours = [&](const auto &image) {
+        switch(k.op) {
+          case cv::MORPH_OPEN: return open(image, element, k.iterations);
+          case cv::MORPH_CLOSE: return close(image, element, k.iterations);
+          case cv::MORPH_ERODE: return erode(image, element, k.iterations);
+          default: return dilate(image, element, k.iterations);
+        }
+      };
+      cv::Mat cvMask, cvGrey;
+      cv::morphologyEx(toCvMat(mask), cvMask, k.op, kernel, cv::Point(-1, -1), k.iterations);
+      cv::morphologyEx(toCvMat(grey), cvGrey, k.op, kernel, cv::Point(-1, -1), k.iterations);
+      const auto maskOut = ours(mask);
+      const auto greyOut = ours(grey);
+      int differ = 0;
+      for(int r : mask.range(0))
+        for(int c : mask.range(1))
+          differ += int(maskOut[r][c] != cvMask.at<uint8_t>(r, c)) + int(greyOut[r][c] != cvGrey.at<float>(r, c));
+      INFO("shape " << k.shape << " size " << k.size << " op " << k.op << " iterations " << k.iterations);
+      CHECK(differ == 0);
+    }
   }
 
 }

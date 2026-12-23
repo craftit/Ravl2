@@ -122,6 +122,31 @@ namespace Ravl2
     CHECK_THROWS_AS(dilate(point, StructuringElement()), std::invalid_argument);
   }
 
+  TEST_CASE("Iterations repeat the operation, as OpenCV's do")
+  {
+    Array<uint8_t, 2> image(IndexRange<2>({{-4, 25}, {3, 40}}));
+    std::mt19937 rng(7);
+    for(int r : image.range(0))
+      for(int c : image.range(1))
+        image(r, c) = uint8_t(rng() % 4 == 0 ? 255 : rng() % 60);
+    const auto cross = StructuringElement::ellipse(3, 3);
+    auto same = [](const Array<uint8_t, 2> &a, const Array<uint8_t, 2> &b) {
+      if(a.range() != b.range())
+        return false;
+      for(int r : a.range(0))
+        for(int c : a.range(1))
+          if(a(r, c) != b(r, c))
+            return false;
+      return true;
+    };
+    CHECK(same(dilate(image, cross, 2), dilate(dilate(image, cross), cross)));
+    CHECK(same(erode(image, cross, 3), erode(erode(erode(image, cross), cross), cross)));
+    CHECK(same(close(image, cross, 2), erode(erode(dilate(dilate(image, cross), cross), cross), cross)));
+    CHECK(same(open(image, cross, 2), dilate(dilate(erode(erode(image, cross), cross), cross), cross)));
+    CHECK(same(dilate(image, cross, 0), image));
+    CHECK_THROWS_AS(erode(image, cross, -1), std::invalid_argument);
+  }
+
   TEST_CASE("Opening removes specks and closing fills gaps in a mask")
   {
     Array<uint8_t, 2> mask(IndexRange<2>({{0, 39}, {0, 39}}));
@@ -194,4 +219,40 @@ namespace Ravl2
     }
   }
 
+}// namespace Ravl2
+
+#include <chrono>
+namespace Ravl2
+{
+  TEST_CASE("probe morph speed", "[.probe]")
+  {
+    std::mt19937 rng(1);
+    Array<uint8_t, 2> mask({1080, 1920});
+    Array<float, 2> grey({1080, 1920});
+    for(int r : mask.range(0))
+      for(int c : mask.range(1)) {
+        mask[r][c] = (rng() % 7 == 0) ? 255 : 0;
+        grey[r][c] = float(rng() % 1000);
+      }
+    struct Case {
+      const char *name;
+      StructuringElement e;
+    };
+    for(const Case &cs : {Case {"cross3", StructuringElement::ellipse(3, 3)}, Case {"rect3", StructuringElement::rectangle(3, 3)}, Case {"rect5", StructuringElement::rectangle(5, 5)}, Case {"ellipse9", StructuringElement::ellipse(9, 9)}, Case {"ellipse5", StructuringElement::ellipse(5, 5)}, Case {"rect15", StructuringElement::rectangle(15, 15)},
+                          Case {"ellipse15", StructuringElement::ellipse(15, 15)}, Case {"ellipse81", StructuringElement::ellipse(81, 81)}}) {
+      double best = 1e9, bestF = 1e9;
+      for(int k = 0; k < 20; ++k) {
+        auto t0 = std::chrono::steady_clock::now();
+        auto out = dilate(mask, cs.e);
+        auto t1 = std::chrono::steady_clock::now();
+        auto outF = dilate(grey, cs.e);
+        auto t2 = std::chrono::steady_clock::now();
+        best = std::min(best, std::chrono::duration<double, std::milli>(t1 - t0).count());
+        bestF = std::min(bestF, std::chrono::duration<double, std::milli>(t2 - t1).count());
+        (void)out;
+        (void)outF;
+      }
+      WARN("MSPEED " << cs.name << " uint8 " << best << " ms float " << bestF << " ms");
+    }
+  }
 }// namespace Ravl2
