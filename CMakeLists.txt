@@ -22,6 +22,9 @@ project(
   HOMEPAGE_URL "https://github.com/craftit/Ravl2"
   LANGUAGES CXX C)
 
+# Debug information once, compressed, beside the objects (Linux, GCC, top level; -DSPLIT_DEBUG_INFO=OFF to keep it
+# in the programs, for ones copied elsewhere or packaged).
+include(cmake/SplitDebugInfo.cmake)
 include(cmake/PreventInSourceBuilds.cmake)
 include(cmake/LoggingConfig.cmake)
 

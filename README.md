@@ -54,6 +54,10 @@ cmake ..
 cmake --build .
 ```
 
+On Linux with GCC, Debug and RelWithDebInfo builds keep their debug information once, compressed, in `.dwo` files
+beside the objects (`-gsplit-dwarf -gz=zstd`), which makes build folders much smaller. Debugging in place works as
+usual; for programs copied to another machine or packaged, configure with `-DSPLIT_DEBUG_INFO=OFF`.
+
 
 ## Related code
 
