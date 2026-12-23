@@ -20,6 +20,7 @@
 #include "Ravl2/Image/BilinearInterpolation.hh"
 #include "Ravl2/Image/Morphology.hh"
 #include "Ravl2/Image/DistanceTransform.hh"
+#include "Ravl2/Image/Remap.hh"
 #include "Ravl2/Image/Warp.hh"
 #include "Ravl2/Image/WarpScale.hh"
 #include <opencv2/calib3d.hpp>
@@ -426,6 +427,73 @@ namespace Ravl2
       }
     CHECK(worst < 1e-4f);
     CHECK(worstSigned < 1e-4f);
+  }
+
+  TEST_CASE("Undistorting matches cv::initUndistortRectifyMap and cv::remap")
+  {
+    // A D455-like colour camera at 1280 x 720. OpenCV's intrinsics (cv*): x horizontal (Ravl2 col), y vertical
+    // (Ravl2 row).
+    const double cvFx = 905.2, cvFy = 903.8, cvCx = 641.3, cvCy = 358.6;
+    const std::array<double, 5> coefficients {-0.054, 0.065, 0.0012, -0.0007, -0.021};// OpenCV order k1 k2 p1 p2 k3
+    // Ravl2 sizes: 720 rows, 1280 cols.
+    const IndexRange<2> frame({720, 1280});
+    const auto camera = PinholeCamera4<double>::fromParameters<CameraCoordinateSystemT::OpenCV>(
+      cvCx, cvCy, cvFx, cvFy, Matrix<double, 3, 3>::Identity(), Vector<double, 3>::Zero(), frame, coefficients);
+    const RemapMap map = undistortMap(camera, frame);// Ravl2 (row, col) points
+
+    const cv::Mat cvK(cv::Matx33d(cvFx, 0, cvCx, 0, cvFy, cvCy, 0, 0, 1));// (Mat_ << values isn't in OpenCV 5)
+    const cv::Mat cvDist(cv::Matx<double, 1, 5>(coefficients[0], coefficients[1], coefficients[2], coefficients[3], coefficients[4]));
+    cv::Mat cvMapX, cvMapY;// OpenCV: cvMapX(y, x) is the source x (Ravl2 col), cvMapY(y, x) the source y (Ravl2 row)
+    cv::initUndistortRectifyMap(cvK, cvDist, cv::Mat(), cvK, cv::Size(1280, 720), CV_32FC1, cvMapX, cvMapY);
+
+    SECTION("The map agrees to well under 0.01 pixel")
+    {
+      float worst = 0;
+      for(int r : frame[0])
+        for(int c : frame[1]) {
+          // Ravl2 (row r, col c) is OpenCV (x = c, y = r), read as cvMapX.at(y, x).
+          worst = std::max(worst, std::abs(map[r][c][0] - cvMapY.at<float>(r, c)));
+          worst = std::max(worst, std::abs(map[r][c][1] - cvMapX.at<float>(r, c)));
+        }
+      CHECK(worst < 0.01f);
+      UNSCOPED_INFO("worst map difference " << worst);
+    }
+    SECTION("Grey bilinear and depth nearest agree with cv::remap")
+    {
+      Array<uint8_t, 2> grey(frame);
+      Array<uint16_t, 2> depth(frame);
+      for(int r : frame[0])
+        for(int c : frame[1]) {
+          grey[r][c] = uint8_t(128 + 100 * std::sin(r * 0.05) * std::cos(c * 0.03));
+          depth[r][c] = uint16_t(800 + (r / 40) * 37 + (c / 50) * 11);// steps: blending would show
+        }
+      const auto ours = remap(grey, map, RemapSampling::Bilinear);
+      const auto oursDepth = remap(depth, map, RemapSampling::Nearest);
+      cv::Mat cvGrey, cvDepth;
+      cv::remap(toCvMat(grey), cvGrey, cvMapX, cvMapY, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(0));
+      cv::remap(toCvMat(depth), cvDepth, cvMapX, cvMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
+      // OpenCV samples at positions rounded to 1/32 pixel and blends in fixed point; this image changes by at
+      // most 3.3 levels a pixel, so the two may differ by a level.
+      int worst = 0;
+      size_t depthDiffer = 0;
+      size_t depthTies = 0;
+      for(int r : frame[0])
+        for(int c : frame[1]) {
+          worst = std::max(worst, std::abs(int(ours[r][c]) - int(cvGrey.at<uint8_t>(r, c))));
+          if(oursDepth[r][c] != cvDepth.at<uint16_t>(r, c)) {
+            // Allowed only where the point is half way between pixel centres (a rounding tie).
+            const float fr = map[r][c][0] - std::floor(map[r][c][0]);
+            const float fc = map[r][c][1] - std::floor(map[r][c][1]);
+            if(std::abs(fr - 0.5f) < 1e-3f || std::abs(fc - 0.5f) < 1e-3f)
+              depthTies++;
+            else
+              depthDiffer++;
+          }
+        }
+      CHECK(worst <= 1);
+      CHECK(depthDiffer == 0);
+      UNSCOPED_INFO("depth ties " << depthTies);
+    }
   }
 
 }

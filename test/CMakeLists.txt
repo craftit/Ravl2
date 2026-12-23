@@ -64,6 +64,7 @@ add_executable(tests
         test_chartDetector.cc
         test_morphology.cc
         test_distanceTransform.cc
+        test_remap.cc
         test_CallbackArray.cc
         test_base64.cc
         test_configuration.cc

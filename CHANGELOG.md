@@ -550,6 +550,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Resampling through a map, and undistorting images (`Image/Remap.hh`): `remap()` samples a source at each
+  output pixel's map point, Ravl2 (row, col) (bilinear, or nearest for depth, a given value outside, as OpenCV's
+  `BORDER_CONSTANT`); `RemapTable` prepares a map once for live video; `undistortMap()` gives the map that removes a
+  camera's lens distortion keeping its intrinsics, identical to OpenCV's `initUndistortRectifyMap` (no rotation,
+  same K, `CV_32FC1`) for a `PinholeCamera4`.
 - Distance transforms of images and masks (`Image/DistanceTransform.hh`): exact Euclidean squared, plain and signed
   distances (negative inside, zero on the edge between pixels by default, as `signedDistance` of voxel grids), over
   the image's own range (a clipped view keeps its coordinates), with a predicate or a mask, and into a given array

@@ -9,6 +9,7 @@ add_library (Ravl2Image
         PPHT.hh PPHT.cc
         Morphology.hh Morphology.cc
         DistanceTransform.hh DistanceTransform.cc
+        Remap.hh Remap.cc
         BilinearInterpolation.cc BilinearInterpolation.hh
         Array2Sqr2Iter.hh
         Array2Sqr2Iter2.hh

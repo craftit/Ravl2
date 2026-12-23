@@ -99,6 +99,12 @@ Left in the library, none blocking, roughly by use:
   core, a signed field of a 400 x 400 region takes about 1.7 ms (OpenCV's two exact transforms 1.5 ms), of a
   1280 x 720 image 16 ms (OpenCV 11 ms). Not built: the index of the nearest set pixel, and seeds at sub-pixel edgel
   positions (EnkiVision: no use yet).
+- Done (2026-12-23): undistorting whole images (`Image/Remap.hh`, a rewrite of RAVL's `RemoveDistortion`), for
+  EnkiVision's live `Undistorter` (`cv::initUndistortRectifyMap` and `cv::remap` today). The map equals OpenCV's
+  float map; nearest sampling of depth equals OpenCV's at every pixel; bilinear differs by at most one grey level
+  (OpenCV rounds positions to 1/32 pixel, we to 1/2048). On one core, 1280 x 720 RGB takes about 5.4 ms (OpenCV
+  2.5 to 3.0), 16-bit depth 1.2 ms (0.6 to 0.7); 1920 x 1080 RGB 12.5 ms (7.2). Left: SIMD, if live use needs
+  OpenCV's speed; threads; rotation and new intrinsics (stereo rectification), not wanted yet.
 - A triangle-mesh rasteriser with a depth buffer (visibility, depth, texture) (new).
 - Mosaics from a moving camera (port: `Image/Processing/Tracking/MosaicBuilder`), if EnkiVision's table-top or
   flat-object enrolment needs it.

@@ -25,6 +25,7 @@
 #include "Ravl2/Image/ChartDetector.hh"
 #include "Ravl2/Image/Morphology.hh"
 #include "Ravl2/Image/DistanceTransform.hh"
+#include "Ravl2/Image/Remap.hh"
 #include "Ravl2/Image/PPHT.hh"
 #include "Ravl2/Image/PatchCorrelation.hh"
 #include "Ravl2/Image/SummedAreaTable2.hh"
@@ -614,6 +615,35 @@ TEST_CASE("Distance transforms are the same on a view with an offset origin")
       same = same && field(r, c) == fieldZero[z] && squared(r, c) == squaredZero[z] && fromView(r, c) == field(r, c);
     }
   CHECK(same);
+}
+
+TEST_CASE("Remap is the same on a source with an offset origin, its map shifted to match")
+{
+  Array<uint8_t, 2> source(IndexRange<2>({{-9, 30}, {13, 60}}));
+  for(int r : source.range(0))
+    for(int c : source.range(1))
+      source(r, c) = uint8_t((r * 37 + c * 91) % 251);
+  const auto zero = atZero(source);
+  // The same points in each source's own coordinates (Ravl2 row, col).
+  const IndexRange<2> outRange({{-3, 20}, {-5, 40}});
+  RemapMap map(outRange);
+  RemapMap mapZero(outRange);
+  for(int r : outRange[0])
+    for(int c : outRange[1]) {
+      const Point<float, 2> p = toPoint<float>(float(r) * 1.3f + 2.2f, float(c) * 1.1f + 15.7f);
+      map(r, c) = p;
+      mapZero(r, c) = toPoint<float>(p[0] - float(source.range(0).min()), p[1] - float(source.range(1).min()));
+    }
+  for(const auto sampling : {RemapSampling::Bilinear, RemapSampling::Nearest}) {
+    const auto out = remap(source, map, sampling, uint8_t(3));
+    const auto outZero = remap(zero, mapZero, sampling, uint8_t(3));
+    REQUIRE(out.range() == outRange);
+    bool same = true;
+    for(int r : outRange[0])
+      for(int c : outRange[1])
+        same = same && out(r, c) == outZero(r, c);
+    CHECK(same);
+  }
 }
 
 }// namespace Ravl2
