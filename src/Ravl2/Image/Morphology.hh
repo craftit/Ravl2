@@ -40,7 +40,10 @@
 
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "Ravl2/Array.hh"
@@ -103,6 +106,42 @@ namespace Ravl2
     std::vector<Run> mRuns;
   };
 
+  //! @brief What morphology keeps between calls: its row buffers, the element's plan and intermediate images.
+  //! With the output array and a workspace kept from frame to frame, a loop over images of one size with one element
+  //! allocates nothing after its first call. Holds no results; not thread-safe, so one per thread.
+  //! @code
+  //! MorphologyWorkspace<uint8_t> workspace;
+  //! Array<uint8_t, 2> cleaned;
+  //! const auto element = StructuringElement::ellipse(5, 5);
+  //! for(;;) {
+  //!   const Array<uint8_t, 2> &mask = nextMask();
+  //!   open(cleaned, mask, element, workspace);
+  //! }
+  //! @endcode
+  template <typename PixelT>
+  class MorphologyWorkspace
+  {
+  public:
+    struct Buffers;// defined in Morphology.cc
+
+    MorphologyWorkspace();
+    ~MorphologyWorkspace();
+    MorphologyWorkspace(MorphologyWorkspace &&) noexcept;
+    MorphologyWorkspace &operator=(MorphologyWorkspace &&) noexcept;
+    MorphologyWorkspace(const MorphologyWorkspace &) = delete;
+    MorphologyWorkspace &operator=(const MorphologyWorkspace &) = delete;
+
+    //! Internal: the row buffers and the element's plan.
+    [[nodiscard]] Buffers &buffers() { return *mBuffers; }
+
+    //! Internal: intermediate image i, 0 to 2.
+    [[nodiscard]] Array<PixelT, 2> &stage(std::size_t i) { return mStages.at(i); }
+
+  private:
+    std::unique_ptr<Buffers> mBuffers;
+    std::array<Array<PixelT, 2>, 3> mStages;
+  };
+
   //! @brief The largest value of image at p - d over the element's offsets d, for each p. Throws
   //! std::invalid_argument for an empty element. Instantiated for uint8_t, uint16_t, int16_t, int32_t, float and
   //! double.
@@ -125,6 +164,44 @@ namespace Ravl2
   template <typename PixelT>
   [[nodiscard]] Array<PixelT, 2> close(const Array<PixelT, 2> &image, const StructuringElement &element, int iterations = 1);
 
+  //! @brief dilate() into 'out', which is reused if its range is the image's (it may be a view into a larger
+  //! array, and only its pixels are written) and is otherwise replaced by a new array. 'out' may be 'image' itself
+  //! or overlap it: the result is then made in the workspace and copied. Without a workspace one is made for the call.
+  template <typename PixelT>
+  void dilate(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, MorphologyWorkspace<PixelT> &workspace,
+              int iterations = 1);
+
+  //! @brief erode() into 'out' (see the dilate() that takes 'out').
+  template <typename PixelT>
+  void erode(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, MorphologyWorkspace<PixelT> &workspace,
+             int iterations = 1);
+
+  //! @brief open() into 'out' (see the dilate() that takes 'out').
+  template <typename PixelT>
+  void open(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, MorphologyWorkspace<PixelT> &workspace,
+            int iterations = 1);
+
+  //! @brief close() into 'out' (see the dilate() that takes 'out').
+  template <typename PixelT>
+  void close(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, MorphologyWorkspace<PixelT> &workspace,
+             int iterations = 1);
+
+  //! @brief dilate() into 'out', with a workspace for this call only.
+  template <typename PixelT>
+  void dilate(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, int iterations = 1);
+
+  //! @brief erode() into 'out', with a workspace for this call only.
+  template <typename PixelT>
+  void erode(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, int iterations = 1);
+
+  //! @brief open() into 'out', with a workspace for this call only.
+  template <typename PixelT>
+  void open(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, int iterations = 1);
+
+  //! @brief close() into 'out', with a workspace for this call only.
+  template <typename PixelT>
+  void close(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, int iterations = 1);
+
   //! @brief A rectangle set dilated by a rectangle of offsets: every p + d for p in the set and d in 'offsets' (as
   //! dilate() of its pixels by StructuringElement::rectangle(offsets)).
   //! Throws std::invalid_argument if 'offsets' is empty.
@@ -139,11 +216,20 @@ namespace Ravl2
   //! @brief Dilate then erode a rectangle set.
   [[nodiscard]] IndexRangeSet<2> close(const IndexRangeSet<2> &set, const IndexRange<2> &offsets);
 
-#define RAVL2_MORPHOLOGY_EXTERN(PixelT)                                                               \
-  extern template Array<PixelT, 2> dilate(const Array<PixelT, 2> &, const StructuringElement &, int); \
-  extern template Array<PixelT, 2> erode(const Array<PixelT, 2> &, const StructuringElement &, int);  \
-  extern template Array<PixelT, 2> open(const Array<PixelT, 2> &, const StructuringElement &, int);   \
-  extern template Array<PixelT, 2> close(const Array<PixelT, 2> &, const StructuringElement &, int);
+#define RAVL2_MORPHOLOGY_EXTERN(PixelT)                                                                                                      \
+  extern template class MorphologyWorkspace<PixelT>;                                                                                         \
+  extern template Array<PixelT, 2> dilate(const Array<PixelT, 2> &, const StructuringElement &, int);                                        \
+  extern template Array<PixelT, 2> erode(const Array<PixelT, 2> &, const StructuringElement &, int);                                         \
+  extern template Array<PixelT, 2> open(const Array<PixelT, 2> &, const StructuringElement &, int);                                          \
+  extern template Array<PixelT, 2> close(const Array<PixelT, 2> &, const StructuringElement &, int);                                         \
+  extern template void dilate(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, MorphologyWorkspace<PixelT> &, int); \
+  extern template void erode(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, MorphologyWorkspace<PixelT> &, int);  \
+  extern template void open(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, MorphologyWorkspace<PixelT> &, int);   \
+  extern template void close(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, MorphologyWorkspace<PixelT> &, int);  \
+  extern template void dilate(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, int);                                \
+  extern template void erode(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, int);                                 \
+  extern template void open(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, int);                                  \
+  extern template void close(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, int);
   RAVL2_MORPHOLOGY_EXTERN(uint8_t)
   RAVL2_MORPHOLOGY_EXTERN(uint16_t)
   RAVL2_MORPHOLOGY_EXTERN(int16_t)

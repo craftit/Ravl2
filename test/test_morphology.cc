@@ -147,6 +147,91 @@ namespace Ravl2
     CHECK_THROWS_AS(erode(image, cross, -1), std::invalid_argument);
   }
 
+  TEST_CASE("Morphology writes into a given array, reusing it and a workspace")
+  {
+    std::mt19937 rng(11);
+    auto randomImage = [&](const IndexRange<2> &range) {
+      Array<uint8_t, 2> image(range);
+      for(int r : range[0])
+        for(int c : range[1])
+          image[r][c] = uint8_t(rng() % 5 == 0 ? 200 + rng() % 56 : rng() % 80);
+      return image;
+    };
+    auto same = [](const Array<uint8_t, 2> &a, const Array<uint8_t, 2> &b) {
+      if(a.range() != b.range())
+        return false;
+      for(int r : a.range(0))
+        for(int c : a.range(1))
+          if(a[r][c] != b[r][c])
+            return false;
+      return true;
+    };
+    using Returning = Array<uint8_t, 2> (*)(const Array<uint8_t, 2> &, const StructuringElement &, int);
+    using Into = void (*)(Array<uint8_t, 2> &, const Array<uint8_t, 2> &, const StructuringElement &, MorphologyWorkspace<uint8_t> &, int);
+    const std::vector<std::pair<Returning, Into>> ops = {{&dilate<uint8_t>, &dilate<uint8_t>},
+                                                         {&erode<uint8_t>, &erode<uint8_t>},
+                                                         {&open<uint8_t>, &open<uint8_t>},
+                                                         {&close<uint8_t>, &close<uint8_t>}};
+    const std::vector<StructuringElement> elements = {StructuringElement::ellipse(3, 3), StructuringElement::rectangle(IndexRange<2>({{-1, 2}, {0, 6}})),
+                                                      StructuringElement::ellipse(15, 9), StructuringElement::rectangle(1, 1)};
+    // One workspace through every size, element, operation and iteration count: nothing carries over.
+    MorphologyWorkspace<uint8_t> workspace;
+    for(const IndexRange<2> &range : {IndexRange<2>({{-6, 30}, {4, 47}}), IndexRange<2>({{0, 9}, {0, 4}}), IndexRange<2>({{10, 52}, {-20, 15}})}) {
+      const auto image = randomImage(range);
+      for(const auto &element : elements)
+        for(const auto &[returning, into] : ops)
+          for(int iterations : {1, 2, 0}) {
+            const auto expected = returning(image, element, iterations);
+            // Into an empty array, then into the same one again: its pixels are reused.
+            Array<uint8_t, 2> out;
+            into(out, image, element, workspace, iterations);
+            CHECK(same(out, expected));
+            const uint8_t *pixels = &out[range[0].min()][range[1].min()];
+            into(out, image, element, workspace, iterations);
+            CHECK(&out[range[0].min()][range[1].min()] == pixels);
+            CHECK(same(out, expected));
+            // Into a view of a larger array: only the view's pixels change.
+            Array<uint8_t, 2> big(range.expand(3), uint8_t(77));
+            Array<uint8_t, 2> view = big;
+            view.clipBy(range);
+            into(view, image, element, workspace, iterations);
+            CHECK(same(view, expected));
+            bool borderKept = true;
+            for(int r : big.range(0))
+              for(int c : big.range(1))
+                if(!range.contains(Index<2>(r, c)))
+                  borderKept = borderKept && big[r][c] == 77;
+            CHECK(borderKept);
+            // In place.
+            auto inPlace = clone(image);
+            into(inPlace, inPlace, element, workspace, iterations);
+            CHECK(same(inPlace, expected));
+            // An output of another range is replaced.
+            Array<uint8_t, 2> wrong(IndexRange<2>({{0, 2}, {0, 2}}));
+            into(wrong, image, element, workspace, iterations);
+            CHECK(same(wrong, expected));
+          }
+    }
+    // Without a workspace, and in float.
+    Array<uint8_t, 2> out;
+    const auto image = randomImage(IndexRange<2>({{-3, 20}, {2, 30}}));
+    close(out, image, StructuringElement::ellipse(5, 5), 2);
+    CHECK(same(out, close(image, StructuringElement::ellipse(5, 5), 2)));
+    Array<float, 2> grey(image.range());
+    for(int r : image.range(0))
+      for(int c : image.range(1))
+        grey[r][c] = float(image[r][c]) * 0.5f;
+    MorphologyWorkspace<float> floatWorkspace;
+    Array<float, 2> greyOut;
+    open(greyOut, grey, StructuringElement::ellipse(7, 7), floatWorkspace);
+    const auto greyExpected = open(grey, StructuringElement::ellipse(7, 7));
+    bool greySame = true;
+    for(int r : grey.range(0))
+      for(int c : grey.range(1))
+        greySame = greySame && greyOut[r][c] == greyExpected[r][c];
+    CHECK(greySame);
+  }
+
   TEST_CASE("Opening removes specks and closing fills gaps in a mask")
   {
     Array<uint8_t, 2> mask(IndexRange<2>({{0, 39}, {0, 39}}));

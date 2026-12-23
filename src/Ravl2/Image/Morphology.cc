@@ -4,11 +4,12 @@
 #include "Ravl2/Image/Morphology.hh"
 
 #include <algorithm>
+#include <tuple>
+#include <cstdint>
 #include <array>
 #include <cmath>
 #include <functional>
 #include <limits>
-#include <map>
 #include <stdexcept>
 #include <utility>
 
@@ -253,95 +254,152 @@ namespace Ravl2
       bestOf<OpT>(out, src, src + (w - span), n);
     }
 
-    //! dilate (sign -1, Max: image at p - d) or erode (sign +1, Min: image at p + d).
+  }// namespace
+
+  //! The element's plan and the row buffers, kept between calls (assign/resize reuse their capacity).
+  template <typename PixelT>
+  struct MorphologyWorkspace<PixelT>::Buffers {
+    struct Key {
+      int colMin = 0, colMax = 0, row = 0;
+    };
+    //! Consecutive element rows sharing a run of columns: image rows r + top .. r + top + length - 1.
+    struct Block {
+      int top = 0;
+      int length = 0;
+    };
+    //! A run of columns: image columns c + lo .. c + hi, its blocks blocks[blockBegin .. blockEnd).
+    struct Group {
+      int lo = 0, hi = 0;
+      int first = 0, last = 0;// image rows reached, relative to the output row
+      std::size_t blockBegin = 0, blockEnd = 0;
+    };
+    //! A group, for short elements: its rows laneRows[rowBegin .. rowEnd), its padded row lanePadded[i].
+    struct Lane {
+      std::size_t from = 0, skip = 0, copied = 0, w = 1;
+      std::size_t rowBegin = 0, rowEnd = 0;
+    };
+    std::vector<Key> keys;
+    std::vector<Block> blocks;
+    std::vector<Group> groups;
+    std::vector<Lane> lanes;
+    std::vector<int> laneRows;
+    std::vector<std::vector<PixelT>> lanePadded;
+    std::vector<const PixelT *> src;
+    std::vector<PixelT> bufferA, bufferB, rowBest, padded, forward, backward, horizontal, rowsForward, rowsBackward;
+  };
+
+  template <typename PixelT>
+  MorphologyWorkspace<PixelT>::MorphologyWorkspace()
+      : mBuffers(std::make_unique<Buffers>())
+  {}
+
+  template <typename PixelT>
+  MorphologyWorkspace<PixelT>::~MorphologyWorkspace() = default;
+
+  template <typename PixelT>
+  MorphologyWorkspace<PixelT>::MorphologyWorkspace(MorphologyWorkspace &&) noexcept = default;
+
+  template <typename PixelT>
+  MorphologyWorkspace<PixelT> &MorphologyWorkspace<PixelT>::operator=(MorphologyWorkspace &&) noexcept = default;
+
+  namespace
+  {
+    //! dilate (sign -1, Max: image at p - d) or erode (sign +1, Min: image at p + d), into 'out', which has the
+    //! image's range and shares no pixels with it.
     template <typename OpT, typename PixelT>
-    RAVL2_MORPHOLOGY_INLINE Array<PixelT, 2> morphBody(const Array<PixelT, 2> &image, const StructuringElement &element, int sign)
+    RAVL2_MORPHOLOGY_INLINE void morphBody(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, int sign,
+                                           typename MorphologyWorkspace<PixelT>::Buffers &buf)
     {
-      if(element.empty())
-        throw std::invalid_argument("Morphology: the structuring element is empty");
       const IndexRange<2> range = image.range();
-      Array<PixelT, 2> out(range, uninitialised);
       if(range.empty())
-        return out;
+        return;
       const PixelT identity = OpT::identity();
       const int height = range[0].size();
       const auto width = std::size_t(range[1].size());
 
-      // The element's rows by their run of columns, in blocks of consecutive rows. For output (r, c) a group takes
-      // image columns c + lo .. c + hi, and a block image rows r + top .. r + top + length - 1.
-      struct Block {
-        int top = 0;
-        int length = 0;
-      };
-      struct Group {
-        int lo = 0, hi = 0;
-        int first = 0, last = 0;// image rows reached, relative to the output row
-        std::vector<Block> blocks;
-      };
-      std::map<std::pair<int, int>, std::vector<int>> byColumns;
+      // The element's rows by their run of columns, in blocks of consecutive rows.
+      auto &keys = buf.keys;
+      keys.clear();
       for(const auto &run : element.runs())
-        byColumns[{run.colMin, run.colMax}].push_back(run.row);
-      std::vector<Group> groups;
-      for(auto &[cols, rows] : byColumns) {
-        Group g;
-        g.lo = sign > 0 ? cols.first : -cols.second;
-        g.hi = sign > 0 ? cols.second : -cols.first;
-        std::sort(rows.begin(), rows.end());
-        for(std::size_t k = 0; k < rows.size();) {
+        keys.push_back({run.colMin, run.colMax, run.row});
+      std::sort(keys.begin(), keys.end(), [](const auto &a, const auto &b) {
+        return std::tie(a.colMin, a.colMax, a.row) < std::tie(b.colMin, b.colMax, b.row);
+      });
+      auto &blocks = buf.blocks;
+      auto &groups = buf.groups;
+      blocks.clear();
+      groups.clear();
+      for(std::size_t k0 = 0; k0 < keys.size();) {
+        std::size_t k1 = k0;
+        while(k1 < keys.size() && keys[k1].colMin == keys[k0].colMin && keys[k1].colMax == keys[k0].colMax)
+          ++k1;
+        typename MorphologyWorkspace<PixelT>::Buffers::Group g;
+        g.lo = sign > 0 ? keys[k0].colMin : -keys[k0].colMax;
+        g.hi = sign > 0 ? keys[k0].colMax : -keys[k0].colMin;
+        g.blockBegin = blocks.size();
+        for(std::size_t k = k0; k < k1;) {
           std::size_t e = k;
-          while(e + 1 < rows.size() && rows[e + 1] == rows[e] + 1)
+          while(e + 1 < k1 && keys[e + 1].row == keys[e].row + 1)
             ++e;
-          const int a = rows[k], b = rows[e];
-          g.blocks.push_back({sign > 0 ? a : -b, b - a + 1});
+          const int a = keys[k].row, b = keys[e].row;
+          blocks.push_back({sign > 0 ? a : -b, b - a + 1});
           k = e + 1;
         }
-        g.first = g.blocks.front().top;
+        g.blockEnd = blocks.size();
+        g.first = blocks[g.blockBegin].top;
         g.last = g.first;
-        for(const Block &block : g.blocks) {
-          g.first = std::min(g.first, block.top);
-          g.last = std::max(g.last, block.top + block.length - 1);
+        for(std::size_t bi = g.blockBegin; bi < g.blockEnd; ++bi) {
+          g.first = std::min(g.first, blocks[bi].top);
+          g.last = std::max(g.last, blocks[bi].top + blocks[bi].length - 1);
         }
-        groups.push_back(std::move(g));
+        groups.push_back(g);
+        k0 = k1;
       }
       const IndexRange<2> extent = element.range();
+      buf.rowBest.resize(width);
 
       // Short elements, row by row: for each run of columns, the best of the image rows it takes (one pass, straight
       // into its padded row), then the best along that row into the output (stored by the first run, folded in by
       // the rest), so each output row is written once or twice and no strip of rows is kept.
       if(extent[0].size() <= 5) {
-        struct Lane {
-          std::vector<PixelT> padded;// identity beyond the image's columns, set once
-          std::size_t from = 0, skip = 0, copied = 0, w = 1;
-          std::vector<int> rows;// image rows, relative to the output row
-        };
-        std::vector<Lane> lanes;
-        for(const Group &g : groups) {
-          Lane lane;
+        auto &lanes = buf.lanes;
+        auto &laneRows = buf.laneRows;
+        lanes.clear();
+        laneRows.clear();
+        if(buf.lanePadded.size() < groups.size())
+          buf.lanePadded.resize(groups.size());
+        for(std::size_t gi = 0; gi < groups.size(); ++gi) {
+          const auto &g = groups[gi];
+          typename MorphologyWorkspace<PixelT>::Buffers::Lane lane;
           lane.w = std::size_t(g.hi - g.lo + 1);
-          lane.padded.assign(width + lane.w - 1, identity);
-          lane.from = std::size_t(std::clamp(-g.lo, 0, int(lane.padded.size())));
+          auto &padded = buf.lanePadded[gi];
+          padded.assign(width + lane.w - 1, identity);// identity beyond the image's columns, set once
+          lane.from = std::size_t(std::clamp(-g.lo, 0, int(padded.size())));
           lane.skip = std::size_t(std::clamp(g.lo, 0, int(width)));
-          lane.copied = std::min(width - lane.skip, lane.padded.size() - lane.from);
-          for(const Block &block : g.blocks)
-            for(int d = 0; d < block.length; ++d)
-              lane.rows.push_back(block.top + d);
-          lanes.push_back(std::move(lane));
+          lane.copied = std::min(width - lane.skip, padded.size() - lane.from);
+          lane.rowBegin = laneRows.size();
+          for(std::size_t bi = g.blockBegin; bi < g.blockEnd; ++bi)
+            for(int d = 0; d < blocks[bi].length; ++d)
+              laneRows.push_back(blocks[bi].top + d);
+          lane.rowEnd = laneRows.size();
+          lanes.push_back(lane);
         }
-        std::vector<const PixelT *> src;
-        std::vector<PixelT> bufferA, bufferB, rowBest(width);
+        auto &src = buf.src;
         for(int r = 0; r < height; ++r) {
           PixelT *o = &out[range[0].min() + r][range[1].min()];
           bool written = false;
-          for(Lane &lane : lanes) {
+          for(std::size_t li = 0; li < lanes.size(); ++li) {
+            const auto &lane = lanes[li];
             src.clear();
-            for(int dr : lane.rows) {
-              const int sRow = r + dr;
+            for(std::size_t k = lane.rowBegin; k < lane.rowEnd; ++k) {
+              const int sRow = r + laneRows[k];
               if(sRow >= 0 && sRow < height)
                 src.push_back(&image[range[0].min() + sRow][range[1].min()] + lane.skip);
             }
             if(src.empty())
               continue;
-            PixelT *mid = lane.padded.data() + lane.from;
+            auto &padded = buf.lanePadded[li];
+            PixelT *mid = padded.data() + lane.from;
             const std::size_t m = lane.copied;
             switch(src.size()) {
               case 1: std::copy(src[0], src[0] + m, mid); break;
@@ -353,7 +411,7 @@ namespace Ravl2
                   foldInto<OpT>(mid, src[k], m);
                 break;
             }
-            const PixelT *pr = lane.padded.data();
+            const PixelT *pr = padded.data();
             switch(lane.w) {
               case 1:
                 if(written)
@@ -381,10 +439,10 @@ namespace Ravl2
                 break;
               default:
                 if(written) {
-                  slidingBest<OpT>(rowBest.data(), pr, width, lane.w, bufferA, bufferB);
-                  foldInto<OpT>(o, rowBest.data(), width);
+                  slidingBest<OpT>(buf.rowBest.data(), pr, width, lane.w, buf.bufferA, buf.bufferB);
+                  foldInto<OpT>(o, buf.rowBest.data(), width);
                 } else
-                  slidingBest<OpT>(o, pr, width, lane.w, bufferA, bufferB);
+                  slidingBest<OpT>(o, pr, width, lane.w, buf.bufferA, buf.bufferB);
                 break;
             }
             written = true;
@@ -392,18 +450,22 @@ namespace Ravl2
           if(!written)
             std::fill_n(o, width, identity);
         }
-        return out;
+        return;
       }
 
       // Strips of output rows, so the horizontal bests of the rows a strip reaches stay in cache; strips at least
       // twice the element's height, so rows worked out twice (where strips' reaches overlap) stay few.
       const int strip = std::max(32, 2 * extent[0].size());
-      std::vector<PixelT> padded, forward, backward, horizontal, rowsForward, rowsBackward, rowBest(width);
+      auto &padded = buf.padded;
+      auto &horizontal = buf.horizontal;
+      auto &rowsForward = buf.rowsForward;
+      auto &rowsBackward = buf.rowsBackward;
+      auto &rowBest = buf.rowBest;
       for(int r0 = 0; r0 < height; r0 += strip) {
         const int r1 = std::min(height, r0 + strip);
         for(int r = r0; r < r1; ++r)
           std::fill_n(&out[range[0].min() + r][range[1].min()], width, identity);
-        for(const Group &g : groups) {
+        for(const auto &g : groups) {
           // Horizontal bests of image rows r0 + first .. r1 - 1 + last (those in the image), at hRow(s).
           const int s0 = std::max(0, r0 + g.first), s1 = std::min(height - 1, r1 - 1 + g.last);
           if(s1 < s0)
@@ -417,12 +479,13 @@ namespace Ravl2
           for(int sIdx = s0; sIdx <= s1; ++sIdx) {
             const PixelT *row = &image[range[0].min() + sIdx][range[1].min()];
             std::copy(row + skip, row + skip + copied, padded.begin() + std::ptrdiff_t(from));
-            slidingBest<OpT>(&horizontal[std::size_t(sIdx - s0) * width], padded.data(), width, w, forward, backward);
+            slidingBest<OpT>(&horizontal[std::size_t(sIdx - s0) * width], padded.data(), width, w, buf.forward, buf.backward);
           }
           auto hRow = [&](int sIdx) -> const PixelT * {
             return (sIdx >= s0 && sIdx <= s1) ? &horizontal[std::size_t(sIdx - s0) * width] : nullptr;
           };
-          for(const Block &block : g.blocks) {
+          for(std::size_t bi = g.blockBegin; bi < g.blockEnd; ++bi) {
+            const auto block = blocks[bi];
             if(block.length <= 4) {
               // Each output row once, with the best of up to four rows (those in the image).
               for(int r = r0; r < r1; ++r) {
@@ -482,20 +545,21 @@ namespace Ravl2
           }
         }
       }
-      return out;
     }
 
     template <typename OpT, typename PixelT>
-    Array<PixelT, 2> morphPlain(const Array<PixelT, 2> &image, const StructuringElement &element, int sign)
+    void morphPlain(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, int sign,
+                    typename MorphologyWorkspace<PixelT>::Buffers &buf)
     {
-      return morphBody<OpT>(image, element, sign);
+      morphBody<OpT>(out, image, element, sign, buf);
     }
 
 #if RAVL2_MORPHOLOGY_AVX2
     template <typename OpT, typename PixelT>
-    [[gnu::target("avx2")]] Array<PixelT, 2> morphAvx2(const Array<PixelT, 2> &image, const StructuringElement &element, int sign)
+    [[gnu::target("avx2")]] void morphAvx2(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, int sign,
+                                           typename MorphologyWorkspace<PixelT>::Buffers &buf)
     {
-      return morphBody<OpT>(image, element, sign);
+      morphBody<OpT>(out, image, element, sign, buf);
     }
 
     bool haveAvx2()
@@ -506,56 +570,180 @@ namespace Ravl2
 #endif
 
     template <typename OpT, typename PixelT>
-    Array<PixelT, 2> morph(const Array<PixelT, 2> &image, const StructuringElement &element, int sign)
+    void morph(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, int sign,
+               typename MorphologyWorkspace<PixelT>::Buffers &buf)
     {
 #if RAVL2_MORPHOLOGY_AVX2
-      if(haveAvx2())
-        return morphAvx2<OpT>(image, element, sign);
+      if(haveAvx2()) {
+        morphAvx2<OpT>(out, image, element, sign, buf);
+        return;
+      }
 #endif
-      return morphPlain<OpT>(image, element, sign);
+      morphPlain<OpT>(out, image, element, sign, buf);
     }
-  }// namespace
 
-  namespace
-  {
+    //! 'a' given 'range', reallocated (uninitialised) only if its range differs.
+    template <typename PixelT>
+    void fitRange(Array<PixelT, 2> &a, const IndexRange<2> &range)
+    {
+      if(a.range() != range)
+        a = Array<PixelT, 2>(range, uninitialised);
+    }
+
+    //! Whether the pixels of 'a' and 'b' may share memory (their address spans overlap).
+    template <typename PixelT>
+    bool overlaps(const Array<PixelT, 2> &a, const Array<PixelT, 2> &b)
+    {
+      if(a.range().empty() || b.range().empty())
+        return false;
+      auto span = [](const Array<PixelT, 2> &x) {
+        const IndexRange<2> &rg = x.range();
+        std::uintptr_t lo = std::numeric_limits<std::uintptr_t>::max(), hi = 0;
+        for(int r : {rg[0].min(), rg[0].max()})
+          for(int c : {rg[1].min(), rg[1].max()}) {
+            const auto at = reinterpret_cast<std::uintptr_t>(&x[r][c]);
+            lo = std::min(lo, at);
+            hi = std::max(hi, at + sizeof(PixelT));
+          }
+        return std::pair(lo, hi);
+      };
+      const auto [aLo, aHi] = span(a);
+      const auto [bLo, bHi] = span(b);
+      return aLo < bHi && bLo < aHi;
+    }
+
+    //! The operation 'iterations' times from 'image' into 'out', through workspace stages 'stageA' and 'stageA' + 1.
     template <typename OpT, typename PixelT>
-    Array<PixelT, 2> repeated(const Array<PixelT, 2> &image, const StructuringElement &element, int sign, int iterations)
+    void repeatedInto(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, int sign, int iterations,
+                      MorphologyWorkspace<PixelT> &workspace, std::size_t stageA)
     {
       if(iterations < 0)
         throw std::invalid_argument("Morphology: iterations must not be negative");
       if(element.empty())
         throw std::invalid_argument("Morphology: the structuring element is empty");
-      if(iterations == 0)
-        return clone(image);
-      Array<PixelT, 2> out = morph<OpT>(image, element, sign);
-      for(int i = 1; i < iterations; ++i)
-        out = morph<OpT>(out, element, sign);
-      return out;
+      const IndexRange<2> range = image.range();
+      if(iterations == 0) {
+        if(!overlaps(out, image)) {
+          fitRange(out, range);
+          copy(out, image);
+        } else if(out.range() != range || &out[range[0].min()][range[1].min()] != &image[range[0].min()][range[1].min()]) {
+          Array<PixelT, 2> &tmp = workspace.stage(stageA);
+          fitRange(tmp, range);
+          copy(tmp, image);
+          fitRange(out, range);
+          copy(out, tmp);
+        }
+        return;
+      }
+      const Array<PixelT, 2> *current = &image;
+      for(int i = 0; i < iterations; ++i) {
+        // A stage that isn't 'current' (which is the image, or the other stage).
+        Array<PixelT, 2> &stage = workspace.stage(stageA + std::size_t(i % 2));
+        const bool last = i + 1 == iterations;
+        if(last && !overlaps(out, *current)) {
+          fitRange(out, range);
+          morph<OpT>(out, *current, element, sign, workspace.buffers());
+          return;
+        }
+        fitRange(stage, range);
+        morph<OpT>(stage, *current, element, sign, workspace.buffers());
+        current = &stage;
+      }
+      // The result is in a stage: 'out' overlapped what the last pass read.
+      fitRange(out, range);
+      copy(out, *current);
     }
   }// namespace
 
   template <typename PixelT>
+  void dilate(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, MorphologyWorkspace<PixelT> &workspace,
+              int iterations)
+  {
+    repeatedInto<Max<PixelT>>(out, image, element, -1, iterations, workspace, 0);
+  }
+
+  template <typename PixelT>
+  void erode(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, MorphologyWorkspace<PixelT> &workspace,
+             int iterations)
+  {
+    repeatedInto<Min<PixelT>>(out, image, element, 1, iterations, workspace, 0);
+  }
+
+  template <typename PixelT>
+  void open(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, MorphologyWorkspace<PixelT> &workspace,
+            int iterations)
+  {
+    // Eroded into stage 2, through stages 0 and 1; then dilated from there into 'out'.
+    repeatedInto<Min<PixelT>>(workspace.stage(2), image, element, 1, iterations, workspace, 0);
+    repeatedInto<Max<PixelT>>(out, workspace.stage(2), element, -1, iterations, workspace, 0);
+  }
+
+  template <typename PixelT>
+  void close(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, MorphologyWorkspace<PixelT> &workspace,
+             int iterations)
+  {
+    repeatedInto<Max<PixelT>>(workspace.stage(2), image, element, -1, iterations, workspace, 0);
+    repeatedInto<Min<PixelT>>(out, workspace.stage(2), element, 1, iterations, workspace, 0);
+  }
+
+  template <typename PixelT>
+  void dilate(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, int iterations)
+  {
+    MorphologyWorkspace<PixelT> workspace;
+    dilate(out, image, element, workspace, iterations);
+  }
+
+  template <typename PixelT>
+  void erode(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, int iterations)
+  {
+    MorphologyWorkspace<PixelT> workspace;
+    erode(out, image, element, workspace, iterations);
+  }
+
+  template <typename PixelT>
+  void open(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, int iterations)
+  {
+    MorphologyWorkspace<PixelT> workspace;
+    open(out, image, element, workspace, iterations);
+  }
+
+  template <typename PixelT>
+  void close(Array<PixelT, 2> &out, const Array<PixelT, 2> &image, const StructuringElement &element, int iterations)
+  {
+    MorphologyWorkspace<PixelT> workspace;
+    close(out, image, element, workspace, iterations);
+  }
+
+  template <typename PixelT>
   Array<PixelT, 2> dilate(const Array<PixelT, 2> &image, const StructuringElement &element, int iterations)
   {
-    return repeated<Max<PixelT>>(image, element, -1, iterations);
+    Array<PixelT, 2> out;
+    dilate(out, image, element, iterations);
+    return out;
   }
 
   template <typename PixelT>
   Array<PixelT, 2> erode(const Array<PixelT, 2> &image, const StructuringElement &element, int iterations)
   {
-    return repeated<Min<PixelT>>(image, element, 1, iterations);
+    Array<PixelT, 2> out;
+    erode(out, image, element, iterations);
+    return out;
   }
 
   template <typename PixelT>
   Array<PixelT, 2> open(const Array<PixelT, 2> &image, const StructuringElement &element, int iterations)
   {
-    return dilate(erode(image, element, iterations), element, iterations);
+    Array<PixelT, 2> out;
+    open(out, image, element, iterations);
+    return out;
   }
 
   template <typename PixelT>
   Array<PixelT, 2> close(const Array<PixelT, 2> &image, const StructuringElement &element, int iterations)
   {
-    return erode(dilate(image, element, iterations), element, iterations);
+    Array<PixelT, 2> out;
+    close(out, image, element, iterations);
+    return out;
   }
 
   namespace
@@ -617,11 +805,20 @@ namespace Ravl2
     return erode(dilate(set, offsets), offsets);
   }
 
-#define RAVL2_MORPHOLOGY_INSTANTIATE(PixelT)                                                   \
-  template Array<PixelT, 2> dilate(const Array<PixelT, 2> &, const StructuringElement &, int); \
-  template Array<PixelT, 2> erode(const Array<PixelT, 2> &, const StructuringElement &, int);  \
-  template Array<PixelT, 2> open(const Array<PixelT, 2> &, const StructuringElement &, int);   \
-  template Array<PixelT, 2> close(const Array<PixelT, 2> &, const StructuringElement &, int);
+#define RAVL2_MORPHOLOGY_INSTANTIATE(PixelT)                                                                                          \
+  template class MorphologyWorkspace<PixelT>;                                                                                         \
+  template Array<PixelT, 2> dilate(const Array<PixelT, 2> &, const StructuringElement &, int);                                        \
+  template Array<PixelT, 2> erode(const Array<PixelT, 2> &, const StructuringElement &, int);                                         \
+  template Array<PixelT, 2> open(const Array<PixelT, 2> &, const StructuringElement &, int);                                          \
+  template Array<PixelT, 2> close(const Array<PixelT, 2> &, const StructuringElement &, int);                                         \
+  template void dilate(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, MorphologyWorkspace<PixelT> &, int); \
+  template void erode(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, MorphologyWorkspace<PixelT> &, int);  \
+  template void open(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, MorphologyWorkspace<PixelT> &, int);   \
+  template void close(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, MorphologyWorkspace<PixelT> &, int);  \
+  template void dilate(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, int);                                \
+  template void erode(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, int);                                 \
+  template void open(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, int);                                  \
+  template void close(Array<PixelT, 2> &, const Array<PixelT, 2> &, const StructuringElement &, int);
   RAVL2_MORPHOLOGY_INSTANTIATE(uint8_t)
   RAVL2_MORPHOLOGY_INSTANTIATE(uint16_t)
   RAVL2_MORPHOLOGY_INSTANTIATE(int16_t)

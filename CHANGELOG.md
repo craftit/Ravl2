@@ -554,7 +554,9 @@ may have relied on or worked around: check code that uses them.
   int16, int32, float, double) by any flat structuring element: `StructuringElement::rectangle`, `ellipse` and
   `cross` with OpenCV's shapes and anchors (so results match `cv::morphologyEx`), `disc`, or `fromMask`. Pixels
   outside the image are left out, as OpenCV's defaults; `iterations` repeats, as OpenCV's does. Checked pixel for
-  pixel against `cv::morphologyEx`. Rectangle sets (`IndexRangeSet<2>`) dilate, erode, open and close by
+  pixel against `cv::morphologyEx`. Variants write into a given array (reused when its range fits, which may be a
+  view into a larger one, or the input itself) and take a `MorphologyWorkspace`, so a real-time loop allocates
+  nothing once warm. Rectangle sets (`IndexRangeSet<2>`) dilate, erode, open and close by
   rectangles exactly.
 - Calibration charts from regions already found (`Image/ChartDetector.hh`): `detectChart()` takes a chart as data
   (squares, their polarity and hole counts, `ChartModel::grid()`), the caller's regions (MSER outlines, with hole
