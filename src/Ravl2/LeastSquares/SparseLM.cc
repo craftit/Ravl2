@@ -6,6 +6,16 @@ namespace Ravl2
 {
   namespace
   {
+    //! Eliminated blocks reaching at least this many rows of a dense reduced system are taken off in batches.
+    constexpr size_t kBatchMinRows = 64;
+    //! A batch grows while its update costs at most this times taking its blocks off pair by pair.
+    constexpr double kBatchSpread = 4.0;
+    //! The most columns (eliminated unknowns) in a batch's panel.
+    constexpr size_t kBatchColumns = 128;
+  }// namespace
+
+  namespace
+  {
     //! Scramble a key for the hash table.
     inline uint64_t mix(uint64_t key)
     {
@@ -265,6 +275,7 @@ namespace Ravl2
         values[k * stride + k] += dampingOf(m_diag[info.offset + k]);
     }
     m_rhs = -m_g;
+    m_batch.clear();// Left over if the last call stopped part way.
 
     using Block63T = Matrix<double, 6, 3>;
     using Block66T = Matrix<double, 6, 6>;
@@ -310,6 +321,54 @@ namespace Ravl2
         }
         scratch += static_cast<size_t>(info.size) * static_cast<size_t>(de);
       }
+      // An eliminated block reaching many rows of a dense reduced system goes into a batch, taken off by one
+      // symmetric rank-k update (see flushEliminationBatch()), rather than pair by pair. Not a point (3) linked
+      // only to poses (6), as in bundle adjustment: its pairs have a fixed-size update that is as fast.
+      if(m_dense) {
+        size_t reach = 0;
+        size_t added = 0;
+        bool fixedSize = de == 3;
+        for(uint32_t i = first; i < last; i++) {
+          const uint32_t block = m_edges[m_edgeOrder[i]].reducedBlock;
+          reach += static_cast<size_t>(m_blocks[block].size);
+          fixedSize = fixedSize && m_blocks[block].size == 6;
+          if(m_batch.rowOf.size() <= block || m_batch.rowOf[block] == 0)
+            added += static_cast<size_t>(m_blocks[block].size);
+        }
+        if(reach >= kBatchMinRows && !fixedSize) {
+          // Grow the batch only while its update, (rows reached)^2 x columns, stays close to the work of taking its
+          // blocks off pair by pair, the sum of (rows each reaches)^2 x its size.
+          const double own = static_cast<double>(reach) * static_cast<double>(reach) * static_cast<double>(de);
+          const double rowsAfter = static_cast<double>(m_batch.rows + added);
+          const auto columnsAfter = m_batch.columns + static_cast<size_t>(de);
+          if(!m_batch.links.empty()
+             && (rowsAfter * rowsAfter * static_cast<double>(columnsAfter) > kBatchSpread * (m_batch.ownWork + own) || columnsAfter > kBatchColumns))
+            flushEliminationBatch();
+          if(m_batch.rowOf.size() < m_blocks.size())
+            m_batch.rowOf.resize(m_blocks.size(), 0);
+          // Y = W L^-T, from H = L L^T (the damped block).
+          const Matrix3T L = llt.matrixL();
+          for(uint32_t i = first; i < last; i++) {
+            const Edge &edge = m_edges[m_edgeOrder[i]];
+            const BlockInfo &info = m_blocks[edge.reducedBlock];
+            if(m_batch.rowOf[edge.reducedBlock] == 0) {
+              m_batch.rowOf[edge.reducedBlock] = 1;// placed in rows when flushed
+              m_batch.blocks.push_back(edge.reducedBlock);
+              m_batch.rows += static_cast<size_t>(info.size);
+            }
+            const size_t at = m_batch.scaled.size();
+            m_batch.scaled.resize(at + static_cast<size_t>(info.size) * static_cast<size_t>(de));
+            const Eigen::Map<const DynamicT> W(m_edgeValues.data() + edge.values, info.size, de);
+            Eigen::Map<DynamicT> Y(m_batch.scaled.data() + at, info.size, de);
+            Y = W;
+            L.topLeftCorner(de, de).transpose().triangularView<Eigen::Upper>().solveInPlace<Eigen::OnTheRight>(Y);
+            m_batch.links.push_back({edge.reducedBlock, static_cast<uint32_t>(at), static_cast<uint32_t>(m_batch.columns), static_cast<uint32_t>(de)});
+          }
+          m_batch.columns += static_cast<size_t>(de);
+          m_batch.ownWork += own;
+          continue;
+        }
+      }
       // Take the eliminated block's effect off every pair of blocks linked to it.
       for(uint32_t i = first; i < last; i++) {
         const Edge &edgeA = m_edges[m_edgeOrder[i]];
@@ -334,6 +393,8 @@ namespace Ravl2
         }
       }
     }
+    if(!m_batch.links.empty())
+      flushEliminationBatch();
     if(m_ni > 0) {
       const ClockT::time_point from = ClockT::now();
       const bool ok = eliminateInterior(dampingOf);
@@ -438,6 +499,66 @@ namespace Ravl2
     m_predicted = predicted;
     m_timings.factorise += std::chrono::duration<double>(ClockT::now() - eliminated).count();
     return true;
+  }
+
+  void SparseLM::flushEliminationBatch()
+  {
+    EliminationBatch &batch = m_batch;
+    // The rows reached, in the reduced system's order.
+    std::sort(batch.blocks.begin(), batch.blocks.end(), [&](uint32_t a, uint32_t b) { return m_blocks[a].offset < m_blocks[b].offset; });
+    const auto n = static_cast<Eigen::Index>(m_n);
+    Eigen::Map<Eigen::MatrixXd> S(m_reduced.data(), n, n);
+    // Reaching most of the system, the panel is the system's own rows and the update goes straight onto it;
+    // otherwise onto a compact matrix of the rows reached, added back block by block.
+    const bool direct = 2 * batch.rows >= m_n;
+    size_t row = 0;
+    for(const uint32_t block : batch.blocks) {
+      batch.rowOf[block] = static_cast<uint32_t>(1 + (direct ? m_blocks[block].offset : row));
+      row += static_cast<size_t>(m_blocks[block].size);
+    }
+    const auto panelRows = static_cast<Eigen::Index>(direct ? m_n : batch.rows);
+    batch.panel.setZero(panelRows, static_cast<Eigen::Index>(batch.columns));
+    for(const auto &link : batch.links) {
+      const BlockInfo &info = m_blocks[link.block];
+      // Added: a block may be linked to the same reduced block by several terms.
+      batch.panel.block(batch.rowOf[link.block] - 1, link.column, info.size, link.de) +=
+        Eigen::Map<const Eigen::MatrixXd>(batch.scaled.data() + link.values, info.size, link.de);
+    }
+    if(direct) {
+      S.selfadjointView<Eigen::Lower>().rankUpdate(batch.panel, -1.0);
+    } else {
+      batch.update.setZero(panelRows, panelRows);
+      batch.update.selfadjointView<Eigen::Lower>().rankUpdate(batch.panel);
+      // Lower triangle only, as the factorisation reads it.
+      for(size_t j = 0; j < batch.blocks.size(); j++) {
+        const BlockInfo &colBlock = m_blocks[batch.blocks[j]];
+        const Eigen::Index uc = batch.rowOf[batch.blocks[j]] - 1;
+        for(size_t i = j; i < batch.blocks.size(); i++) {
+          const BlockInfo &rowBlock = m_blocks[batch.blocks[i]];
+          const Eigen::Index ur = batch.rowOf[batch.blocks[i]] - 1;
+          for(Eigen::Index c = 0; c < colBlock.size; c++) {
+            const Eigen::Index r0 = i == j ? c : 0;
+            double *out = m_reduced.data() + (static_cast<size_t>(colBlock.offset + c) * m_n + rowBlock.offset);
+            const double *in = batch.update.data() + ((uc + c) * panelRows + ur);
+            for(Eigen::Index r = r0; r < rowBlock.size; r++)
+              out[r] -= in[r];
+          }
+        }
+      }
+    }
+    batch.clear();
+  }
+
+  void SparseLM::EliminationBatch::clear()
+  {
+    for(const uint32_t block : blocks)
+      rowOf[block] = 0;
+    blocks.clear();
+    links.clear();
+    scaled.clear();
+    rows = 0;
+    columns = 0;
+    ownWork = 0;
   }
 
   template <typename DampingT>

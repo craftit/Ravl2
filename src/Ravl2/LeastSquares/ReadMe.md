@@ -286,6 +286,14 @@ SolveReport report = problem.solve(options, [&](auto &acc) {
 - Blocks marked `Eliminate::Sparse` are eliminated by a sparse factorisation: for many small blocks linked
   sparsely to each other and densely to the rest, such as the offsets of a mesh's vertices (see below). A term
   may depend on any number of them, but not on a Schur block as well.
+- An eliminated block linked to many rows of a dense reduced system (64 or more), such as a surface sample seen
+  by many views, is taken off with others in a batch: their links, scaled by each block's Cholesky factor, are
+  gathered into a panel and subtracted by one symmetric rank-k update. A batch grows while that costs at most
+  four times taking its blocks off pair by pair. Points linked only to poses (3 and 6 unknowns, as in bundle
+  adjustment) are left to the pair-by-pair update, which has a fixed-size path as fast as the batch. The result
+  is the same to rounding, and the same bits each run. On EnkiVision's joint adjustment of a surface (2026-12-23,
+  one thread: per view a pose and a light, 3,588 grey samples each seen by about 40% of the views, landmarks),
+  the whole run went from 61 s to 31 s with 74 views (1,185 kept unknowns) and from 1,003 s to 415 s with 291.
 - Everything else (poses, scalars such as biases, calibration) stays in the reduced system, in blocks of any
   size. A term may link any number of them.
 - The reduced system is factorised densely when it is small (up to 1,500 unknowns) or mostly full, and

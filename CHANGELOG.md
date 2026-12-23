@@ -26,6 +26,9 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- `SparseLM`: eliminated blocks linked to many rows of a dense reduced system (other than points linked only to
+  poses) are taken off in batches by a rank-k update: 2 to 2.4 times faster on EnkiVision's surface adjustment.
+  Results change to rounding.
 - `searchAlongNormal()` samples where the line crosses whole rows (or columns), 1 to 1.4 pixels apart, and
   interpolates only along them: edges no longer move by up to 0.03 pixel (sigma 1) with where the search starts.
   Offsets change by that much; candidates closer than about two sigma still merge. The chart detector's corners at

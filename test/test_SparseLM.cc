@@ -1,5 +1,6 @@
 #include <cstring>
 #include <numbers>
+#include <random>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -772,4 +773,164 @@ TEST_CASE("SparseLM reports problems it cannot solve")
     CHECK(report.converged());
     CHECK(x == Approx(3.0));
   }
+}
+
+TEST_CASE("SparseLM eliminates small blocks each linked to many kept blocks, as a surface seen by many views")
+{
+  // Linear, from exact data. Each view has a pose (6) and a light (10), and every term sees a shared stretch (6)
+  // and bias (1). Each grey (1) is seen by many views, some twice by the same view, so eliminating it reaches many
+  // kept rows and goes through the batched update: seen by every other view, batches reach the whole system; seen,
+  // as on a turntable, by a window of neighbouring views, they reach a part of it. Each landmark (3) is seen by a
+  // few views.
+  const bool windowed = GENERATE(false, true);
+  CAPTURE(windowed);
+  const size_t views = windowed ? 48 : 12;
+  const size_t greys = windowed ? 300 : 60;
+  auto sees = [&](size_t view, size_t grey) {
+    return windowed ? (view + views - grey * views / greys) % views < 4 : (grey + view) % 2 == 0;
+  };
+  constexpr size_t landmarks = 40;
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+  struct GreyTerm {
+    size_t view = 0;
+    size_t grey = 0;
+    Matrix<double, 1, 6> pose;
+    Matrix<double, 1, 10> light;
+    Matrix<double, 1, 6> stretch;
+    Matrix<double, 1, 1> bias;
+    Matrix<double, 1, 1> value;
+  };
+  struct LandmarkTerm {
+    size_t view = 0;
+    size_t landmark = 0;
+    Matrix<double, 2, 6> pose;
+    Matrix<double, 2, 3> point;
+  };
+  auto fillRandom = [&](auto &matrix) {
+    for(Eigen::Index i = 0; i < matrix.size(); i++)
+      matrix.data()[i] = uniform(rng);
+  };
+  std::vector<GreyTerm> greyTerms;
+  for(size_t g = 0; g < greys; g++) {
+    for(size_t v = 0; v < views; v++) {
+      if(!sees(v, g))
+        continue;
+      for(int repeat = 0; repeat < ((g + v) % 6 == 0 ? 2 : 1); repeat++) {
+        GreyTerm term;
+        term.view = v;
+        term.grey = g;
+        fillRandom(term.pose);
+        fillRandom(term.light);
+        fillRandom(term.stretch);
+        term.stretch *= 0.1;
+        fillRandom(term.bias);
+        term.value(0, 0) = 1.5 + 0.5 * uniform(rng);
+        greyTerms.push_back(term);
+      }
+    }
+  }
+  std::vector<LandmarkTerm> landmarkTerms;
+  for(size_t l = 0; l < landmarks; l++) {
+    for(size_t k = 0; k < 4; k++) {
+      LandmarkTerm term;
+      term.view = (l + k) % views;
+      term.landmark = l;
+      fillRandom(term.pose);
+      fillRandom(term.point);
+      landmarkTerms.push_back(term);
+    }
+  }
+  std::vector<Vector<double, 6>> poseTrue(views);
+  std::vector<Vector<double, 10>> lightTrue(views);
+  std::vector<double> greyTrue(greys);
+  std::vector<Vector<double, 3>> landmarkTrue(landmarks);
+  for(auto &x : poseTrue)
+    fillRandom(x);
+  for(auto &x : lightTrue)
+    fillRandom(x);
+  for(auto &x : greyTrue)
+    x = uniform(rng);
+  for(auto &x : landmarkTrue)
+    fillRandom(x);
+  Vector<double, 6> stretchTrue;
+  fillRandom(stretchTrue);
+  const double biasTrue = 0.3;
+
+  struct Solution {
+    std::vector<Vector<double, 6>> poses;
+    std::vector<Vector<double, 10>> lights;
+    std::vector<double> greys;
+    std::vector<Vector<double, 3>> landmarks;
+    Vector<double, 6> stretch = Vector<double, 6>::Zero();
+    double bias = 0;
+    SolveReport report;
+  };
+  auto solve = [&](Eliminate kind) {
+    Solution s;
+    s.poses.assign(views, Vector<double, 6>::Zero());
+    s.lights.assign(views, Vector<double, 10>::Zero());
+    s.greys.assign(greys, 0.0);
+    s.landmarks.assign(landmarks, Vector<double, 3>::Zero());
+    SparseLM solver;
+    std::vector<SparseLM::Block> poseIds, lightIds, greyIds, landmarkIds;
+    for(size_t v = 0; v < views; v++) {
+      poseIds.push_back(solver.addBlock(s.poses[v]));
+      lightIds.push_back(solver.addBlock(s.lights[v]));
+    }
+    const SparseLM::Block stretchId = solver.addBlock(s.stretch);
+    const SparseLM::Block biasId = solver.addBlock(s.bias);
+    for(auto &x : s.greys)
+      greyIds.push_back(solver.addBlock(x, kind));
+    for(auto &x : s.landmarks)
+      landmarkIds.push_back(solver.addBlock(x, kind));
+    LMOptions options;
+    options.initialDamping = 1e-9;
+    s.report = solver.solve(options, [&](auto &acc) {
+      for(const GreyTerm &t : greyTerms) {
+        auto predict = [&](const auto &pose, const auto &light, const auto &stretch, double bias, double grey) {
+          return t.pose.dot(pose) + t.light.dot(light) + t.stretch.dot(stretch) + t.bias(0, 0) * bias + t.value(0, 0) * grey;
+        };
+        const double r = predict(s.poses[t.view], s.lights[t.view], s.stretch, s.bias, s.greys[t.grey])
+          - predict(poseTrue[t.view], lightTrue[t.view], stretchTrue, biasTrue, greyTrue[t.grey]);
+        acc.add(0, r, 1.0, acc.block(poseIds[t.view], t.pose), acc.block(lightIds[t.view], t.light), acc.block(stretchId, t.stretch),
+                acc.block(biasId, t.bias), acc.block(greyIds[t.grey], t.value));
+      }
+      for(const LandmarkTerm &t : landmarkTerms) {
+        const Vector<double, 2> r = t.pose * (s.poses[t.view] - poseTrue[t.view]) + t.point * (s.landmarks[t.landmark] - landmarkTrue[t.landmark]);
+        acc.add(0, r, 1.0, acc.block(poseIds[t.view], t.pose), acc.block(landmarkIds[t.landmark], t.point));
+      }
+    });
+    return s;
+  };
+  auto worstError = [&](const Solution &s) {
+    double worst = std::abs(s.bias - biasTrue);
+    worst = std::max(worst, (s.stretch - stretchTrue).cwiseAbs().maxCoeff());
+    for(size_t v = 0; v < views; v++) {
+      worst = std::max(worst, (s.poses[v] - poseTrue[v]).cwiseAbs().maxCoeff());
+      worst = std::max(worst, (s.lights[v] - lightTrue[v]).cwiseAbs().maxCoeff());
+    }
+    for(size_t g = 0; g < greys; g++)
+      worst = std::max(worst, std::abs(s.greys[g] - greyTrue[g]));
+    for(size_t l = 0; l < landmarks; l++)
+      worst = std::max(worst, (s.landmarks[l] - landmarkTrue[l]).cwiseAbs().maxCoeff());
+    return worst;
+  };
+
+  const Solution kept = solve(Eliminate::No);
+  const Solution eliminated = solve(Eliminate::Schur);
+  INFO(toString(eliminated.report));
+  CHECK(kept.report.converged());
+  CHECK(eliminated.report.converged());
+  CHECK(worstError(kept) < 1e-8);
+  CHECK(worstError(eliminated) < 1e-8);
+
+  // The same bits each run.
+  const Solution again = solve(Eliminate::Schur);
+  CHECK(again.report.finalCost == eliminated.report.finalCost);
+  CHECK(again.greys == eliminated.greys);
+  bool samePoses = true;
+  for(size_t v = 0; v < views; v++)
+    samePoses = samePoses && again.poses[v] == eliminated.poses[v] && again.lights[v] == eliminated.lights[v];
+  CHECK(samePoses);
 }

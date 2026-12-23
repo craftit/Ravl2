@@ -456,6 +456,8 @@ namespace Ravl2
     bool invertReduced();
     template <typename DampingT>
     bool eliminateInterior(const DampingT &dampingOf);
+    //! Take the batch of eliminated blocks gathered in m_batch off the dense reduced system, and empty it.
+    void flushEliminationBatch();
     void rebuildSparsePattern();
     void scatterToDense();
     void measureDenseFill();
@@ -598,6 +600,29 @@ namespace Ravl2
     std::vector<uint32_t> m_cursor;//!< Scratch for grouping the links.
     std::vector<uint32_t> m_scaledAt;//!< Scratch: where each link's scaled block is in m_edgeScaled.
     std::vector<double> m_edgeScaled;//!< Scratch: an edge's block times the inverse of its eliminated block.
+    //! Scratch for eliminated blocks linked to many rows of a dense reduced system: their links, scaled by the
+    //! inverse square root of the block (Y = W L^-T, so Y Y^T = W H^-1 W^T), gathered over a batch of blocks and
+    //! taken off together by one symmetric rank-k update.
+    struct EliminationBatch {
+      struct Link {
+        uint32_t block = 0; //!< The reduced block
+        uint32_t values = 0;//!< Its scaled values in 'scaled', block size x de, column-major
+        uint32_t column = 0;//!< First column in the panel
+        uint32_t de = 0;
+      };
+      std::vector<Link> links;
+      std::vector<double> scaled;
+      std::vector<uint32_t> blocks;//!< The reduced blocks the batch reaches
+      std::vector<uint32_t> rowOf; //!< By block index: 1 + its first row in the panel, or 0 if not reached
+      size_t rows = 0;
+      size_t columns = 0;
+      double ownWork = 0;//!< Sum over the batch's eliminated blocks of (rows each reaches)^2 x its size
+      Eigen::MatrixXd panel;
+      Eigen::MatrixXd update;
+      //! Empty it, keeping its storage.
+      void clear();
+    };
+    EliminationBatch m_batch;
     double m_predicted = 0;//!< The fall in cost the normal equations promise for the last step solved.
 
     // Factorisation.
