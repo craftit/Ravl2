@@ -480,7 +480,7 @@ namespace Ravl2
 
     for(auto [lo, hi] : pieces) {
       // Fit, then trim the ends that bend away (corners, rounded by the gradient's sigma) and fit again.
-      Line2ABC<float> line;
+      Line2ABC<float> line(0, 0, 0);// set by fit(); a value here quiets GCC -O2 -Wmaybe-uninitialized
       std::optional<float> rms;
       std::vector<Point<float, 2>> points;
       for(int pass = 0; pass < 2 && hi + 1 >= lo + minEdgels; ++pass) {

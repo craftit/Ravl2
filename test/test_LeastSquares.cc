@@ -743,8 +743,8 @@ TEST_CASE("Measurement noise: sigmas, an information matrix and implicit terms w
     // distance of the point from the line.
     const double m = 0.75;
     const Vector<double, 2> z {2.0, 3.0};
-    Vector<double, 1> r;
-    Matrix<double, 1, 1> J;
+    Vector<double, 1> r = Vector<double, 1>::Zero();
+    Matrix<double, 1, 1> J = Matrix<double, 1, 1>::Zero();
     const Vector<double, 1> F {z[1] - m * z[0]};
     const Matrix<double, 1, 1> Fx {-z[0]};
     Matrix<double, 1, 2> Fz;

@@ -7,6 +7,7 @@
 #include <map>
 #include <numbers>
 #include <random>
+#include <sstream>
 
 #include "Ravl2/Catch2checks.hh"
 #include "Ravl2/3D/VoxelGrid.hh"
@@ -527,8 +528,11 @@ namespace Ravl2
     CHECK(meta["first"][2].get<float>() == firstCentre[2]);
 
     // The layout numpy reads: magic, header with the shape, C order.
+    // (Not istreambuf_iterator: GCC 13 gives a false -Wnull-dereference inside it, failing -Werror builds.)
     std::ifstream in(dir / "values.npy", std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    const std::string text = buffer.str();
     CHECK(text.substr(1, 5) == "NUMPY");
     CHECK(text.find("'shape': (6, 3, 7)") != std::string::npos);
     CHECK(text.size() == 128 + 6 * 3 * 7 * 4);

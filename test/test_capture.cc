@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <sstream>
 #include <system_error>
 #include <stdexcept>
 #include <thread>
@@ -370,8 +371,12 @@ namespace Ravl2::Video
     //   ffmpeg -f lavfi -i "testsrc2=s=64x32:d=0.04,format=yuvj422p" -frames:v 1 -c:v mjpeg -huffman default -q:v 2 mjpeg_frame.jpg
     // (standard Huffman tables, as webcams use, so leaving them out below changes nothing)
     const std::string path = std::string(RAVL_SOURCE_DIR) + "/../data/mjpeg_frame.jpg";
+    // (Not istreambuf_iterator: GCC 13 gives a false -Wnull-dereference inside it, failing -Werror builds.)
     std::ifstream file(path, std::ios::binary);
-    const std::vector<uint8_t> jpeg((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+    const std::string bytes = buffer.str();
+    const std::vector<uint8_t> jpeg(bytes.begin(), bytes.end());
     REQUIRE(jpeg.size() > 100);
     auto rgb = decodeJpegToRgb(jpeg);
     REQUIRE(rgb);

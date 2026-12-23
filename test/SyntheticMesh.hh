@@ -192,7 +192,7 @@ namespace Ravl2::Test
         for(size_t k = 0; k < 3; k++)
           X += term.weights[static_cast<Eigen::Index>(k)] * (problem.rest[term.vertex[k]] + state.heights[term.vertex[k]] * normal);
         const Vector<double, 3> x = T.transform(X);
-        Matrix<double, 3, 6> Jx;
+        Matrix<double, 3, 6> Jx = Matrix<double, 3, 6>::Zero();
         Vector<double, 3> n = Vector<double, 3>::Zero();
         if(jac) {
           Jx = transformedPointJacobian(x);

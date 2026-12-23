@@ -303,8 +303,11 @@ namespace Ravl2
 
     std::string readText(const std::filesystem::path &file)
     {
+      // (Not istreambuf_iterator: GCC 13 gives a false -Wnull-dereference inside it, failing -Werror builds.)
       std::ifstream in(file, std::ios::binary);
-      return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+      std::ostringstream buffer;
+      buffer << in.rdbuf();
+      return buffer.str();
     }
 
     //! A cube with two small textures, half its faces on each, and its own colours.
