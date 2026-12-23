@@ -547,6 +547,12 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Edges in colour images: `gaussianGradient` and `detectEdges` take RGB and BGR images (8-bit with or without
+  alpha, 16-bit, float), giving the colour change in its steepest direction (Di Zenzo), so edges between colours
+  of equal brightness are found; a grey image stored as colour gives its grey gradient. The sign follows the
+  change in brightness, falling back to red, green, then blue where colours are about equally bright.
+  `ImageGradient` keeps each channel's gradient, and `searchAlongNormal` with `EdgePolarity::Unsigned` measures
+  the whole colour change across the line (EnkiVision's outline measure), or the size of a grey one.
 - `Array(range, uninitialised)` (1-D and N-D): a new array whose numbers are left uninitialised, for code that
   writes every element; saves the pass that zeroes it. Used by morphology, convolution, Gaussian blur and gradients,
   Sobel, the structure tensor, `warpScale`, image pyramids, `extendImage*` and planar YCbCr to RGB.

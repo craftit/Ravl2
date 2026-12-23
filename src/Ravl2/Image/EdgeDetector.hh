@@ -43,6 +43,7 @@
 
 #include "Ravl2/Array.hh"
 #include "Ravl2/Image/Edgel.hh"
+#include "Ravl2/Pixel/Pixel.hh"
 
 namespace Ravl2
 {
@@ -51,6 +52,10 @@ namespace Ravl2
     Array<float, 2> dRow;//!< Change per pixel down the rows
     Array<float, 2> dCol;//!< Change per pixel along the columns
     float sigma = 0;     //!< The Gaussian's sigma, pixels
+    //! Colour images only (empty for grey): each of red, green and blue's own dRow and dCol, for
+    //! searchAlongNormal() with EdgePolarity::Unsigned.
+    std::vector<Array<float, 2>> channelRow;
+    std::vector<Array<float, 2>> channelCol;
 
     [[nodiscard]] const IndexRange<2> &range() const { return dRow.range(); }
   };
@@ -58,7 +63,15 @@ namespace Ravl2
   //! @brief The gradient of an image smoothed by a Gaussian (separable derivative-of-Gaussian filters, sampled, to
   //! 3.5 sigma). The image is mirrored at its edges, so the gradient has the image's range.
   //! @param sigma Pixels; 1 suits sharp images. Larger finds blurred edges and resists noise, but rounds corners.
-  //! Instantiated for uint8_t, uint16_t and float images.
+  //! Instantiated for uint8_t, uint16_t and float images, and colour: PixelRGB8, PixelBGR8, PixelRGBA8, PixelBGRA8
+  //! (alpha is left out), PixelRGB16 and PixelRGB32F.
+  //! @details For colour, the gradient is the colour change in its steepest direction (Di Zenzo): with g_k the
+  //! gradient of red, green and blue, the largest eigenvalue lambda of S = mean_k g_k g_k' and its eigenvector v,
+  //! the gradient is +-sqrt(lambda) v. A grey image stored as colour gives its grey gradient, and edges between
+  //! colours of equal brightness, which grey can't see, are found. The sign is the change in brightness along v
+  //! (BT.601 weights), so dark to light keeps grey's sign; where that is under a tenth of the change (colours of
+  //! about equal brightness), the sign of the first of red, green and blue changing by a quarter of it, which stays
+  //! the same along such an edge whatever the noise. The channels' own gradients are kept (channelRow, channelCol).
   template <typename PixelT>
   [[nodiscard]] ImageGradient gaussianGradient(const Array<PixelT, 2> &image, float sigma = 1.0f);
 
@@ -89,7 +102,8 @@ namespace Ravl2
   //! @return The chains, in the order their first edgels are met scanning the image by rows.
   [[nodiscard]] std::vector<EdgeChain> detectEdges(const ImageGradient &gradient, const EdgeDetectorParams &params = {});
 
-  //! detectEdges() on an image: its gaussianGradient() at params.sigma. For uint8_t, uint16_t and float.
+  //! detectEdges() on an image: its gaussianGradient() at params.sigma. For the grey and colour pixel types
+  //! gaussianGradient() takes.
   template <typename PixelT>
   [[nodiscard]] std::vector<EdgeChain> detectEdges(const Array<PixelT, 2> &image, const EdgeDetectorParams &params = {});
 
@@ -115,6 +129,17 @@ namespace Ravl2
   //! @param tolerance Pixels.
   [[nodiscard]] std::vector<EdgeSegment> fitSegments(const EdgeChain &chain, float tolerance = 1.0f, std::size_t minEdgels = 8);
 
+  //! @brief Which change searchAlongNormal() measures.
+  enum class EdgePolarity {
+    //! The gradient along the normal, signed: brighter (or, for colour, as gaussianGradient() signs it) along the
+    //! normal is positive.
+    Signed,
+    //! Its size alone. For colour, the whole colour change across the line, sqrt(mean_k (g_k . n)^2) over red,
+    //! green and blue, which an edge's single signed gradient understates where the channels change in different
+    //! directions.
+    Unsigned
+  };
+
   //! @brief Parameters for searchAlongNormal().
   struct EdgeSearchParams {
     float minOffset = -8;   //!< Search from here along the normal (pixels; negative is behind the point)
@@ -124,13 +149,15 @@ namespace Ravl2
     float minStrength = 0;
     //! The image's noise (standard deviation, image units), for EdgeCandidate::sigma. 0 leaves sigma at 0.
     float noiseSigma = 0;
+    EdgePolarity polarity = EdgePolarity::Signed;//!< Signed, or unsigned (the edge's polarity unused)
   };
 
   //! @brief An edge crossing the line searched.
   struct EdgeCandidate {
     float offset = 0;  //!< Where, along the normal from the point (pixels)
     //! The gradient along the normal there: positive if the image gets brighter along the normal, negative if
-    //! darker.
+    //! darker (for colour, as gaussianGradient() signs it). With EdgePolarity::Unsigned, the size of the change,
+    //! always positive.
     float strength = 0;
     float cosine = 0;  //!< |strength| / gradient magnitude: 1 for an edge square across the line, less if oblique
     float sigma = 0;   //!< The offset's standard deviation from image noise (pixels), if noiseSigma was given
@@ -153,8 +180,20 @@ namespace Ravl2
   extern template ImageGradient gaussianGradient(const Array<uint8_t, 2> &, float);
   extern template ImageGradient gaussianGradient(const Array<uint16_t, 2> &, float);
   extern template ImageGradient gaussianGradient(const Array<float, 2> &, float);
+  extern template ImageGradient gaussianGradient(const Array<PixelRGB8, 2> &, float);
+  extern template ImageGradient gaussianGradient(const Array<PixelBGR8, 2> &, float);
+  extern template ImageGradient gaussianGradient(const Array<PixelRGBA8, 2> &, float);
+  extern template ImageGradient gaussianGradient(const Array<PixelBGRA8, 2> &, float);
+  extern template ImageGradient gaussianGradient(const Array<PixelRGB16, 2> &, float);
+  extern template ImageGradient gaussianGradient(const Array<PixelRGB32F, 2> &, float);
   extern template std::vector<EdgeChain> detectEdges(const Array<uint8_t, 2> &, const EdgeDetectorParams &);
   extern template std::vector<EdgeChain> detectEdges(const Array<uint16_t, 2> &, const EdgeDetectorParams &);
   extern template std::vector<EdgeChain> detectEdges(const Array<float, 2> &, const EdgeDetectorParams &);
+  extern template std::vector<EdgeChain> detectEdges(const Array<PixelRGB8, 2> &, const EdgeDetectorParams &);
+  extern template std::vector<EdgeChain> detectEdges(const Array<PixelBGR8, 2> &, const EdgeDetectorParams &);
+  extern template std::vector<EdgeChain> detectEdges(const Array<PixelRGBA8, 2> &, const EdgeDetectorParams &);
+  extern template std::vector<EdgeChain> detectEdges(const Array<PixelBGRA8, 2> &, const EdgeDetectorParams &);
+  extern template std::vector<EdgeChain> detectEdges(const Array<PixelRGB16, 2> &, const EdgeDetectorParams &);
+  extern template std::vector<EdgeChain> detectEdges(const Array<PixelRGB32F, 2> &, const EdgeDetectorParams &);
 
 }// namespace Ravl2

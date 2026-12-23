@@ -82,10 +82,12 @@ Left in the library, none blocking, roughly by use:
 
 - Done (2026-12-22): linked sub-pixel edges, straight segments and the search along a normal
   (`Image/EdgeDetector.hh`), for EnkiVision's outline measurements and to replace its `cv::Canny` and
-  `cv::HoughLinesP`; Hough lines (`Image/PPHT.hh`, a rewrite of `Lines/PPHT`). Left: gradients of colour images
-  (EnkiVision's outline alignment uses the RGB change).
+  `cv::HoughLinesP`; Hough lines (`Image/PPHT.hh`, a rewrite of `Lines/PPHT`). Done (2026-12-23): gradients of
+  colour images (Di Zenzo) for edges and segments, and the unsigned colour change along a normal that EnkiVision's
+  outline alignment measures.
 - Done (2026-12-22): morphology (`Image/Morphology.hh`): dilate, erode, open and close on images and masks with
-  OpenCV's element shapes, and on `IndexRangeSet` by rectangles. Left: hit-or-miss, thinning, geodesic
+  OpenCV's element shapes, and on `IndexRangeSet` by rectangles; into a given array with a workspace, allocating
+  nothing once warm (2026-12-23). Left: hit-or-miss, thinning, geodesic
   reconstruction, if wanted; distance-transform dilation for very large discs on masks.
 - Done (2026-12-22): calibration charts (`Image/ChartDetector.hh`, a rewrite of `Image/Processing/ChartDetector`):
   charts of squares as data, from the caller's regions, corners refined from the squares' edges with their standard

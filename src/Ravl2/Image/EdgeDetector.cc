@@ -11,6 +11,7 @@
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 
 #include "Ravl2/Geometry/FitLine.hh"
@@ -114,67 +115,157 @@ namespace Ravl2
     }
   }// namespace
 
+  namespace
+  {
+    //! The gradient of valueOf(pixel), a number per pixel.
+    template <typename PixelT, typename ValueOfT>
+    ImageGradient planeGradient(const Array<PixelT, 2> &image, float sigma, ValueOfT valueOf)
+    {
+      ImageGradient gradient;
+      gradient.sigma = sigma;
+      const IndexRange<2> range = image.range();
+      if(range.empty() || !(sigma > 0)) {
+        gradient.dRow = Array<float, 2>(range);
+        gradient.dCol = Array<float, 2>(range);
+        return gradient;
+      }
+      gradient.dRow = Array<float, 2>(range, uninitialised);
+      gradient.dCol = Array<float, 2>(range, uninitialised);
+      const int radius = std::max(1, int(std::ceil(3.5f * sigma)));
+      std::vector<float> smooth(std::size_t(2 * radius + 1)), derivative(smooth.size());
+      double smoothSum = 0, momentSum = 0;
+      for(int j = -radius; j <= radius; ++j) {
+        const double g = std::exp(-double(j * j) / (2.0 * double(sigma) * double(sigma)));
+        smoothSum += g;
+        momentSum += double(j * j) * g;
+      }
+      for(int j = -radius; j <= radius; ++j) {
+        const double g = std::exp(-double(j * j) / (2.0 * double(sigma) * double(sigma)));
+        smooth[std::size_t(j + radius)] = float(g / smoothSum);
+        // sum_j derivative[j] * I(x + j) is the slope of a ramp I(x) = x: 1.
+        derivative[std::size_t(j + radius)] = float(double(j) * g / momentSum);
+      }
+      // The image, mirrored beyond its edges, as float.
+      const IndexRange<2> extended = range.expand(radius);
+      Array<float, 2> padded(extended, uninitialised);
+      for(int r : extended[0]) {
+        const int sr = reflect(r, range[0].min(), range[0].max());
+        for(int c : extended[1])
+          padded[r][c] = valueOf(image[sr][reflect(c, range[1].min(), range[1].max())]);
+      }
+      // Down the columns: smoothed, and differentiated.
+      const IndexRange<2> columnPass(range[0], extended[1]);
+      Array<float, 2> vSmooth(columnPass, uninitialised), vDerivative(columnPass, uninitialised);
+      for(int r : range[0])
+        for(int c : extended[1]) {
+          float s = 0, d = 0;
+          for(int j = -radius; j <= radius; ++j) {
+            const float v = padded[r + j][c];
+            s += smooth[std::size_t(j + radius)] * v;
+            d += derivative[std::size_t(j + radius)] * v;
+          }
+          vSmooth[r][c] = s;
+          vDerivative[r][c] = d;
+        }
+      // Along the rows.
+      for(int r : range[0])
+        for(int c : range[1]) {
+          float dRow = 0, dCol = 0;
+          for(int j = -radius; j <= radius; ++j) {
+            dRow += smooth[std::size_t(j + radius)] * vDerivative[r][c + j];
+            dCol += derivative[std::size_t(j + radius)] * vSmooth[r][c + j];
+          }
+          gradient.dRow[r][c] = dRow;
+          gradient.dCol[r][c] = dCol;
+        }
+      return gradient;
+    }
+
+    template <typename PixelT>
+    constexpr bool isColour = requires { PixelT::channel_count; };
+
+    //! Di Zenzo: the colour change in its steepest direction, from the channels' gradients; see gaussianGradient().
+    template <typename PixelT>
+    ImageGradient colourGradient(const Array<PixelT, 2> &image, float sigma)
+    {
+      std::array<ImageGradient, 3> channels {
+        planeGradient(image, sigma, [](const PixelT &p) { return float(p.template get<ImageChannel::Red>()); }),
+        planeGradient(image, sigma, [](const PixelT &p) { return float(p.template get<ImageChannel::Green>()); }),
+        planeGradient(image, sigma, [](const PixelT &p) { return float(p.template get<ImageChannel::Blue>()); })};
+      ImageGradient gradient;
+      gradient.sigma = sigma;
+      const IndexRange<2> range = image.range();
+      gradient.dRow = Array<float, 2>(range, uninitialised);
+      gradient.dCol = Array<float, 2>(range, uninitialised);
+      constexpr std::array<float, 3> brightness {0.299f, 0.587f, 0.114f};
+      for(int r : range[0])
+        for(int c : range[1]) {
+          std::array<float, 3> gr {}, gc {};
+          float a = 0, b = 0, d = 0;
+          for(std::size_t k = 0; k < 3; ++k) {
+            gr[k] = channels[k].dRow[r][c];
+            gc[k] = channels[k].dCol[r][c];
+            a += gr[k] * gr[k];
+            b += gr[k] * gc[k];
+            d += gc[k] * gc[k];
+          }
+          a /= 3;
+          b /= 3;
+          d /= 3;
+          const float half = (a - d) / 2;
+          const float lambda = (a + d) / 2 + std::hypot(half, b);
+          float outR = 0, outC = 0;
+          if(lambda > 0) {
+            // The eigenvector of [a b; b d] for lambda, from whichever form is better conditioned.
+            float vr = a >= d ? lambda - d : b;
+            float vc = a >= d ? b : lambda - a;
+            const float n = std::hypot(vr, vc);
+            if(n > 0) {
+              vr /= n;
+              vc /= n;
+            } else {
+              vr = a >= d ? 1.0f : 0.0f;
+              vc = a >= d ? 0.0f : 1.0f;
+            }
+            const float magnitude = std::sqrt(lambda);
+            // Signed by the change in brightness along it; where that is small (colours of about equal
+            // brightness), by the first of red, green and blue that changes clearly, which stays the same along an
+            // edge whatever the noise.
+            std::array<float, 3> along {};
+            float lum = 0;
+            for(std::size_t k = 0; k < 3; ++k) {
+              along[k] = vr * gr[k] + vc * gc[k];
+              lum += brightness[k] * along[k];
+            }
+            float sign = lum >= 0 ? 1.0f : -1.0f;
+            if(std::abs(lum) < 0.1f * magnitude) {
+              for(std::size_t k = 0; k < 3; ++k)
+                if(std::abs(along[k]) >= 0.25f * magnitude) {
+                  sign = along[k] >= 0 ? 1.0f : -1.0f;
+                  break;
+                }
+            }
+            outR = sign * magnitude * vr;
+            outC = sign * magnitude * vc;
+          }
+          gradient.dRow[r][c] = outR;
+          gradient.dCol[r][c] = outC;
+        }
+      for(auto &channel : channels) {
+        gradient.channelRow.push_back(std::move(channel.dRow));
+        gradient.channelCol.push_back(std::move(channel.dCol));
+      }
+      return gradient;
+    }
+  }// namespace
+
   template <typename PixelT>
   ImageGradient gaussianGradient(const Array<PixelT, 2> &image, float sigma)
   {
-    ImageGradient gradient;
-    gradient.sigma = sigma;
-    const IndexRange<2> range = image.range();
-    if(range.empty() || !(sigma > 0)) {
-      gradient.dRow = Array<float, 2>(range);
-      gradient.dCol = Array<float, 2>(range);
-      return gradient;
-    }
-    gradient.dRow = Array<float, 2>(range, uninitialised);
-    gradient.dCol = Array<float, 2>(range, uninitialised);
-    const int radius = std::max(1, int(std::ceil(3.5f * sigma)));
-    std::vector<float> smooth(std::size_t(2 * radius + 1)), derivative(smooth.size());
-    double smoothSum = 0, momentSum = 0;
-    for(int j = -radius; j <= radius; ++j) {
-      const double g = std::exp(-double(j * j) / (2.0 * double(sigma) * double(sigma)));
-      smoothSum += g;
-      momentSum += double(j * j) * g;
-    }
-    for(int j = -radius; j <= radius; ++j) {
-      const double g = std::exp(-double(j * j) / (2.0 * double(sigma) * double(sigma)));
-      smooth[std::size_t(j + radius)] = float(g / smoothSum);
-      // sum_j derivative[j] * I(x + j) is the slope of a ramp I(x) = x: 1.
-      derivative[std::size_t(j + radius)] = float(double(j) * g / momentSum);
-    }
-    // The image, mirrored beyond its edges, as float.
-    const IndexRange<2> extended = range.expand(radius);
-    Array<float, 2> padded(extended, uninitialised);
-    for(int r : extended[0]) {
-      const int sr = reflect(r, range[0].min(), range[0].max());
-      for(int c : extended[1])
-        padded[r][c] = float(image[sr][reflect(c, range[1].min(), range[1].max())]);
-    }
-    // Down the columns: smoothed, and differentiated.
-    const IndexRange<2> columnPass(range[0], extended[1]);
-    Array<float, 2> vSmooth(columnPass, uninitialised), vDerivative(columnPass, uninitialised);
-    for(int r : range[0])
-      for(int c : extended[1]) {
-        float s = 0, d = 0;
-        for(int j = -radius; j <= radius; ++j) {
-          const float v = padded[r + j][c];
-          s += smooth[std::size_t(j + radius)] * v;
-          d += derivative[std::size_t(j + radius)] * v;
-        }
-        vSmooth[r][c] = s;
-        vDerivative[r][c] = d;
-      }
-    // Along the rows.
-    for(int r : range[0])
-      for(int c : range[1]) {
-        float dRow = 0, dCol = 0;
-        for(int j = -radius; j <= radius; ++j) {
-          dRow += smooth[std::size_t(j + radius)] * vDerivative[r][c + j];
-          dCol += derivative[std::size_t(j + radius)] * vSmooth[r][c + j];
-        }
-        gradient.dRow[r][c] = dRow;
-        gradient.dCol[r][c] = dCol;
-      }
-    return gradient;
+    if constexpr(isColour<PixelT>)
+      return colourGradient(image, sigma);
+    else
+      return planeGradient(image, sigma, [](PixelT v) { return float(v); });
   }
 
   std::vector<EdgeChain> detectEdges(const ImageGradient &gradient, const EdgeDetectorParams &params)
@@ -458,6 +549,9 @@ namespace Ravl2
     const std::size_t count = std::size_t(std::floor((params.maxOffset - t0) / spacing + 1e-4f)) + 1;
     if(count < 3 || count > 100000)
       return found;
+    const bool unsignedChange = params.polarity == EdgePolarity::Unsigned;
+    if(gradient.channelRow.size() != gradient.channelCol.size())
+      throw std::invalid_argument("searchAlongNormal: the gradient has unequal numbers of channel rows and columns");
     // The gradient along the normal, and its magnitude, at each sample; NaN outside the image.
     std::vector<float> along(count), magnitude(count);
     const float nan = std::numeric_limits<float>::quiet_NaN();
@@ -471,6 +565,22 @@ namespace Ravl2
       if(sample(gr, gc, gradient.dRow, gradient.dCol, r, c)) {
         along[i] = gr * u[0] + gc * u[1];
         magnitude[i] = std::hypot(gr, gc);
+        if(unsignedChange) {
+          if(gradient.channelRow.empty()) {
+            along[i] = std::abs(along[i]);
+          } else {
+            // The colour change across the line: the channels' changes along it, as a root mean square.
+            float sum = 0;
+            for(std::size_t k = 0; k < gradient.channelRow.size(); ++k) {
+              float cr = 0, cc = 0;
+              if(!sample(cr, cc, gradient.channelRow[k], gradient.channelCol[k], r, c))
+                sum = nan;
+              const float a = cr * u[0] + cc * u[1];
+              sum += a * a;
+            }
+            along[i] = std::sqrt(sum / float(gradient.channelRow.size()));
+          }
+        }
       } else {
         along[i] = nan;
         magnitude[i] = nan;
@@ -506,8 +616,20 @@ namespace Ravl2
   template ImageGradient gaussianGradient(const Array<uint8_t, 2> &, float);
   template ImageGradient gaussianGradient(const Array<uint16_t, 2> &, float);
   template ImageGradient gaussianGradient(const Array<float, 2> &, float);
+  template ImageGradient gaussianGradient(const Array<PixelRGB8, 2> &, float);
+  template ImageGradient gaussianGradient(const Array<PixelBGR8, 2> &, float);
+  template ImageGradient gaussianGradient(const Array<PixelRGBA8, 2> &, float);
+  template ImageGradient gaussianGradient(const Array<PixelBGRA8, 2> &, float);
+  template ImageGradient gaussianGradient(const Array<PixelRGB16, 2> &, float);
+  template ImageGradient gaussianGradient(const Array<PixelRGB32F, 2> &, float);
   template std::vector<EdgeChain> detectEdges(const Array<uint8_t, 2> &, const EdgeDetectorParams &);
   template std::vector<EdgeChain> detectEdges(const Array<uint16_t, 2> &, const EdgeDetectorParams &);
   template std::vector<EdgeChain> detectEdges(const Array<float, 2> &, const EdgeDetectorParams &);
+  template std::vector<EdgeChain> detectEdges(const Array<PixelRGB8, 2> &, const EdgeDetectorParams &);
+  template std::vector<EdgeChain> detectEdges(const Array<PixelBGR8, 2> &, const EdgeDetectorParams &);
+  template std::vector<EdgeChain> detectEdges(const Array<PixelRGBA8, 2> &, const EdgeDetectorParams &);
+  template std::vector<EdgeChain> detectEdges(const Array<PixelBGRA8, 2> &, const EdgeDetectorParams &);
+  template std::vector<EdgeChain> detectEdges(const Array<PixelRGB16, 2> &, const EdgeDetectorParams &);
+  template std::vector<EdgeChain> detectEdges(const Array<PixelRGB32F, 2> &, const EdgeDetectorParams &);
 
 }// namespace Ravl2
