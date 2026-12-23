@@ -65,8 +65,8 @@ Left in the library, none blocking, roughly by use:
   and another; the report's `weakestPivot` when the kept system is factorised sparsely, and for eliminated
   blocks.
 - Measure `weakestPivot` on a nearly open fit (a second face seen at a grazing angle); none has turned up.
-- Checks to rerun on the current code: the Ceres comparison (last run before `Eliminate::Sparse`) and the build
-  with `RAVL2_WITH_CHOLMOD` (last at `972de0f`).
+- Checked at `70eacd4` (2026-12-23): the Ceres comparison, now kept as `examples/benchmarkCeres.cc` (no change in
+  the ratios), and the build and tests with `RAVL2_WITH_CHOLMOD`.
 
 ## 3. Volumes and model building
 

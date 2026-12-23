@@ -38,6 +38,14 @@ target_link_libraries(exCalibrate PRIVATE Ravl2LeastSquares Ravl2x3D fmt::fmt)
 add_executable(exMeshOffsets exMeshOffsets.cc)
 target_link_libraries(exMeshOffsets PRIVATE Ravl2LeastSquares CLI11::CLI11 fmt::fmt)
 
+# SparseLM against Ceres on the same problems, where Ceres is installed (not a dependency of the library).
+find_package(Ceres QUIET)
+if(Ceres_FOUND)
+  add_executable(benchmarkCeres benchmarkCeres.cc)
+  target_include_directories(benchmarkCeres PRIVATE ${PROJECT_SOURCE_DIR}/test)
+  target_link_libraries(benchmarkCeres PRIVATE Ravl2LeastSquares Ravl2x3D Ceres::ceres CLI11::CLI11 fmt::fmt)
+endif()
+
 add_executable(exRandomSearchOptimise exRandomSearchOptimise.cc)
 target_link_libraries (exRandomSearchOptimise PUBLIC Ravl2Optimise CLI11::CLI11)
 

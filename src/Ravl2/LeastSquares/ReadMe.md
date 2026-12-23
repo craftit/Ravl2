@@ -296,8 +296,8 @@ SolveReport report = problem.solve(options, [&](auto &acc) {
 ### Sparse factorisation and CHOLMOD
 
 Eigen's own sparse Cholesky is good for very empty systems (chains, grids) and poor for fuller ones: on a
-bundle adjustment of 600 poses, whose reduced system is 36% full, it takes 11 s an iteration against 0.6 s
-for a dense factorisation. So without CHOLMOD, systems that are at least 10% full and have up to 6,000 unknowns
+bundle adjustment of 600 poses, whose reduced system is 36% full, it takes 4.5 s an iteration against 0.76 s
+for a dense factorisation (2026-12-23). So without CHOLMOD, systems that are at least 10% full and have up to 6,000 unknowns
 are factorised densely.
 
 Building with `-DRAVL2_WITH_CHOLMOD=ON` (off by default) uses CHOLMOD's supernodal factorisation from SuiteSparse
@@ -310,15 +310,23 @@ for everything above the always-dense size. Two things to know before turning it
 
 ### Measured against Ceres
 
-The same synthetic problem (`test/SyntheticBundle.hh`), residual function and Huber kernel, one thread, on
-dragon (GCC 13, release; Ceres 2.2 from Ubuntu with SuiteSparse and OpenBLAS). Both reach the same cost and
-pose error.
+`examples/benchmarkCeres.cc` (built where Ceres is installed) solves the synthetic problem of
+`test/SyntheticBundle.hh` with both: the same residual and Jacobians, the same pose update (given to Ceres as a
+manifold), Huber(2) in sigmas, the same stopping tolerances, two poses held, one thread. Both reach the same cost,
+pose error and point errors (to every digit shown, except the largest, where neither has converged in 50
+iterations and Ceres's cost is 0.05% lower). Measured 2026-12-23 at `70eacd4` on dragon (GCC 13, release, one
+core; Ceres 2.2 from Ubuntu with SuiteSparse and OpenBLAS, `OPENBLAS_NUM_THREADS=1`); time per iteration, with
+the whole solve in brackets:
 
 | Problem | `SparseLM` | with CHOLMOD | Ceres dense Schur | Ceres sparse Schur |
 |---|---|---|---|---|
-| 15 poses, 300 points | 6.9 ms | same | 11.5 ms | 11.8 ms |
-| 50 poses, 1,500 points | 61 ms | same | 90 ms | 93 ms |
-| 600 poses, 20,000 points | 9.3 s | 5.4 s | 10.3 s | 4.6 s |
+| 15 poses, 300 points (25 iterations) | 0.73 ms (18 ms) | same (dense) | 0.98 ms (25 ms) | 1.02 ms (26 ms) |
+| 50 poses, 1,500 points (36; Ceres 34) | 6.1 ms (221 ms) | same (dense) | 7.8 ms (264 ms) | 7.6 ms (258 ms) |
+| 600 poses, 20,000 points (50) | 0.76 s (38 s) | 0.47 s (24 s) | 0.80 s (40 s) | 0.36 s (18 s) |
+
+So `SparseLM` is 20 to 30% faster per iteration than Ceres up to some hundreds of poses, where the reduced system
+is factorised densely, and with CHOLMOD within 30% of Ceres's sparse Schur at 600 poses (without it, about twice
+as slow). The ratios are those of the earlier measurement (before `Eliminate::Sparse`), with fewer iterations.
 
 ### Mesh offsets: `Eliminate::Sparse`
 
