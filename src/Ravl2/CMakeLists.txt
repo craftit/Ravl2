@@ -115,6 +115,7 @@ add_library(Ravl2Core
     ThreadedQueue.cc ThreadedQueue.hh
     Eigen.cc Eigen.hh
     SpatialHash.cc SpatialHash.hh
+    DistanceTransform.cc DistanceTransform.hh
     Catch2checks.hh
     Logging.cc Logging.hh
     EntryPnt.cc EntryPnt.hh

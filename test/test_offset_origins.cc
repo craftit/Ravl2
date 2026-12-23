@@ -24,6 +24,7 @@
 #include "Ravl2/Image/EdgeSobel.hh"
 #include "Ravl2/Image/ChartDetector.hh"
 #include "Ravl2/Image/Morphology.hh"
+#include "Ravl2/Image/DistanceTransform.hh"
 #include "Ravl2/Image/PPHT.hh"
 #include "Ravl2/Image/PatchCorrelation.hh"
 #include "Ravl2/Image/SummedAreaTable2.hh"
@@ -587,6 +588,32 @@ TEST_CASE("Morphology is the same on a view with an offset origin")
       }
     CHECK(same);
   }
+}
+
+TEST_CASE("Distance transforms are the same on a view with an offset origin")
+{
+  // A silhouette's box grown by a margin, as a clipped view of a larger mask: the result keeps its coordinates.
+  Array<uint8_t, 2> whole(IndexRange<2>({{-20, 60}, {-5, 90}}));
+  for(int r : whole.range(0))
+    for(int c : whole.range(1))
+      whole(r, c) = (r - 20) * (r - 20) + 2 * (c - 40) * (c - 40) < 200 ? 1 : 0;
+  Array<uint8_t, 2> view = whole;
+  REQUIRE(view.clipBy(IndexRange<2>({{-3, 45}, {11, 70}})));
+  const auto zero = atZero(view);
+  const auto field = signedDistance(view);
+  const auto fieldZero = signedDistance(zero);
+  const auto squared = squaredDistanceToSet(view);
+  const auto squaredZero = squaredDistanceToSet(zero);
+  REQUIRE(field.range() == view.range());
+  // A clipped view, without making an array of it, gives the same.
+  const auto fromView = signedDistance(clip(whole, view.range()));
+  bool same = true;
+  for(int r : view.range(0))
+    for(int c : view.range(1)) {
+      const Index<2> z(r - view.range(0).min(), c - view.range(1).min());
+      same = same && field(r, c) == fieldZero[z] && squared(r, c) == squaredZero[z] && fromView(r, c) == field(r, c);
+    }
+  CHECK(same);
 }
 
 }// namespace Ravl2

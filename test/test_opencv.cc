@@ -19,6 +19,7 @@
 #include "Ravl2/Geometry/ScaleTranslate.hh"
 #include "Ravl2/Image/BilinearInterpolation.hh"
 #include "Ravl2/Image/Morphology.hh"
+#include "Ravl2/Image/DistanceTransform.hh"
 #include "Ravl2/Image/Warp.hh"
 #include "Ravl2/Image/WarpScale.hh"
 #include <opencv2/calib3d.hpp>
@@ -398,6 +399,33 @@ namespace Ravl2
       INFO("shape " << k.shape << " size " << k.size << " op " << k.op << " iterations " << k.iterations);
       CHECK(differ == 0);
     }
+  }
+
+  TEST_CASE("Distance transforms match cv::distanceTransform's exact one")
+  {
+    Array<uint8_t, 2> mask(IndexRange<2>({{0, 120}, {0, 160}}));
+    for(int r : mask.range(0))
+      for(int c : mask.range(1))
+        mask[r][c] = ((r - 60) * (r - 60) + (c - 70) * (c - 70) < 1600 && (r * 31 + c * 17) % 23 != 0) ? 255 : 0;
+    // OpenCV measures to the nearest zero pixel: its distance to our set is that of the inverted mask.
+    cv::Mat outside;
+    cv::Mat inverted = toCvMat(mask) == 0;
+    cv::Mat toSet;
+    cv::distanceTransform(inverted, toSet, cv::DIST_L2, cv::DIST_MASK_PRECISE, CV_32F);
+    cv::distanceTransform(toCvMat(mask), outside, cv::DIST_L2, cv::DIST_MASK_PRECISE, CV_32F);
+    const auto ours = distanceToSet(mask);
+    const auto field = signedDistance(mask);
+    // EnkiVision's signed field from two OpenCV transforms: 0.5 - d inside, d - 0.5 outside.
+    float worst = 0;
+    float worstSigned = 0;
+    for(int r : mask.range(0))
+      for(int c : mask.range(1)) {
+        worst = std::max(worst, std::abs(ours[r][c] - toSet.at<float>(r, c)));
+        const float expected = mask[r][c] != 0 ? 0.5f - outside.at<float>(r, c) : toSet.at<float>(r, c) - 0.5f;
+        worstSigned = std::max(worstSigned, std::abs(field[r][c] - expected));
+      }
+    CHECK(worst < 1e-4f);
+    CHECK(worstSigned < 1e-4f);
   }
 
 }

@@ -75,64 +75,18 @@ namespace Ravl2
           fn(p * f.stride(a) + q * f.stride(b), count, stride);
     }
 
-    //! One dimensional squared distance transform of sampled function f (Felzenszwalb and Huttenlocher): out[q] =
-    //! min over p of (q - p)^2 + f[p]. Infinite samples are skipped; all infinite gives infinite.
-    void distance1d(const std::vector<double> &f, std::vector<double> &out, std::vector<size_t> &v, std::vector<double> &z)
-    {
-      const size_t n = f.size();
-      constexpr double inf = std::numeric_limits<double>::infinity();
-      v.resize(n);
-      z.resize(n + 1);
-      size_t k = 0;
-      bool any = false;
-      for(size_t q = 0; q < n; q++) {
-        if(!std::isfinite(f[q]))
-          continue;
-        if(!any) {
-          any = true;
-          k = 0;
-          v[0] = q;
-          z[0] = -inf;
-          z[1] = inf;
-          continue;
-        }
-        const double dq = double(q);
-        double s = 0;
-        while(true) {
-          const double dv = double(v[k]);
-          s = ((f[q] + dq * dq) - (f[v[k]] + dv * dv)) / (2.0 * dq - 2.0 * dv);
-          if(s > z[k] || k == 0)
-            break;
-          k--;
-        }
-        k++;
-        v[k] = q;
-        z[k] = s;
-        z[k + 1] = inf;
-      }
-      out.assign(n, inf);
-      if(!any)
-        return;
-      k = 0;
-      for(size_t q = 0; q < n; q++) {
-        while(z[k + 1] < double(q))
-          k++;
-        const double d = double(q) - double(v[k]);
-        out[q] = d * d + f[v[k]];
-      }
-    }
-
     //! Squared distance transform of a flat grid of 0 (in the set) and infinity, in place.
     void distanceTransform(Flat<double> &g)
     {
-      std::vector<double> line, out, z;
-      std::vector<size_t> v;
+      std::vector<double> line, out;
+      DistanceLineScratch scratch;
       for(unsigned axis = 0; axis < 3; axis++) {
         forEachLine(g, axis, [&](size_t first, size_t count, size_t stride) {
           line.resize(count);
           for(size_t q = 0; q < count; q++)
             line[q] = g.mData[first + q * stride];
-          distance1d(line, out, v, z);
+          out.resize(count);
+          squaredDistance1d(out, {}, line, scratch);
           for(size_t q = 0; q < count; q++)
             g.mData[first + q * stride] = out[q];
         });

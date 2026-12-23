@@ -25,6 +25,7 @@
 #include <cereal/cereal.hpp>
 #include "Ravl2/Array.hh"
 #include "Ravl2/Types.hh"
+#include "Ravl2/DistanceTransform.hh"
 #include "Ravl2/3D/PinholeCamera0.hh"
 
 namespace Ravl2
@@ -217,15 +218,7 @@ namespace Ravl2
     }
   }
 
-  //! How signedDistance() measures.
-  enum class SignedDistanceT {
-    //! To the surface of the occupied voxels' cubes, half a voxel beyond the outermost centres: a voxel just
-    //! outside is +0.5 voxel, one just inside -0.5. Consistent with a fused distance.
-    ToSurface,
-    //! Between voxel centres, as edt(~occupied) - edt(occupied) with scipy: +1 just outside, -1 just inside, so
-    //! half a voxel too far either side. The zero crossing is in the same place.
-    ToVoxelCentres
-  };
+  // SignedDistanceT, how signedDistance() measures, is in Ravl2/DistanceTransform.hh (shared with images).
 
   //! Squared distance, in voxels, from each voxel's centre to the nearest voxel that is set (non-zero); zero for
   //! set voxels, and infinite everywhere if none is set. Exact (Felzenszwalb and Huttenlocher), linear in size.

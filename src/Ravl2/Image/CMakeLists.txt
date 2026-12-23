@@ -8,6 +8,7 @@ add_library (Ravl2Image
         ChartDetector.hh ChartDetector.cc
         PPHT.hh PPHT.cc
         Morphology.hh Morphology.cc
+        DistanceTransform.hh DistanceTransform.cc
         BilinearInterpolation.cc BilinearInterpolation.hh
         Array2Sqr2Iter.hh
         Array2Sqr2Iter2.hh

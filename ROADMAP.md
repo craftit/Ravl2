@@ -94,6 +94,11 @@ Left in the library, none blocking, roughly by use:
   deviations; intrinsics and distortion from chart views were already in `LeastSquares/CameraIntrinsics.hh`. Left:
   comparing its corners with ChArUco's on real captures (EnkiVision's S20 chart frames, with Charles's OK);
   ChArUco's markers (not planned: `refineSquares()` can refine a board OpenCV has found).
+- Done (2026-12-23): distance transforms of images and masks (`Image/DistanceTransform.hh`), exact, unsigned and
+  signed, for EnkiVision's outline fields (it builds them from two `cv::distanceTransform` calls today). On one
+  core, a signed field of a 400 x 400 region takes about 1.7 ms (OpenCV's two exact transforms 1.5 ms), of a
+  1280 x 720 image 16 ms (OpenCV 11 ms). Not built: the index of the nearest set pixel, and seeds at sub-pixel edgel
+  positions (EnkiVision: no use yet).
 - A triangle-mesh rasteriser with a depth buffer (visibility, depth, texture) (new).
 - Mosaics from a moving camera (port: `Image/Processing/Tracking/MosaicBuilder`), if EnkiVision's table-top or
   flat-object enrolment needs it.

@@ -550,6 +550,12 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Distance transforms of images and masks (`Image/DistanceTransform.hh`): exact Euclidean squared, plain and signed
+  distances (negative inside, zero on the edge between pixels by default, as `signedDistance` of voxel grids), over
+  the image's own range (a clipped view keeps its coordinates), with a predicate or a mask, and into a given array
+  with a reusable workspace. They match `cv::distanceTransform`'s exact transform. `SignedDistanceT` and the
+  one-dimensional transform moved to `Ravl2/DistanceTransform.hh`, shared with voxel grids (`VoxelGrid.hh`
+  includes it, so code using them is unchanged).
 - `examples/benchmarkCeres`: `SparseLM` against Ceres on the same synthetic bundle adjustments (built where Ceres
   is installed); its results are in `LeastSquares/ReadMe.md`.
 - Edges in colour images: `gaussianGradient` and `detectEdges` take RGB and BGR images (8-bit with or without
