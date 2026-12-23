@@ -58,8 +58,8 @@ TEST_CASE("Distance transforms are exact, against looking at every pixel")
       const double expectCentres = inside ? -toOther : std::sqrt(toSet);
       // Squared distances are whole numbers, exact in float; the others to float's precision.
       auto near = [](double value, double expected) { return std::abs(value - expected) <= 1e-6 * std::max(1.0, std::abs(expected)); };
-      if(double(squared[r][c]) != toSet || !near(plain[r][c], std::sqrt(toSet)) || !near(toSurface[r][c], expectSurface)
-         || !near(toCentres[r][c], expectCentres)) {
+      if(double(squared[r][c]) != toSet || !near(double(plain[r][c]), std::sqrt(toSet)) || !near(double(toSurface[r][c]), expectSurface)
+         || !near(double(toCentres[r][c]), expectCentres)) {
         UNSCOPED_INFO("at " << r << "," << c << " squared " << squared[r][c] << " expected " << toSet << " signed " << toSurface[r][c]
                             << " expected " << expectSurface);
         allExact = false;
