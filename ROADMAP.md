@@ -102,9 +102,12 @@ Left in the library, none blocking, roughly by use:
 - Done (2026-12-23): undistorting whole images (`Image/Remap.hh`, a rewrite of RAVL's `RemoveDistortion`), for
   EnkiVision's live `Undistorter` (`cv::initUndistortRectifyMap` and `cv::remap` today). The map equals OpenCV's
   float map; nearest sampling of depth equals OpenCV's at every pixel; bilinear differs by at most one grey level
-  (OpenCV rounds positions to 1/32 pixel, we to 1/2048). On one core, 1280 x 720 RGB takes about 5.4 ms (OpenCV
-  2.5 to 3.0), 16-bit depth 1.2 ms (0.6 to 0.7); 1920 x 1080 RGB 12.5 ms (7.2). Left: SIMD, if live use needs
-  OpenCV's speed; threads; rotation and new intrinsics (stereo rectification), not wanted yet.
+  (OpenCV rounds positions to 1/32 pixel, we to 1/2048). Block-wise loops that vectorise (AVX2 chosen at run time on
+  x86-64), in integers, so the same bytes on every instruction set. On one core (dragon, loaded, so rough), against
+  cv::remap with fixed-point maps: 1280 x 720 RGB 2.6 to 3.1 ms (OpenCV 2.5 to 3.3), grey 1.7 to 1.9 (1.6 to 1.8),
+  16-bit depth 0.65 to 0.7 (0.6); 1920 x 1080 RGB 6.4 to 8.0 (6.2 to 8.3), depth 1.6 to 1.75 (1.35 to 1.4). Without
+  AVX2 (SSE2 only), RGB takes 1.3 to 1.8 times OpenCV. Left: checking speed on ARM (the plain code, vectorised by the
+  compiler); threads; rotation and new intrinsics (stereo rectification), not wanted yet.
 - A triangle-mesh rasteriser with a depth buffer (visibility, depth, texture) (new).
 - Mosaics from a moving camera (port: `Image/Processing/Tracking/MosaicBuilder`), if EnkiVision's table-top or
   flat-object enrolment needs it.

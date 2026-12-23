@@ -1,5 +1,7 @@
 
 #include <algorithm>
+#include <cstring>
+#include <functional>
 #include <cmath>
 #include <limits>
 #include <catch2/catch_test_macros.hpp>
@@ -113,4 +115,75 @@ TEST_CASE("Undistorting with a camera without distortion maps each pixel to itse
     for(int c : frame[1])
       worst = std::max({worst, std::abs(map[r][c][0] - float(r)), std::abs(map[r][c][1] - float(c))});
   CHECK(worst < 1e-4f);
+}
+
+namespace
+{
+  //! Remap a clipped view with an offset origin through points inside, at and over its edges, far off and NaN,
+  //! and compare with the plain blend and nearest pixel worked out here, pixel by pixel.
+  template <typename PixelT>
+  bool remapMatchesPlain(const std::function<PixelT(int, int)> &value, const PixelT &outside)
+  {
+    Array<PixelT, 2> whole(IndexRange<2>({{-20, 40}, {-30, 50}}));
+    for(int r : whole.range(0))
+      for(int c : whole.range(1))
+        whole[r][c] = value(r, c);
+    const auto source = clip(whole, IndexRange<2>({{-7, 22}, {-11, 26}}));// rows not contiguous
+    const IndexRange<2> &from = source.range();
+    // 150 wide: whole blocks of the fast paths (64 and 128 pixels) and a part block; the origin away from zero.
+    const IndexRange<2> outRange({{-5, 30}, {3, 152}});
+    RemapMap map(outRange);
+    uint32_t seed = 12345;
+    const auto random = [&seed] {
+      seed = seed * 1664525u + 1013904223u;
+      return float(seed >> 8) / float(1u << 24);
+    };
+    for(int r : outRange[0])
+      for(int c : outRange[1]) {
+        // Mostly from just outside to just inside the source's edges, with whole and half pixels.
+        Point<float, 2> p = toPoint<float>(-9.0f + 34.0f * random(), -13.0f + 42.0f * random());
+        if(random() < 0.1f)
+          p = toPoint<float>(std::round(p[0] * 2) / 2, std::round(p[1] * 2) / 2);
+        if(r == outRange[0].min() && c < outRange[1].min() + 4)
+          p = toPoint<float>(c < outRange[1].min() + 2 ? std::numeric_limits<float>::quiet_NaN() : 1e9f, c % 2 == 0 ? 3.0f : -1e9f);
+        map[r][c] = p;
+      }
+    const RemapTable table(map);
+    const auto pixel = [&](int64_t rr, int64_t cc) -> PixelT {
+      return from.contains(Index<2>(int(std::clamp<int64_t>(rr, -1000, 1000)), int(std::clamp<int64_t>(cc, -1000, 1000)))) ? source[Index<2>(int(rr), int(cc))] : outside;
+    };
+    bool same = true;
+    for(const auto sampling : {RemapSampling::Bilinear, RemapSampling::Nearest}) {
+      if(sampling == RemapSampling::Bilinear && !std::is_same_v<detail::RemapChannelT<PixelT>, uint8_t>)
+        continue;
+      const auto out = remap(source, table, sampling, outside);
+      for(int r : outRange[0])
+        for(int c : outRange[1]) {
+          const RemapTable::Entry e = table.entries()[r][c];
+          PixelT expect = outside;
+          if(e.row != RemapTable::noPoint) {
+            if(sampling == RemapSampling::Nearest)
+              expect = pixel(int64_t(std::floor(double(map[r][c][0]) + 0.5)), int64_t(std::floor(double(map[r][c][1]) + 0.5)));
+            else if(e.row >= from[0].min() - 1 && e.row <= from[0].max() && e.col >= from[1].min() - 1 && e.col <= from[1].max())
+              expect = detail::remapBlend(pixel(e.row, e.col), pixel(e.row, int64_t(e.col) + 1), pixel(int64_t(e.row) + 1, e.col),
+                                          pixel(int64_t(e.row) + 1, int64_t(e.col) + 1), e.rowFraction, e.colFraction);
+          }
+          same = same && std::memcmp(&out[r][c], &expect, sizeof(PixelT)) == 0;
+        }
+    }
+    return same;
+  }
+}// namespace
+
+TEST_CASE("Remap's fast paths give what the plain blend and nearest pixel give, for each pixel size")
+{
+  CHECK(remapMatchesPlain<uint8_t>([](int r, int c) { return uint8_t(r * 37 + c * 11); }, uint8_t(7)));
+  CHECK(remapMatchesPlain<PixelYA8>([](int r, int c) { return PixelYA8(uint8_t(r * 37 + c), uint8_t(c * 13)); }, PixelYA8(1, 2)));
+  CHECK(remapMatchesPlain<PixelRGB8>([](int r, int c) { return PixelRGB8(uint8_t(r * 37), uint8_t(c * 29 + r), uint8_t(r * c)); }, PixelRGB8(1, 2, 3)));
+  CHECK(remapMatchesPlain<PixelRGBA8>([](int r, int c) { return PixelRGBA8(uint8_t(r * 37), uint8_t(c * 29), uint8_t(r * c), uint8_t(r + c)); },
+                                      PixelRGBA8(1, 2, 3, 4)));
+  CHECK(remapMatchesPlain<uint16_t>([](int r, int c) { return uint16_t(800 + r * 370 + c * 11); }, uint16_t(0)));
+  CHECK(remapMatchesPlain<PixelRGB16>([](int r, int c) { return PixelRGB16(uint16_t(r * 370), uint16_t(c * 290), uint16_t(r * c)); }, PixelRGB16(1, 2, 3)));
+  CHECK(remapMatchesPlain<float>([](int r, int c) { return 0.5f * float(r) - 0.25f * float(c); }, -1.0f));
+  CHECK(remapMatchesPlain<double>([](int r, int c) { return double(r) * 1e-3 + double(c); }, 2.0));
 }

@@ -15,6 +15,11 @@
 //! the fractions in 1/2048 of a pixel (truncated, so a sample is at most 1/2048 pixel up or left of the map's
 //! point; OpenCV's fixed-point maps use 1/32). remap() with a RemapMap makes the table each call; for live
 //! video make it once, and remap each frame into the same output array: nothing is then allocated.
+//!
+//! Speed: images of 1 to 4 one-byte channels (bilinear) and pixels of 1, 2, 3, 4 or 8 bytes (nearest) go through
+//! loops that work a block of pixels at a time, which compilers vectorise (on x86-64, AVX2 is chosen at run time
+//! where the CPU has it). They use integer arithmetic only, so every build and instruction set gives the same
+//! bytes. On one core they take about as long as cv::remap with OpenCV's fixed-point maps.
 //! @code
 //! const RemapTable undistort(undistortMap(camera, frame.range()));// camera: PinholeCamera4 (k1 k2 p1 p2 k3)
 //! Array<PixelRGB8, 2> colour;
@@ -149,6 +154,45 @@ namespace Ravl2
       }
       return result;
     }
+    //! Whether a pixel is 1 to 4 one-byte channels with nothing else (laid out as the bytes themselves, as Ravl2's
+    //! pixels, which aren't trivially copyable only because Eigen declares their copies): these go through
+    //! remapRowBilinearBytes().
+    template <typename PixelT>
+    constexpr bool remapBytePixel()
+    {
+      using ChannelT = RemapChannelT<PixelT>;
+      constexpr size_t channels = remapChannels<PixelT>();
+      return std::is_integral_v<ChannelT> && sizeof(ChannelT) == 1 && channels >= 1 && channels <= 4 && sizeof(PixelT) == channels
+        && std::is_standard_layout_v<PixelT>;
+    }
+
+    //! A source image of one-byte channels, by address.
+    struct RemapBytes {
+      const uint8_t *base = nullptr;//!< The pixel at (rowMin, colMin)
+      std::ptrdiff_t rowStride = 0; //!< Bytes from one row to the next
+      int rowMin = 0;
+      int rowMax = 0;
+      int colMin = 0;
+      int colMax = 0;
+      int channels = 1;//!< Channels of one byte each (bilinear); bytes per pixel (nearest)
+    };
+
+    //! One output row of bilinear samples of one-byte channels: the same values as remapBlend(), computed a block of
+    //! pixels at a time so the arithmetic vectorises (with AVX2 where the CPU has it). Integer arithmetic, so the
+    //! same bytes on every instruction set.
+    void remapRowBilinearBytes(uint8_t *out, const RemapTable::Entry *entries, size_t width, const RemapBytes &source, const uint8_t *outside);
+
+    //! Whether nearest sampling can copy a pixel as its bytes: 1, 2, 3, 4 or 8 of them, laid out as the bytes themselves.
+    template <typename PixelT>
+    constexpr bool remapNearestBytes()
+    {
+      constexpr size_t n = sizeof(PixelT);
+      return (n == 1 || n == 2 || n == 3 || n == 4 || n == 8) && std::is_standard_layout_v<PixelT> && !std::is_polymorphic_v<PixelT>;
+    }
+
+    //! One output row of nearest samples, copying source.channels bytes per pixel (1, 2, 3, 4 or 8): the same as the
+    //! generic loop, with the positions worked out a block at a time so they vectorise.
+    void remapRowNearestBytes(uint8_t *out, const RemapTable::Entry *entries, size_t width, const RemapBytes &source, const uint8_t *outside);
   }// namespace detail
 
   //! @brief Resample an image through a prepared map: out[i] is the source sampled at the table's point i.
@@ -187,6 +231,27 @@ namespace Ravl2
     };
     // In 64 bits, so noPoint and its neighbours can't overflow.
     const auto inside = [&](int64_t r, int64_t c) { return r >= rowMin && r <= rowMax && c >= colMin && c <= colMax; };
+    if constexpr(detail::remapNearestBytes<PixelT>()) {
+      // Byte offsets within 32 bits, for the block-wise positions.
+      if(sampling == RemapSampling::Nearest && int64_t(from[0].size()) * rowStride * int64_t(sizeof(PixelT)) < int64_t(1) << 31) {
+        const detail::RemapBytes bytes {reinterpret_cast<const uint8_t *>(base), rowStride * std::ptrdiff_t(sizeof(PixelT)), rowMin, rowMax, colMin, colMax,
+                                        int(sizeof(PixelT))};
+        for(int r : range[0])
+          detail::remapRowNearestBytes(reinterpret_cast<uint8_t *>(&out[r][range[1].min()]), &table.entries()[r][range[1].min()], width, bytes,
+                                       reinterpret_cast<const uint8_t *>(&outside));
+        return;
+      }
+    }
+    if constexpr(detail::remapBytePixel<PixelT>()) {
+      if(sampling == RemapSampling::Bilinear) {
+        const detail::RemapBytes bytes {reinterpret_cast<const uint8_t *>(base), rowStride * std::ptrdiff_t(sizeof(PixelT)), rowMin, rowMax, colMin, colMax,
+                                        int(detail::remapChannels<PixelT>())};
+        for(int r : range[0])
+          detail::remapRowBilinearBytes(reinterpret_cast<uint8_t *>(&out[r][range[1].min()]), &table.entries()[r][range[1].min()], width, bytes,
+                                        reinterpret_cast<const uint8_t *>(&outside));
+        return;
+      }
+    }
     for(int r : range[0]) {
       const RemapTable::Entry *entries = &table.entries()[r][range[1].min()];
       PixelT *row = &out[r][range[1].min()];
