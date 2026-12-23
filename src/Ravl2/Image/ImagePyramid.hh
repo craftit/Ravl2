@@ -248,7 +248,7 @@ namespace Ravl2
         break;
       }
       const IndexRange<2> fullRange = sampleRange.expand(int(pad));
-      Array<PixelT, 2> newImage(fullRange);
+      Array<PixelT, 2> newImage(fullRange, uninitialised);
       const Vector<float,2> invScale = levelScale.scaleVector().cwiseInverse();
       auto sampleImg = clipUnsafe(newImage,sampleRange);
       assert(sampleImg.range().area() > 0);

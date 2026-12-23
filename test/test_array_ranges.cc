@@ -181,4 +181,24 @@ namespace Ravl2
       CHECK(bytes[n - 1] == 0xff);
     }
   }
+
+  TEST_CASE("Arrays made uninitialised have their range and hold what is written")
+  {
+    Array<float, 2> image(IndexRange<2>({{-3, 4}, {10, 21}}), uninitialised);
+    REQUIRE(image.range() == IndexRange<2>({{-3, 4}, {10, 21}}));
+    for(int r : image.range(0))
+      for(int c : image.range(1))
+        image[r][c] = float(r * 100 + c);
+    CHECK(image[-3][10] == -290.0f);
+    CHECK(image[4][21] == 421.0f);
+    CHECK(&image[0][11] - &image[0][10] == 1);
+    Array<int, 1> row(IndexRange<1>(-5, 5), uninitialised);
+    REQUIRE(row.range() == IndexRange<1>(-5, 5));
+    for(int i : row.range())
+      row[i] = i;
+    CHECK(row[-5] == -5);
+    CHECK(row[5] == 5);
+    const Array<float, 2> none(IndexRange<2>({{0, -1}, {0, -1}}), uninitialised);
+    CHECK(none.range().empty());
+  }
 }// namespace Ravl2

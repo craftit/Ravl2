@@ -91,7 +91,7 @@ namespace Ravl2
   public:
     VoxelVolume() = default;
 
-    //! A grid over range, values uninitialised.
+    //! A grid over range, values zero.
     VoxelVolume(const VoxelFrame &frame, const IndexRange<3> &range)
         : mFrame(frame),
           mVoxels(range)

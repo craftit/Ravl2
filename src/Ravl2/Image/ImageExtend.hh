@@ -47,7 +47,7 @@ namespace Ravl2
         }
       }
       // Yes we can resize in place.
-      image = Array<InT, N>(range);
+      image = Array<InT, N>(range, uninitialised);
       return true;
     }
   }

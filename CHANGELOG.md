@@ -547,6 +547,9 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `Array(range, uninitialised)` (1-D and N-D): a new array whose numbers are left uninitialised, for code that
+  writes every element; saves the pass that zeroes it. Used by morphology, convolution, Gaussian blur and gradients,
+  Sobel, the structure tensor, `warpScale`, image pyramids, `extendImage*` and planar YCbCr to RGB.
 - Morphology (`Image/Morphology.hh`): `dilate`, `erode`, `open` and `close` of images and masks (uint8, uint16,
   int16, int32, float, double) by any flat structuring element: `StructuringElement::rectangle`, `ellipse` and
   `cross` with OpenCV's shapes and anchors (so results match `cv::morphologyEx`), `disc`, or `fromMask`. Pixels

@@ -101,6 +101,8 @@ The Array<T,N> type is fundamental to RAVL2:
   Index with absolute coordinates (`for(int r : img.range(0))`, `&img[r][img.range(1).min()]`), never from 0, and
   treat an empty range as nothing to do. `test/test_offset_origins.cc` checks this; add a case for new image code.
 - Eigen vectors (`Point`, `Vector`) aren't zeroed by `{}`: use `::Zero()`.
+- `Array(range)` zeroes its elements (pixels too); `Array(range, uninitialised)` doesn't, for code that writes every
+  element before reading any.
 - Allocate array buffers with `detail::makeArrayBuffer<T>(n)` (`Array1.hh`), not `std::make_shared<T[]>`: Apple's
   libc++ under-allocates the latter, and the helper pads it.
 

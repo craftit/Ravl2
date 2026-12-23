@@ -27,7 +27,7 @@ namespace Ravl2
   {
     IndexRange<3> outRange(img.range().shrink(1), 2);
     if(outRange != out.range())
-      out = Array<DataOutT, 3>(outRange);
+      out = Array<DataOutT, 3>(outRange, uninitialised);
     for(int r : outRange[0]) {
       for(int c : outRange[1]) {
         out[r][c][0] = DataOutT(img[r + 1][c - 1] + img[r + 1][c] * 2 + img[r + 1][c + 1] - img[r - 1][c - 1] - img[r - 1][c] * 2 - img[r - 1][c + 1]);
@@ -42,9 +42,9 @@ namespace Ravl2
   {
     IndexRange<2> outRange = img.range().shrink(1);
     if(outRange != outRow.range())
-      outRow = Array<DataOutT, 2>(outRange);
+      outRow = Array<DataOutT, 2>(outRange, uninitialised);
     if(outRange != outCol.range())
-      outCol = Array<DataOutT, 2>(outRange);
+      outCol = Array<DataOutT, 2>(outRange, uninitialised);
     for(int r : outRange[0]) {
       for(int c : outRange[1]) {
         outRow[r][c] = DataOutT(img[r + 1][c - 1] + img[r + 1][c] * 2 + img[r + 1][c + 1] - img[r - 1][c - 1] - img[r - 1][c] * 2 - img[r - 1][c + 1]);

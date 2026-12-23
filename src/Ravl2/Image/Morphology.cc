@@ -260,7 +260,7 @@ namespace Ravl2
       if(element.empty())
         throw std::invalid_argument("Morphology: the structuring element is empty");
       const IndexRange<2> range = image.range();
-      Array<PixelT, 2> out(range);
+      Array<PixelT, 2> out(range, uninitialised);
       if(range.empty())
         return out;
       const PixelT identity = OpT::identity();

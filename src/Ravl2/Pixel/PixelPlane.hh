@@ -1300,7 +1300,9 @@ namespace Ravl2
       constexpr auto m = ycbcrToRgbMatrix<family>();
       static constexpr float outMax = std::is_integral_v<OutT> ? float(std::numeric_limits<OutT>::max()) : 1.0f;
       const auto range = planarImage.range();
-      Array<PackedPixelT, 2> result(range);
+      // Every channel is set below (red, green, blue, and alpha if there is one), so the new array isn't zeroed first.
+      static_assert(PackedPixelT::channel_count == 3 + (PackedPixelT::template hasChannel<ImageChannel::Alpha>() ? 1 : 0));
+      Array<PackedPixelT, 2> result(range, uninitialised);
       if(range.empty())
         return result;
       const auto &lumaPlane = planarImage.template plane<0>().data();

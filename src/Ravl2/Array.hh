@@ -776,6 +776,16 @@ namespace Ravl2
       this->m_data = &(m_buffer.get()[this->compute_origin_offset(range)]);
     }
 
+    //! Create an array of the given range, its elements uninitialised (see Uninitialised): write every one before
+    //! reading it.
+    constexpr Array(const IndexRange<N> &range, Uninitialised)
+        : ArrayView<DataT, N>(range),
+          m_buffer(detail::makeArrayBufferForOverwrite<DataT>(size_t(range.elements())))
+    {
+      this->make_strides(this->m_range);
+      this->m_data = &(m_buffer.get()[this->compute_origin_offset(range)]);
+    }
+
     //! Create an array of the given range.
     explicit constexpr Array(const IndexRange<N> &range, const DataT &initialData)
         : ArrayView<DataT, N>(range),

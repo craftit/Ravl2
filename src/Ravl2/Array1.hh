@@ -47,6 +47,18 @@ namespace Ravl2
       return std::make_shared<DataT[]>(arrayBufferElements<DataT>(n));
     }
 
+    //! As makeArrayBuffer(n), but numbers and other trivial types are left uninitialised (default-initialised, as
+    //! std::make_shared_for_overwrite); types with a constructor still run it.
+    template <typename DataT>
+    [[nodiscard]] std::shared_ptr<DataT[]> makeArrayBufferForOverwrite(std::size_t n)
+    {
+#if defined(__cpp_lib_smart_ptr_for_overwrite) && __cpp_lib_smart_ptr_for_overwrite >= 202002L
+      return std::make_shared_for_overwrite<DataT[]>(arrayBufferElements<DataT>(n));
+#else
+      return std::make_shared<DataT[]>(arrayBufferElements<DataT>(n));
+#endif
+    }
+
     //! As makeArrayBuffer(n), with every element (padding included) a copy of 'value'.
     template <typename DataT>
     [[nodiscard]] std::shared_ptr<DataT[]> makeArrayBuffer(std::size_t n, const DataT &value)
@@ -54,6 +66,16 @@ namespace Ravl2
       return std::make_shared<DataT[]>(arrayBufferElements<DataT>(n), value);
     }
   }// namespace detail
+
+  //! Tag for an array whose elements are left uninitialised, for code that writes every element before reading
+  //! any: `Array<float, 2> out(range, uninitialised);`. Numbers (and other trivial types) then hold whatever the
+  //! memory held, saving the pass that zeroes a new array; types with a default constructor still run it.
+  struct Uninitialised {
+    explicit Uninitialised() = default;
+  };
+
+  //! See Uninitialised.
+  inline constexpr Uninitialised uninitialised {};
 
   template <typename DataT, unsigned N>
   class Array;
@@ -665,6 +687,15 @@ namespace Ravl2
     explicit constexpr Array(const IndexRange<1> &range)
         : ArrayView<DataT, 1>(range),
           m_buffer(detail::makeArrayBuffer<DataT>(std::size_t(range.elements())))
+    {
+      this->m_data = &m_buffer.get()[-range.min()];
+    }
+
+    //! Create an array of the given size, its elements uninitialised (see Uninitialised): write every one before
+    //! reading it.
+    constexpr Array(const IndexRange<1> &range, Uninitialised)
+        : ArrayView<DataT, 1>(range),
+          m_buffer(detail::makeArrayBufferForOverwrite<DataT>(std::size_t(range.elements())))
     {
       this->m_data = &m_buffer.get()[-range.min()];
     }

@@ -171,7 +171,7 @@ namespace Ravl2::Video
     AudioChunk<ToT> convertAudioChunk(AudioChunk<FromT> in)
     {
       const auto &src = in.data();
-      Array<ToT, 2> out(src.range());
+      Array<ToT, 2> out(src.range(), uninitialised);
       for (int s : src.range(0))
         for (int c : src.range(1)) {
           const float v = sampleToFloat(src(s, c));

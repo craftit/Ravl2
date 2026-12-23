@@ -75,7 +75,7 @@ namespace Ravl2
     IndexRange<2> outRange(img.range(0), img.range(1).shrink(radius));
     assert(!outRange.empty());
     if(outRange != out.range())
-      out = Array<OutT, 2>(outRange);
+      out = Array<OutT, 2>(outRange, uninitialised);
     using AccT = decltype(KernelT() * InT());
     for(int r : outRange[0]) {
       const InT *rowPtr = &(img[r][outRange[1].min()]);
@@ -103,7 +103,7 @@ namespace Ravl2
     IndexRange<2> outRange(img.range(0).shrink(radius), img.range(1));
     assert(!outRange.empty());
     if(outRange != out.range())
-      out = Array<OutT, 2>(outRange);
+      out = Array<OutT, 2>(outRange, uninitialised);
     using AccT = decltype(KernelT() * InT());
     std::vector<const InT *> rowPtrs(kernel.size());
     for(int r : outRange[0]) {

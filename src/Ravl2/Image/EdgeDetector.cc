@@ -120,10 +120,13 @@ namespace Ravl2
     ImageGradient gradient;
     gradient.sigma = sigma;
     const IndexRange<2> range = image.range();
-    gradient.dRow = Array<float, 2>(range);
-    gradient.dCol = Array<float, 2>(range);
-    if(range.empty() || !(sigma > 0))
+    if(range.empty() || !(sigma > 0)) {
+      gradient.dRow = Array<float, 2>(range);
+      gradient.dCol = Array<float, 2>(range);
       return gradient;
+    }
+    gradient.dRow = Array<float, 2>(range, uninitialised);
+    gradient.dCol = Array<float, 2>(range, uninitialised);
     const int radius = std::max(1, int(std::ceil(3.5f * sigma)));
     std::vector<float> smooth(std::size_t(2 * radius + 1)), derivative(smooth.size());
     double smoothSum = 0, momentSum = 0;
@@ -140,7 +143,7 @@ namespace Ravl2
     }
     // The image, mirrored beyond its edges, as float.
     const IndexRange<2> extended = range.expand(radius);
-    Array<float, 2> padded(extended);
+    Array<float, 2> padded(extended, uninitialised);
     for(int r : extended[0]) {
       const int sr = reflect(r, range[0].min(), range[0].max());
       for(int c : extended[1])
@@ -148,7 +151,7 @@ namespace Ravl2
     }
     // Down the columns: smoothed, and differentiated.
     const IndexRange<2> columnPass(range[0], extended[1]);
-    Array<float, 2> vSmooth(columnPass), vDerivative(columnPass);
+    Array<float, 2> vSmooth(columnPass, uninitialised), vDerivative(columnPass, uninitialised);
     for(int r : range[0])
       for(int c : extended[1]) {
         float s = 0, d = 0;
@@ -184,16 +187,16 @@ namespace Ravl2
     const auto &dRow = gradient.dRow;
     const auto &dCol = gradient.dCol;
 
-    Array<float, 2> mag(range);
+    Array<float, 2> mag(range, uninitialised);
     for(int r : range[0])
       for(int c : range[1])
         mag[r][c] = std::hypot(dRow[r][c], dCol[r][c]);
 
     // --- 1. Maxima across the edge, compared along the row or column nearest the gradient (Devernay), with the
     // sub-pixel step along it. A tie goes to the pixel before, so a ridge two pixels wide gives one edge. ---
-    Array<uint8_t, 2> state(range);
-    Array<float, 2> step(range);// sub-pixel shift along the axis compared
-    Array<uint8_t, 2> alongCols(range);
+    Array<uint8_t, 2> state(range, uninitialised);
+    Array<float, 2> step(range, uninitialised);// sub-pixel shift along the axis compared
+    Array<uint8_t, 2> alongCols(range, uninitialised);
     fill(state, kProc);
     fill(step, 0.0f);
     fill(alongCols, uint8_t(0));

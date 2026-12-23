@@ -220,39 +220,3 @@ namespace Ravl2
   }
 
 }// namespace Ravl2
-
-#include <chrono>
-namespace Ravl2
-{
-  TEST_CASE("probe morph speed", "[.probe]")
-  {
-    std::mt19937 rng(1);
-    Array<uint8_t, 2> mask({1080, 1920});
-    Array<float, 2> grey({1080, 1920});
-    for(int r : mask.range(0))
-      for(int c : mask.range(1)) {
-        mask[r][c] = (rng() % 7 == 0) ? 255 : 0;
-        grey[r][c] = float(rng() % 1000);
-      }
-    struct Case {
-      const char *name;
-      StructuringElement e;
-    };
-    for(const Case &cs : {Case {"cross3", StructuringElement::ellipse(3, 3)}, Case {"rect3", StructuringElement::rectangle(3, 3)}, Case {"rect5", StructuringElement::rectangle(5, 5)}, Case {"ellipse9", StructuringElement::ellipse(9, 9)}, Case {"ellipse5", StructuringElement::ellipse(5, 5)}, Case {"rect15", StructuringElement::rectangle(15, 15)},
-                          Case {"ellipse15", StructuringElement::ellipse(15, 15)}, Case {"ellipse81", StructuringElement::ellipse(81, 81)}}) {
-      double best = 1e9, bestF = 1e9;
-      for(int k = 0; k < 20; ++k) {
-        auto t0 = std::chrono::steady_clock::now();
-        auto out = dilate(mask, cs.e);
-        auto t1 = std::chrono::steady_clock::now();
-        auto outF = dilate(grey, cs.e);
-        auto t2 = std::chrono::steady_clock::now();
-        best = std::min(best, std::chrono::duration<double, std::milli>(t1 - t0).count());
-        bestF = std::min(bestF, std::chrono::duration<double, std::milli>(t2 - t1).count());
-        (void)out;
-        (void)outF;
-      }
-      WARN("MSPEED " << cs.name << " uint8 " << best << " ms float " << bestF << " ms");
-    }
-  }
-}// namespace Ravl2

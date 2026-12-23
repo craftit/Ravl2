@@ -158,7 +158,7 @@ namespace Ravl2
 	if(!result.range().empty()) {
 	  SPDLOG_WARN("Resulting incompatible image size: {} vs {}", result.range(), rng);
 	}
-        result = Array<OutT, 2>(rng);
+        result = Array<OutT, 2>(rng, uninitialised);
       }
     }
 
@@ -265,7 +265,7 @@ namespace Ravl2
     };
     const IndexRange<2> rng(outputRange(imgFrame[0], scale[0]), outputRange(imgFrame[1], scale[1]));
     if(result.range().empty()) {
-      result = Array<OutT, 2>(rng);
+      result = Array<OutT, 2>(rng, uninitialised);
     } else if(!rng.contains(result.range())) {
       throw std::out_of_range("warpScaleBilinear: result range samples outside the image");
     }

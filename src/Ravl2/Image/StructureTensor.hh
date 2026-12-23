@@ -39,9 +39,9 @@ namespace Ravl2
     gaussianBlur(ws.smoothed, img, sigmaD, ws.extended, ws.tmp);
     const IndexRange<2> gradRange = img.range().shrink(1);
     if(ws.gradR.range() != gradRange)
-      ws.gradR = Array<RealT, 2>(gradRange);
+      ws.gradR = Array<RealT, 2>(gradRange, uninitialised);
     if(ws.gradC.range() != gradRange)
-      ws.gradC = Array<RealT, 2>(gradRange);
+      ws.gradC = Array<RealT, 2>(gradRange, uninitialised);
     const RealT half = RealT(0.5) * sigmaD;// Central difference + scale normalisation.
     for(int r : gradRange[0]) {
       for(int c : gradRange[1]) {
@@ -52,11 +52,11 @@ namespace Ravl2
     // Reuse the gradient buffers as product sources one at a time so the
     // integration blur can run in place of a fresh allocation per output.
     if(outRR.range() != gradRange)
-      outRR = Array<RealT, 2>(gradRange);
+      outRR = Array<RealT, 2>(gradRange, uninitialised);
     if(outRC.range() != gradRange)
-      outRC = Array<RealT, 2>(gradRange);
+      outRC = Array<RealT, 2>(gradRange, uninitialised);
     if(outCC.range() != gradRange)
-      outCC = Array<RealT, 2>(gradRange);
+      outCC = Array<RealT, 2>(gradRange, uninitialised);
     for(int r : gradRange[0]) {
       for(int c : gradRange[1]) {
         const RealT gr = ws.gradR[r][c];
@@ -89,7 +89,7 @@ namespace Ravl2
   {
     assert(rr.range() == rc.range() && rr.range() == cc.range());
     if(out.range() != rr.range())
-      out = Array<RealT, 2>(rr.range());
+      out = Array<RealT, 2>(rr.range(), uninitialised);
     for(int r : out.range(0)) {
       for(int c : out.range(1)) {
         const RealT det = rr[r][c] * cc[r][c] - rc[r][c] * rc[r][c];
