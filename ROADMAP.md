@@ -84,7 +84,9 @@ Left in the library, none blocking, roughly by use:
   (`Image/EdgeDetector.hh`), for EnkiVision's outline measurements and to replace its `cv::Canny` and
   `cv::HoughLinesP`; Hough lines (`Image/PPHT.hh`, a rewrite of `Lines/PPHT`). Left: gradients of colour images
   (EnkiVision's outline alignment uses the RGB change).
-- Morphology (dilate, erode, open, close) on RAVL2 images and `IndexRangeSet` masks. EnkiVision uses OpenCV's.
+- Done (2026-12-22): morphology (`Image/Morphology.hh`): dilate, erode, open and close on images and masks with
+  OpenCV's element shapes, and on `IndexRangeSet` by rectangles. Left: hit-or-miss, thinning, geodesic
+  reconstruction, if wanted; distance-transform dilation for very large discs on masks.
 - Done (2026-12-22): calibration charts (`Image/ChartDetector.hh`, a rewrite of `Image/Processing/ChartDetector`):
   charts of squares as data, from the caller's regions, corners refined from the squares' edges with their standard
   deviations; intrinsics and distortion from chart views were already in `LeastSquares/CameraIntrinsics.hh`. Left:

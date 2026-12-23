@@ -7,6 +7,7 @@ add_library (Ravl2Image
         EdgeDetector.hh EdgeDetector.cc
         ChartDetector.hh ChartDetector.cc
         PPHT.hh PPHT.cc
+        Morphology.hh Morphology.cc
         BilinearInterpolation.cc BilinearInterpolation.hh
         Array2Sqr2Iter.hh
         Array2Sqr2Iter2.hh

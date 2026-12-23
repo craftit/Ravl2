@@ -23,6 +23,7 @@
 #include "Ravl2/Image/EdgeDetector.hh"
 #include "Ravl2/Image/EdgeSobel.hh"
 #include "Ravl2/Image/ChartDetector.hh"
+#include "Ravl2/Image/Morphology.hh"
 #include "Ravl2/Image/PPHT.hh"
 #include "Ravl2/Image/PatchCorrelation.hh"
 #include "Ravl2/Image/SummedAreaTable2.hh"
@@ -563,6 +564,29 @@ TEST_CASE("Bilinear sampling with a gradient: offset origins, edges, holes and e
   CHECK_FALSE(sampleBilinear(s, none, Point<double, 2>(0.0, 0.0)));
   const Array<float, 2> row(IndexRange<2>({{3, 3}, {0, 9}}));
   CHECK_FALSE(sampleBilinear(s, row, Point<double, 2>(3.0, 4.0)));
+}
+
+TEST_CASE("Morphology is the same on a view with an offset origin")
+{
+  Array<uint8_t, 2> image(IndexRange<2>({{-17, 22}, {9, 52}}));
+  for(int r : image.range(0))
+    for(int c : image.range(1))
+      image(r, c) = uint8_t((r * 37 + c * 91) % 251);
+  const auto zero = atZero(image);
+  for(const auto &element : {StructuringElement::ellipse(7, 5), StructuringElement::rectangle(IndexRange<2>({{1, 9}, {-3, 0}}))}) {
+    const auto opened = open(image, element);
+    const auto closed = close(image, element);
+    const auto openedZero = open(zero, element);
+    const auto closedZero = close(zero, element);
+    REQUIRE(opened.range() == image.range());
+    bool same = true;
+    for(int r : image.range(0))
+      for(int c : image.range(1)) {
+        const Index<2> z(r - image.range(0).min(), c - image.range(1).min());
+        same = same && opened(r, c) == openedZero[z] && closed(r, c) == closedZero[z];
+      }
+    CHECK(same);
+  }
 }
 
 }// namespace Ravl2

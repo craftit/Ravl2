@@ -547,6 +547,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Morphology (`Image/Morphology.hh`): `dilate`, `erode`, `open` and `close` of images and masks (uint8, uint16,
+  int16, int32, float, double) by any flat structuring element: `StructuringElement::rectangle`, `ellipse` and
+  `cross` with OpenCV's shapes and anchors (so results match `cv::morphologyEx`), `disc`, or `fromMask`. Pixels
+  outside the image are left out, as OpenCV's defaults. Rectangle sets (`IndexRangeSet<2>`) dilate, erode, open
+  and close by rectangles exactly.
 - Calibration charts from regions already found (`Image/ChartDetector.hh`): `detectChart()` takes a chart as data
   (squares, their polarity and hole counts, `ChartModel::grid()`), the caller's regions (MSER outlines, with hole
   counts from `SegmentExtremaER` to code the chart) and the image's gradient. It matches regions to squares,
