@@ -35,8 +35,8 @@ in `src/Ravl2/LeastSquares/ReadMe.md`.
 - **Stage 3, done:** covariances of kept and eliminated blocks, `removeBlock()` for sliding windows, blocks of
   run-time size. Left: marginalising removed blocks into a prior automatically.
 - **Done:** the fundamental matrix (new type, rank 2 by construction; eight-point fit, robust fit, Sampson
-  residual) and camera intrinsics as unknowns (calibration from chart views with `SparseLM`). Left for
-  calibration: detecting the chart and finding starting poses. The essential matrix is written too, with
+  residual) and camera intrinsics as unknowns (calibration from chart views with `SparseLM`; `PinholeCamera2`
+  too, 2026-12-24). Left for calibration: detecting the chart and finding starting poses. The essential matrix is written too, with
   the five-point solver (2026-12-24).
 - **Done, for EnkiVision's object-model bundle adjustment (2026-12-21):** `relativePoseResidual()` between two
   unknown poses and `poseAdjoint()` for rigs; point-to-plane and point-to-point with Jacobians for the point and
@@ -57,7 +57,7 @@ Left, with EnkiVision (its code, our solver):
 Left in the library, none blocking, roughly by use:
 
 - A scale unknown (a similarity, or a scale block) for building from photos without depth. EnkiVision: later.
-- Calibration: `PinholeCamera2` as an unknown; an analytic Jacobian for the intrinsics (it is numerical, about
+- Calibration: an analytic Jacobian for the intrinsics (it is numerical, about
   18 projections a term); chart detection and starting poses (see section 4).
 - `SparseLM`: marginalising removed blocks into a prior automatically; covariances between an eliminated block
   and another; the report's `weakestPivot` when the kept system is factorised sparsely, and for eliminated

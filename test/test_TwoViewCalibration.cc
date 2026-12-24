@@ -3,6 +3,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include "Ravl2/3D/PinholeCamera0.hh"
+#include "Ravl2/3D/PinholeCamera2.hh"
 #include "Ravl2/3D/PinholeCamera4.hh"
 #include "Ravl2/LeastSquares/CameraIntrinsics.hh"
 #include "Ravl2/LeastSquares/CheckJacobian.hh"
@@ -326,6 +327,85 @@ TEST_CASE("Camera intrinsics are read and set in the documented order")
   CHECK(J(1, 3) == Approx(1.0).margin(1e-6));
   CHECK(std::abs(J(0, 3)) < 1e-6);
   CHECK(std::abs(J(0, 0)) > 1e-3);
+}
+
+TEST_CASE("PinholeCamera2 calibrates, with its distortion scaled to the normalised image plane")
+{
+  const IndexRange<2> frame({{0, 479}, {0, 639}});
+  const PinholeCamera0<double> trueBase(245.0, 318.0, 610.0, 605.0, Matrix<double, 3, 3>::Identity(), Vector<double, 3>::Zero(), frame);
+  // Pixel sizes 0.5 and 0.6: k3 and k5 are per square and fourth power of the scaled offset.
+  const double s = 610.0 * 0.5;
+  const PinholeCamera2<double> truth(trueBase, 0.5, 0.6, 0.15 / (s * s), -0.05 / (s * s * s * s));
+
+  // The order, and a step and back.
+  const Vector<double, 6> values = intrinsics(truth);
+  CHECK(values[0] == 610.0);
+  CHECK(values[3] == 318.0);
+  CHECK(values[4] == Approx(0.15));
+  CHECK(values[5] == Approx(-0.05));
+  PinholeCamera2<double> moved = truth;
+  Vector<double, 6> delta = Vector<double, 6>::Zero();
+  delta[0] = 10.0;
+  delta[4] = 0.01;
+  retract(moved, delta);
+  CHECK(intrinsics(moved)[0] == Approx(620.0));
+  CHECK(intrinsics(moved)[4] == Approx(0.16));
+  CHECK(intrinsics(moved)[5] == Approx(-0.05));
+  CHECK(moved.sizeX() == 0.5);
+  CHECK(moved.sizeY() == 0.6);
+  retract(moved, (-delta).eval());
+  CHECK((intrinsics(moved) - values).cwiseAbs().maxCoeff() < 1e-12);
+
+  // From exact chart corners in 10 views: a guessed focal length, the centre of the image and no distortion.
+  std::vector<Vector<double, 3>> chart;
+  for(int i = 0; i < 9; i++)
+    for(int j = 0; j < 7; j++)
+      chart.emplace_back(0.03 * (i - 4), 0.03 * (j - 3), 0.0);
+  struct Corner {
+    size_t view = 0;
+    size_t corner = 0;
+    Point<double, 2> image;
+  };
+  std::vector<Isometry3<double>> poses;
+  std::vector<Corner> corners;
+  for(size_t v = 0; v < 10; v++) {
+    const double t = static_cast<double>(v);
+    poses.emplace_back(Quaternion<double>::fromRotationVector({0.5 * std::cos(0.9 * t), 0.5 * std::sin(1.3 * t), 0.3 * std::sin(0.5 * t)}),
+                       Vector<double, 3>(0.03 * std::sin(2.0 * t), 0.04 * std::cos(1.7 * t), 0.42 + 0.02 * static_cast<double>(v % 3)));
+    for(size_t c = 0; c < chart.size(); c++) {
+      Point<double, 2> z;
+      if(truth.projectCheck(z, poses[v].transform(chart[c])))
+        corners.push_back({v, c, z});
+    }
+  }
+  REQUIRE(corners.size() > 500);
+  PinholeCamera2<double> camera(PinholeCamera0<double>(239.5, 319.5, 560.0, 560.0, Matrix<double, 3, 3>::Identity(), Vector<double, 3>::Zero(), frame), 0.5, 0.6, 0.0, 0.0);
+  SparseLM solver;
+  const SparseLM::Block cameraId = solver.addBlock(camera);
+  std::vector<SparseLM::Block> poseIds;
+  for(auto &pose : poses) {
+    retract(pose, (Vector<double, 6>() << 0.01, -0.01, 0.02, 0.005, -0.005, 0.01).finished());
+    poseIds.push_back(solver.addBlock(pose));
+  }
+  LMOptions options;
+  options.maxIterations = 60;
+  const SolveReport report = solver.solve(options, [&](auto &acc) {
+    const bool jac = acc.wantsJacobian();
+    for(const Corner &obs : corners) {
+      Vector<double, 2> r;
+      Matrix<double, 2, 6> Jpose;
+      Matrix<double, 2, 6> Jcamera;
+      if(reprojectionResidual(r, jac ? &Jpose : nullptr, nullptr, jac ? &Jcamera : nullptr, camera, poses[obs.view], chart[obs.corner], obs.image))
+        acc.add(0, r, 0.2, acc.block(poseIds[obs.view], Jpose), acc.block(cameraId, Jcamera));
+    }
+  });
+  INFO(toString(report));
+  CHECK(report.converged());
+  const Vector<double, 6> found = intrinsics(camera);
+  CAPTURE(found.transpose(), values.transpose());
+  CHECK((found.head<4>() - values.head<4>()).cwiseAbs().maxCoeff() < 1e-3);
+  CHECK((found.tail<2>() - values.tail<2>()).cwiseAbs().maxCoeff() < 1e-5);
+  CHECK(solver.groupReport(0).rms() < 1e-4);
 }
 
 TEST_CASE("Calibration from views of a flat chart recovers the focal lengths, centre and distortion")

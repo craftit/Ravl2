@@ -567,6 +567,10 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `PinholeCamera2` as an unknown for calibration (`LeastSquares/CameraIntrinsics.hh`): fx, fy, cx, cy and its k3,
+  k5 scaled to the normalised image plane (k3 (fx sx)^2, k5 (fx sx)^4, about 0.1 rather than 1e-7 and 1e-13), so
+  their steps and Jacobian columns are of a size with the others; the pixel sizes are held. A constructor
+  `PinholeCamera2(PinholeCamera0, sizex, sizey, k3, k5)`.
 - `Video::ReadAheadIterator` (`Video/ReadAheadIterator.hh`): reads any stream iterator ahead on a background
   thread, so the next frames are decoded and converted while the caller works; seeks, `previous()` and `reset()`
   go through it. RavlIO load hint `"readAhead": n` (off by default). 4K HEVC with 15 ms of work a frame: 20.9 ->

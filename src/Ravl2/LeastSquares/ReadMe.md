@@ -438,8 +438,9 @@ outlier: for points on a plane a second matrix fits as well as the true one, and
 eight-point `fitEssential()` is still there; it fails for points on a plane. Views that differ only by a rotation
 give no direction.
 
-**Camera intrinsics** (`CameraIntrinsics.hh`). Including it makes `PinholeCamera0`, `1`, `3`, `4` (OpenCV's
+**Camera intrinsics** (`CameraIntrinsics.hh`). Including it makes `PinholeCamera0`, `1`, `2`, `3`, `4` (OpenCV's
 model) and `PinholeCameraFisheye` usable as unknowns: a step adds to (fx, fy, cx, cy, coefficients...).
+`PinholeCamera2`'s k3 and k5 are scaled to the normalised image plane (see the header).
 `reprojectionResidual()` gains an overload with the Jacobian with respect to the camera. That Jacobian is taken
 by central differences (two projections a parameter), which is fine for calibration and too slow for tracking.
 The header shows calibration from chart views with `SparseLM`; `test/test_TwoViewCalibration.cc` runs one. To

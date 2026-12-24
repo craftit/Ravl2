@@ -29,6 +29,15 @@ namespace Ravl2
     explicit PinholeCamera2(const PinholeCamera0<RealT> &c0)
         : PinholeCamera0<RealT>(c0)
     {}
+
+    //! Construct from an undistorted pinhole camera, the pixel sizes and the distortion coefficients.
+    PinholeCamera2(const PinholeCamera0<RealT> &c0, RealT sizex, RealT sizey, RealT k3, RealT k5)
+        : PinholeCamera0<RealT>(c0),
+          m_sizex(sizex),
+          m_sizey(sizey),
+          m_k3(k3),
+          m_k5(k5)
+    {}
     
     //! Construct from a configuration
     explicit PinholeCamera2(Configuration &config)

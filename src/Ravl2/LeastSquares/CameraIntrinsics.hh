@@ -9,11 +9,17 @@
 //! |---|---|
 //! | PinholeCamera0 | fx, fy, cx, cy |
 //! | PinholeCamera1 | fx, fy, cx, cy, k1 |
+//! | PinholeCamera2 | fx, fy, cx, cy, k3 (fx sx)^2, k5 (fx sx)^4 |
 //! | PinholeCamera3 | fx, fy, cx, cy, k1, k2 |
 //! | PinholeCamera4 | fx, fy, cx, cy, k1, k2, p1, p2, k3 (OpenCV's model) |
 //! | PinholeCameraFisheye | fx, fy, cx, cy, k1, k2, k3, k4 |
 //!
 //! (fx and cx are along rows, fy and cy along columns, as in the cameras themselves.)
+//!
+//! PinholeCamera2's k3 and k5 are per square and fourth power of a (scaled) pixel offset, about 1e-7 and 1e-13
+//! for an ordinary lens: as unknowns they are scaled to the normalised image plane (multiplied by (fx sx)^2 and
+//! (fx sx)^4, which makes them about 0.1, like OpenCV's), so that their steps and columns are of a size with the
+//! others. Its pixel sizes sx and sy only rescale k3 and k5, and are held.
 //!
 //! Calibration from views of a chart, with SparseLM:
 //!
@@ -43,6 +49,7 @@
 
 #include "Ravl2/3D/PinholeCamera0.hh"
 #include "Ravl2/3D/PinholeCamera1.hh"
+#include "Ravl2/3D/PinholeCamera2.hh"
 #include "Ravl2/3D/PinholeCamera3.hh"
 #include "Ravl2/3D/PinholeCamera4.hh"
 #include "Ravl2/3D/PinholeCameraFisheye.hh"
@@ -102,6 +109,25 @@ namespace Ravl2
       PinholeCamera0<RealT> base = camera;
       CameraIntrinsics<PinholeCamera0<RealT>>::set(base, values.template head<4>());
       camera = PinholeCamera3<RealT>(base, static_cast<RealT>(values[4]), static_cast<RealT>(values[5]));
+    }
+  };
+
+  template <typename RealT>
+  struct CameraIntrinsics<PinholeCamera2<RealT>> {
+    static constexpr int size = 6;
+    [[nodiscard]] static Vector<double, 6> get(const PinholeCamera2<RealT> &camera)
+    {
+      const double s2 = sqr(static_cast<double>(camera.fx()) * static_cast<double>(camera.sizeX()));
+      Vector<double, 6> values;
+      values << CameraIntrinsics<PinholeCamera0<RealT>>::get(camera), static_cast<double>(camera.k3()) * s2, static_cast<double>(camera.k5()) * s2 * s2;
+      return values;
+    }
+    static void set(PinholeCamera2<RealT> &camera, const Vector<double, 6> &values)
+    {
+      PinholeCamera0<RealT> base = camera;
+      CameraIntrinsics<PinholeCamera0<RealT>>::set(base, values.template head<4>());
+      const double s2 = sqr(values[0] * static_cast<double>(camera.sizeX()));
+      camera = PinholeCamera2<RealT>(base, camera.sizeX(), camera.sizeY(), static_cast<RealT>(values[4] / s2), static_cast<RealT>(values[5] / (s2 * s2)));
     }
   };
 
