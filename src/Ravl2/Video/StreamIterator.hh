@@ -117,6 +117,12 @@ namespace Ravl2::Video
       }
     }
 
+    //! For iterators over several streams: the stream the current frame is from.
+    void setStreamIndex(std::size_t streamIndex)
+    {
+      mStreamIndex = streamIndex;
+    }
+
     [[nodiscard]] MediaContainer& media()
     {
       return *mContainer;

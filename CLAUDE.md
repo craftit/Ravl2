@@ -79,6 +79,7 @@ The library is organized into modules under `src/Ravl2/`:
 - **RealSense**: Intel RealSense depth cameras through librealsense2 (optional, built when the SDK is found)
 - **Video**: Video I/O using FFmpeg, frame handling, media containers, live capture (`camera://` URLs, device
   identity and discovery, native V4L2 raw formats, V4L2 controls as attributes, native macOS AVFoundation capture),
+  reading ahead on a thread (`ReadAheadIterator.hh`),
   live network streams (`rtsp://`, `srt://`, `udp://`, `rtmp://`, reconnecting; `NetworkStream.hh`), RavlIO reading of images, timestamped images, audio
   (`AudioChunk`) and frames; see `src/Ravl2/Video/ReadMe.md` and `src/Ravl2/Video/CaptureDevices.md`
 

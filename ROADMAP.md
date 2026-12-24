@@ -122,8 +122,9 @@ the SWIG bindings.
 
 ## Other pending work
 
-- Video: decoding ahead on a background thread, so frames are ready while the caller is busy (next() no longer
-  waits for the read-ahead; see CHANGELOG). Needs the decoder locked around seeks.
+- Done (2026-12-24): decoding ahead on a background thread, as a separate wrapper (`Video/ReadAheadIterator.hh`,
+  RavlIO load hint `"readAhead"`), so the iterator itself stays single-threaded and needs no lock. 4K HEVC with
+  15 ms of work a frame: 20.9 -> 15.2 ms a frame.
 - Done (2026-12-24): `previous()` keeps the frames it decodes (`FileOptions::stepBackFrames`), so a step back
   within a GOP takes a kept frame (4K HEVC: 260 -> 5 ms), and a step into the previous GOP no longer searches
-  from the same keyframe several times (1.9 -> 0.4 s). Left: check on EnkiAnnotate's GoPro file.
+  from the same keyframe several times (1.9 -> 0.4 s).

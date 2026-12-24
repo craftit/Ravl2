@@ -17,6 +17,7 @@
 #include "Ravl2/Video/AudioChunk.hh"
 #include "Ravl2/Video/FfmpegMediaContainer.hh"
 #include "Ravl2/Video/FfmpegMediaWriter.hh"
+#include "Ravl2/Video/ReadAheadIterator.hh"
 #include "Ravl2/IO/InputSequence.hh"
 #include "Ravl2/Video/TimedImage.hh"
 #include "Ravl2/Video/Frame.hh"
@@ -459,7 +460,13 @@ namespace Ravl2::Video
         REQUIRE(writer.value()->writeVideo(makeImage(32, 16, i)));
       REQUIRE(writer.value()->close());
     }
-    auto stream = openInputStream<TimedImage<Array<PixelRGB8, 2>>>(path.string(), defaultLoadFormatHint(false));
+    // Read on the caller's thread, and read ahead on a background one.
+    const int readAhead = GENERATE(0, 3);
+    INFO("readAhead " << readAhead);
+    auto hint = defaultLoadFormatHint(false);
+    if(readAhead > 0)
+      hint["readAhead"] = readAhead;
+    auto stream = openInputStream<TimedImage<Array<PixelRGB8, 2>>>(path.string(), hint);
     REQUIRE(stream.valid());
     auto pass = [&stream]() {
       std::vector<MediaTime> times;
@@ -471,6 +478,94 @@ namespace Ravl2::Video
     CHECK(first.size() == 12);
     // The second pass starts again at frame 0 (it used to carry on from the end, and so found nothing).
     CHECK(pass() == first);
+    std::filesystem::remove(path);
+  }
+
+  TEST_CASE("ReadAheadIterator delivers every frame in order, and seeks like the iterator it reads", "[Video][IO]")
+  {
+    // Frame n is a flat grey of 20 + 8n, so the picture says which frame it is (MPEG-4 moves it by up to 3). A
+    // keyframe every 10 frames.
+    const auto path = temporaryVideoPath(".mkv");
+    const int count = 30;
+    {
+      auto writer = FfmpegMediaWriter::open(path.string(), nlohmann::json {{"fps", 25}, {"codec", "mpeg4"}, {"gop", 10}});
+      REQUIRE(writer.isSuccess());
+      for(int n = 0; n < count; ++n) {
+        Array<PixelRGB8, 2> image({16, 32});
+        const auto grey = static_cast<uint8_t>(20 + 8 * n);
+        fill(image, PixelRGB8(grey, grey, grey));
+        REQUIRE(writer.value()->writeVideo(image));
+      }
+      REQUIRE(writer.value()->close());
+    }
+    FfmpegMediaContainer::FileOptions options;
+    options.hardwareDecode = false;
+    options.deliverRgb = true;
+    options.frameIndex = true;// positionIndex() is then the frame's number
+    auto container = FfmpegMediaContainer::openFile(path.string(), options);
+    REQUIRE(container.isSuccess());
+    const std::size_t depth = GENERATE(as<std::size_t> {}, 1, 4, 64);
+    INFO("depth " << depth);
+    ReadAheadIterator it(container.value()->createIterator(0), depth);
+    const auto frameNumber = [&it]() {
+      auto *rgb = dynamic_cast<FrameData<Array<PixelRGB8, 2>> *>(it.currentFrame().get());
+      REQUIRE(rgb);
+      return int(std::lround((double(rgb->data()[8][16].get<ImageChannel::Green>()) - 20.0) / 8.0));
+    };
+
+    // Every frame, in order, then the end of stream contract.
+    std::vector<MediaTime> times;
+    REQUIRE(it.currentFrame());
+    while(it.currentFrame()) {
+      CHECK(frameNumber() == int(times.size()));
+      CHECK(it.position() == it.currentFrame()->timestamp());
+      times.push_back(it.currentFrame()->timestamp());
+      const auto result = it.next();
+      if(!result.isSuccess()) {
+        CHECK(result.error() == VideoErrorCode::EndOfStream);
+        break;
+      }
+    }
+    REQUIRE(times.size() == std::size_t(count));
+    CHECK(it.isAtEnd());
+    CHECK_FALSE(it.currentFrame());
+    CHECK(it.next().error() == VideoErrorCode::EndOfStream);
+    CHECK(it.framesWaiting() + it.framesWaitedFor() == std::uint64_t(count + 1));
+
+    // Back from past the end to the last frame.
+    REQUIRE(it.previous().isSuccess());
+    CHECK(frameNumber() == count - 1);
+    // Seeks, and steps either way from where they land (with frames read ahead by then).
+    REQUIRE(it.seek(times[17], SeekFlags::Precise).isSuccess());
+    CHECK(frameNumber() == 17);
+    REQUIRE(it.next().isSuccess());
+    REQUIRE(it.next().isSuccess());
+    CHECK(frameNumber() == 19);
+    REQUIRE(it.previous().isSuccess());
+    CHECK(frameNumber() == 18);
+    REQUIRE(it.previous().isSuccess());
+    REQUIRE(it.previous().isSuccess());
+    CHECK(frameNumber() == 16);
+    REQUIRE(it.next().isSuccess());
+    CHECK(frameNumber() == 17);
+    REQUIRE(it.seekToIndex(5).isSuccess());
+    CHECK(frameNumber() == 5);
+    CHECK(it.positionIndex() == 5);
+    REQUIRE(it.next().isSuccess());
+    CHECK(frameNumber() == 6);
+    REQUIRE(it.reset().isSuccess());
+    CHECK(frameNumber() == 0);
+    // Not before the first frame: stays put.
+    CHECK(it.previous().error() == VideoErrorCode::InvalidOperation);
+    CHECK(frameNumber() == 0);
+    REQUIRE(it.next().isSuccess());
+    CHECK(frameNumber() == 1);
+    // A seek past the end leaves it at the end.
+    CHECK_FALSE(it.seek(times.back() + MediaTime(100000), SeekFlags::Precise).isSuccess());
+    CHECK(it.next().error() == VideoErrorCode::EndOfStream);
+    REQUIRE(it.seek(times[2], SeekFlags::Precise).isSuccess());
+    CHECK(frameNumber() == 2);
+    // Destroyed with frames read ahead (and the thread waiting for room).
     std::filesystem::remove(path);
   }
 

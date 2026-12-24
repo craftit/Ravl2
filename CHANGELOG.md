@@ -567,6 +567,10 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `Video::ReadAheadIterator` (`Video/ReadAheadIterator.hh`): reads any stream iterator ahead on a background
+  thread, so the next frames are decoded and converted while the caller works; seeks, `previous()` and `reset()`
+  go through it. RavlIO load hint `"readAhead": n` (off by default). 4K HEVC with 15 ms of work a frame: 20.9 ->
+  15.2 ms a frame. `StreamIterator::setStreamIndex()` (protected) for iterators over several streams.
 - The five-point essential matrix (`fitEssentialFivePoint()` in `LeastSquares/EssentialMatrix.hh`, Stewénius,
   Engels and Nistér's method): up to ten matrices that fit five pairs of rays exactly, for points on a plane too;
   and `essentialFromMatrix()`, the pose of a 3 x 3 matrix that puts the points in front of both cameras.

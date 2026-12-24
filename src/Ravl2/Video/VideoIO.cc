@@ -22,6 +22,7 @@
 #include "Ravl2/Video/FfmpegMediaWriter.hh"
 #include "Ravl2/Video/CaptureDevice.hh"
 #include "Ravl2/Video/LatestFrameReader.hh"
+#include "Ravl2/Video/ReadAheadIterator.hh"
 #include "Ravl2/Video/FfmpegMultiStreamIterator.hh"
 #include "Ravl2/Video/NetworkStream.hh"
 #include "Ravl2/Video/TimedImage.hh"
@@ -273,8 +274,17 @@ namespace Ravl2::Video
       if(ctx.mVerbose) {
         SPDLOG_INFO("FFmpeg: Building video plan for iterator type {} ",Ravl2::typeName(iterator->dataType()));
       }
-      // The source of frames, made only once the plan is certain (latest mode starts a thread).
-      auto makeNextFrame = [&iterator, latestOnly]() -> detail::PositionedFrameSourceT {
+      // Load hint "readAhead": frames read ahead on a background thread (ReadAheadIterator); 0, the default, reads
+      // on the caller's thread.
+      std::size_t readAhead = 0;
+      if (ctx.mFormatHint.contains("readAhead")) {
+        const auto &value = ctx.mFormatHint["readAhead"];
+        if (!value.is_number_integer() || value.get<int64_t>() < 0)
+          throw std::invalid_argument("Load hint 'readAhead' must be a whole number, 0 or more");
+        readAhead = value.get<std::size_t>();
+      }
+      // The source of frames, made only once the plan is certain (latest and read-ahead modes start a thread).
+      auto makeNextFrame = [&iterator, latestOnly, readAhead]() -> detail::PositionedFrameSourceT {
         if (latestOnly) {
           // Live capture: a background thread keeps only the newest frame, so a slow reader gets the latest
           // image rather than a backlog. The reader (and its thread) lives as long as the stream.
@@ -301,6 +311,8 @@ namespace Ravl2::Video
           auto reader = std::make_shared<LatestFrameReader>(iterator);
           return [reader](std::streampos &) { return reader->next(); };
         }
+        if (readAhead > 0)
+          return positionedFrameSource(std::make_shared<ReadAheadIterator>(iterator, readAhead));
         return positionedFrameSource(iterator);
       };
       return buildVideoPlanFromSource(ctx, iterator->dataType(), makeNextFrame);

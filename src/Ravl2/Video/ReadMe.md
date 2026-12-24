@@ -53,6 +53,11 @@
     - Files decode with FFmpeg's threads, one per core (`FileOptions::decodeThreads`, load hint `"decodeThreads"`)
     - Seeks by time go through the demuxer's own index, decoding forward from the keyframe before the target
       (further back in open-GOP video, where frames shown before a keyframe are stored after it)
+    - Decoding ahead on a background thread: `ReadAheadIterator` (`ReadAheadIterator.hh`, RavlIO load hint
+      `"readAhead": n`) wraps any iterator and reads up to n frames ahead, decoded and converted, while the caller
+      works on the last one. On 4K HEVC with 15 ms of work a frame: 20.9 -> 15.2 ms a frame, `next()` 5.9 ->
+      0.2 ms. Seeks and `previous()` go through it (dropping what was read ahead). Not used by default: it costs
+      a thread and the frames' memory, and stepping back and forth is better done on the iterator itself.
     - `previous()` decodes forward from the keyframe before the current frame and keeps the frames it passes
       (`FileOptions::stepBackFrames`, 32 by default; load hint `"stepBackFrames"`), so the steps back after it
       take a kept frame: on a 4K HEVC clip with a keyframe every 30 frames, 5 ms a step instead of about 260, and

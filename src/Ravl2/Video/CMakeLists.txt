@@ -38,6 +38,7 @@ set(VIDEO_SOURCES
     VideoIO.cc  VideoIO.hh
     CaptureDevice.cc CaptureDevice.hh
     LatestFrameReader.cc LatestFrameReader.hh
+    ReadAheadIterator.cc ReadAheadIterator.hh
     TimedImage.cc TimedImage.hh
     V4L2RawCapture.cc V4L2RawCapture.hh
     V4L2Controls.cc V4L2Controls.hh
