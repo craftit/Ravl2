@@ -56,7 +56,11 @@ Left, with EnkiVision (its code, our solver):
 
 Left in the library, none blocking, roughly by use:
 
-- A scale unknown (a similarity, or a scale block) for building from photos without depth. EnkiVision: later.
+- A scale unknown for building from video without depth (EnkiVision: the S25, after their descriptor work): a
+  similarity (rotation, translation, log scale) with residuals between groups of poses and of points, a known
+  length term, and bundle adjustment with the scale free or held. Triangulation: done (2026-12-24). Then
+  choosing between a homography and the essential matrix for two-view starts on near-planar scenes (a box face
+  filling the picture).
 - Calibration: chart detection and starting poses (see section 4). (An analytic Jacobian for the intrinsics:
   done, 2026-12-24.)
 - `SparseLM`: covariances between an eliminated block

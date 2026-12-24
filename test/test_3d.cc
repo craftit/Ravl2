@@ -1,13 +1,16 @@
 #include <numbers>
+#include <random>
 
 #include "Ravl2/Catch2checks.hh"
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/catch_approx.hpp>
 
 #include "Ravl2/IO/Cereal.hh"
 #include "Ravl2/3D/PinholeCamera0.hh"
 #include "Ravl2/3D/PinholeCamera3.hh"
 #include "Ravl2/3D/PinholeCamera4.hh"
 #include "Ravl2/3D/PinholeCameraFisheye.hh"
+#include "Ravl2/3D/Triangulate.hh"
 #include "Ravl2/3D/PinholeCamera1.hh"
 #include "Ravl2/3D/PinholeCamera2.hh"
 #include "Ravl2/Geometry/Range.hh"
@@ -525,5 +528,130 @@ namespace Ravl2
     Vector<double, 2> z;
     CHECK(folded.projectCheck(z, toVector<double>(0.5, 0.0, 1.0)));
     CHECK_FALSE(folded.projectCheck(z, toVector<double>(3.0, 0.0, 1.0)));// 71.6 degrees > 60.9
+  }
+}
+
+TEST_CASE("triangulate finds a point from its rays, says how well it is fixed, and whether it is in front")
+{
+  using namespace Ravl2;
+  using Catch::Approx;
+  std::mt19937 rng(17);
+  std::normal_distribution<double> unit(0.0, 1.0);
+  const Point<double, 3> truth(0.3, -0.2, 4.0);
+  // Cameras round the point, each looking roughly at it.
+  std::vector<Isometry3<double>> poses;
+  for(int i = 0; i < 5; i++) {
+    const Vector<double, 3> centre(-1.0 + 0.5 * i, 0.2 * std::sin(i), 0.1 * i);
+    const Quaternion<double> rotation = Quaternion<double>::fromRotationVector({0.05 * unit(rng), 0.05 * unit(rng), 0.05 * unit(rng)});
+    poses.emplace_back(rotation, -rotation.rotate<double>(centre));
+  }
+  auto raysOf = [&](const Point<double, 3> &p, double noise) {
+    std::vector<Vector<double, 3>> rays;
+    for(const auto &pose : poses) {
+      Vector<double, 3> q = pose(p);
+      q /= q[2];
+      q[0] += noise * unit(rng);
+      q[1] += noise * unit(rng);
+      rays.push_back(q);
+    }
+    return rays;
+  };
+  SECTION("Exact rays, from two views and from five")
+  {
+    const std::vector<Vector<double, 3>> rays = raysOf(truth, 0);
+    for(size_t n : {size_t(2), size_t(5)}) {
+      const auto found = triangulate(std::span(poses).first(n), std::span<const Vector<double, 3>>(rays).first(n));
+      REQUIRE(found);
+      CHECK((found->point - truth).norm() < 1e-9);
+      CHECK(found->rms < 1e-12);
+      CHECK(found->inFront);
+      // The first two centres are 0.5 apart, about 4 from the point.
+      if(n == 2)
+        CHECK(found->parallax == Approx(0.5 / 4.0).epsilon(0.05));
+    }
+  }
+  SECTION("Noisy rays: the image error is at its least")
+  {
+    const std::vector<Vector<double, 3>> rays = raysOf(truth, 0.002);
+    const auto found = triangulate(std::span<const Isometry3<double>>(poses), std::span<const Vector<double, 3>>(rays));
+    REQUIRE(found);
+    CHECK(found->inFront);
+    CHECK((found->point - truth).norm() < 0.1);
+    CHECK(found->rms > 0.0005);
+    CHECK(found->rms < 0.005);
+    // No small move lowers the error: at right angles to each ray, over the depth along it.
+    auto rmsAt = [&](const Point<double, 3> &p) {
+      double sum = 0;
+      for(size_t i = 0; i < poses.size(); i++) {
+        const Vector<double, 3> q = poses[i](p);
+        const Vector<double, 3> d = rays[i].normalized();
+        const double depth = d.dot(q);
+        sum += (q - depth * d).squaredNorm() / (depth * depth);
+      }
+      return std::sqrt(sum / double(poses.size()));
+    };
+    CHECK(rmsAt(found->point) == Approx(found->rms).epsilon(1e-9));
+    for(int a = 0; a < 3; a++)
+      for(double h : {-1e-3, 1e-3}) {
+        Point<double, 3> moved = found->point;
+        moved[a] += h;
+        CHECK(rmsAt(moved) >= found->rms);
+      }
+  }
+  SECTION("Behind the cameras, parallel rays, and too few")
+  {
+    // Rays that meet behind both cameras.
+    const std::array<Isometry3<double>, 2> two {poses[0], poses[1]};
+    std::array<Vector<double, 3>, 2> rays;
+    // Each ray points forward, along the line through the point behind (-q, q being the point in the camera).
+    for(size_t i = 0; i < 2; i++)
+      rays[i] = -two[i](Point<double, 3>(0.3, -0.2, -4.0));
+    const auto behind = triangulate(std::span<const Isometry3<double>>(two), std::span<const Vector<double, 3>>(rays));
+    REQUIRE(behind);
+    CHECK_FALSE(behind->inFront);
+    // The same direction from two centres: no parallax.
+    const std::array<Point<double, 3>, 2> centres {Point<double, 3>(0, 0, 0), Point<double, 3>(1, 0, 0)};
+    const std::array<Vector<double, 3>, 2> same {Vector<double, 3>(0, 0, 1), Vector<double, 3>(0, 0, 2)};
+    CHECK_FALSE(triangulate(std::span<const Point<double, 3>>(centres), std::span<const Vector<double, 3>>(same)));
+    CHECK_FALSE(triangulate(std::span<const Point<double, 3>>(centres).first(1), std::span<const Vector<double, 3>>(same).first(1)));
+  }
+  SECTION("Pixels in calibrated cameras with distortion, rms in pixels")
+  {
+    std::vector<PinholeCamera3<double>> cameras;
+    std::vector<Point<double, 2>> pixels;
+    for(const auto &pose : poses) {
+      const PinholeCamera0<double> base(240, 320, 500, 510, pose.rotation().toMatrix(), pose.translation(), IndexRange<2>({480, 640}));
+      cameras.emplace_back(base, -0.2, 0.05);
+      Vector<double, 2> z;
+      REQUIRE(cameras.back().projectCheck(z, truth));
+      pixels.push_back(z);
+    }
+    const auto found = triangulate(std::span<const PinholeCamera3<double>>(cameras), std::span<const Point<double, 2>>(pixels));
+    REQUIRE(found);
+    CHECK(found->inFront);
+    CHECK((found->point - truth).norm() < 1e-6);
+    CHECK(found->rms < 1e-6);
+    // One pixel moved: the point is where the pixel error is least.
+    pixels[2][0] += 2.0;
+    const auto moved = triangulate(std::span<const PinholeCamera3<double>>(cameras), std::span<const Point<double, 2>>(pixels));
+    REQUIRE(moved);
+    CHECK(moved->rms > 0.3);
+    CHECK(moved->rms < 2.0);
+    auto pixelRms = [&](const Point<double, 3> &p) {
+      double sum = 0;
+      for(size_t i = 0; i < cameras.size(); i++) {
+        Vector<double, 2> z;
+        cameras[i].project(z, p);
+        sum += (z - pixels[i]).squaredNorm();
+      }
+      return std::sqrt(sum / double(cameras.size()));
+    };
+    CHECK(pixelRms(moved->point) == Approx(moved->rms).epsilon(1e-9));
+    for(int a = 0; a < 3; a++)
+      for(double h : {-1e-4, 1e-4}) {
+        Point<double, 3> shifted = moved->point;
+        shifted[a] += h;
+        CHECK(pixelRms(shifted) >= moved->rms);
+      }
   }
 }

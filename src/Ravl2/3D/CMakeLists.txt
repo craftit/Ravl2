@@ -19,6 +19,7 @@ add_library (Ravl2x3D
   VoxelGrid.cc VoxelGrid.hh
   VoxelRayIter.cc VoxelRayIter.hh
   VoxeliseMesh.cc VoxeliseMesh.hh
+  Triangulate.cc Triangulate.hh
   MarchingCubes.cc MarchingCubes.hh
   DepthFusion.cc DepthFusion.hh
   Rasterise.cc Rasterise.hh

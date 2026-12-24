@@ -11,6 +11,7 @@
 #include <tuple>
 #include <vector>
 #include "Ravl2/3D/PinholeCamera.hh"
+#include "Ravl2/3D/Triangulate.hh"
 
 namespace Ravl2
 {
@@ -69,62 +70,25 @@ namespace Ravl2
       return m_distortion;
     }
 
-    //! Triangulate a 3-D point from its image in two or more cameras.
+    //! Triangulate a 3-D point from its image in two or more cameras (triangulate() in Triangulate.hh).
     //! @param pt3D Set to the point.
     //! @param points (camera index, image point) pairs.
-    //! @return false for fewer than 2 points, a bad camera index, or (nearly) parallel first two rays.
-    //! The first two rays give a midpoint estimate, refined over all points by Gauss-Newton on image error.
-    //! (This was RAVL1 code that didn't compile, and its singularity test rejected perpendicular rays.)
+    //! @return false for fewer than 2 points, a bad camera index, or rays all parallel. A point found behind a
+    //!         camera is still returned; use triangulate() to learn that, and how well the point is fixed.
     bool Triangulate(Vector<RealT, 3> &pt3D, const std::vector<std::tuple<unsigned, Vector<RealT, 2>>> &points) const
     {
-      const auto numPoints = points.size();
-      if(numPoints < 2)
-        return false;
-      for(const auto &point : points)
+      std::vector<PinholeCameraT> cameras;
+      std::vector<Point<RealT, 2>> pixels;
+      for(const auto &point : points) {
         if(std::get<0>(point) >= m_cameras.size())
           return false;
-
-      // Midpoint of the closest approach of the first two rays.
-      const auto &cam1 = m_cameras[std::get<0>(points[0])];
-      const auto &cam2 = m_cameras[std::get<0>(points[1])];
-      const Vector<RealT, 3> orig1 = cam1.origin();
-      const Vector<RealT, 3> orig2 = cam2.origin();
-      Vector<RealT, 3> dir1, dir2;
-      cam1.projectInverseDirection(dir1, std::get<1>(points[0]));
-      cam2.projectInverseDirection(dir2, std::get<1>(points[1]));
-      dir1.normalize();
-      dir2.normalize();
-      const RealT cosAngle = dir1.dot(dir2);
-      const RealT denom = RealT(1) - cosAngle * cosAngle;
-      if(denom < RealT(1e-12))
-        return false;
-      const Vector<RealT, 3> t = orig2 - orig1;
-      const RealT d1 = t.dot(dir1 - dir2 * cosAngle) / denom;
-      const RealT d2 = t.dot(dir1 * cosAngle - dir2) / denom;
-      pt3D = ((orig1 + dir1 * d1) + (orig2 + dir2 * d2)) * RealT(0.5);
-      if(numPoints == 2)
-        return true;
-
-      // Minimise the image error over all points.
-      Eigen::Matrix<RealT, Eigen::Dynamic, 3> J(2 * numPoints, 3);
-      Eigen::Matrix<RealT, Eigen::Dynamic, 1> residual(2 * numPoints);
-      for(int iter = 0; iter < 10; ++iter) {
-        for(size_t i = 0; i < numPoints; ++i) {
-          const auto &camera = m_cameras[std::get<0>(points[i])];
-          Matrix<RealT, 2, 3> Jz;
-          camera.projectJacobian(Jz, pt3D);
-          J.template block<2, 3>(Eigen::Index(2 * i), 0) = Jz;
-          Vector<RealT, 2> projected;
-          camera.project(projected, pt3D);
-          residual.template segment<2>(Eigen::Index(2 * i)) = projected - std::get<1>(points[i]);
-        }
-        const Vector<RealT, 3> step = (J.transpose() * J).ldlt().solve(J.transpose() * residual);
-        if(!step.allFinite())
-          break;
-        pt3D -= step;
-        if(step.norm() < RealT(1e-9) * (RealT(1) + pt3D.norm()))
-          break;
+        cameras.push_back(m_cameras[std::get<0>(point)]);
+        pixels.push_back(std::get<1>(point));
       }
+      const auto found = triangulate<PinholeCameraT, RealT, RealT>(std::span<const PinholeCameraT>(cameras), std::span<const Point<RealT, 2>>(pixels));
+      if(!found)
+        return false;
+      pt3D = found->point.template cast<RealT>();
       return true;
     }
 

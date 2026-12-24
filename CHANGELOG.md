@@ -26,6 +26,9 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- `PinholeCameraArray::Triangulate()` uses `triangulate()`: refined in pixels with step halving, so it no
+  longer stops at a worse point when a full step overshoots. It returns false only when all the rays are
+  parallel (it used to whenever the first two were).
 - The Jacobian of a projection with respect to the camera's intrinsics (`projectIntrinsicsJacobian()`, and so
   `reprojectionResidual()` with `Jcamera`) is analytic for every camera in `CameraIntrinsics.hh`, instead of
   central differences: `PinholeCamera4` 512 -> 12 ns, the fisheye 43 us -> 50 ns. Values change by the central
@@ -572,6 +575,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `triangulate()` (`3D/Triangulate.hh`): a point from its rays in two or more views, from world rays, from
+  world-to-camera poses and rays in each camera (as `EssentialMatrix::pose()` gives), or from pixels in
+  calibrated cameras (refined to the least pixel error through each camera's own projection, distortion
+  included). It reports the parallax (the widest angle between rays), the rms error, and whether the point is in
+  front of every view.
 - `VoxelRayIter` (`3D/VoxelRayIter.hh`): the voxels a ray or segment passes through, in order, each with where
   the ray enters and leaves it. Exact (Amanatides and Woo; through an edge or corner it steps diagonally), where
   RAVL's `VoxelRayIterC` took equal steps and missed voxels the ray clipped.
