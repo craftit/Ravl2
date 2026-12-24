@@ -575,6 +575,12 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `Similarity3` (`Geometry/Similarity3.hh`): x → s R x + t, with composition, inverse, `fitSimilarity()`
+  (Umeyama; refuses points on a line) and `poseInFrame()` (a camera's pose after its world is moved). Usable as a
+  `SparseLM` unknown (rotation, translation, log scale). Residuals: `similarityPointResidual()` and
+  `similarityPoseResidual()` join reconstructions made at their own scale; `distanceResidual()` and
+  `centreDistanceResidual()` fix or hold the scale of one made from pictures alone. `rotationLogJacobian()` is
+  now public (`Residuals.hh`).
 - `triangulate()` (`3D/Triangulate.hh`): a point from its rays in two or more views, from world rays, from
   world-to-camera poses and rays in each camera (as `EssentialMatrix::pose()` gives), or from pixels in
   calibrated cameras (refined to the least pixel error through each camera's own projection, distortion

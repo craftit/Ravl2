@@ -187,6 +187,7 @@ TEST_CASE("Manifold local() is the step that retract() takes from one state to a
   check(somePose(), poseStep);
   check(UnitVector<double, 4>(Vector<double, 4>(1, -2, 0.5, 3)), Vector<double, 3>(0.1, -0.05, 0.2));
   check(std::tuple<Isometry3<double>, double>(somePose(), 2.0), (Vector<double, 7>() << poseStep, 0.5).finished());
+  check(Similarity3<double>(somePose().rotation(), somePose().translation(), 1.7), (Vector<double, 7>() << poseStep, -0.3).finished());
 }
 
 TEST_CASE("Residual Jacobians agree with numerical differences")

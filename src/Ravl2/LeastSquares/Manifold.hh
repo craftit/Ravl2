@@ -31,12 +31,14 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <tuple>
 #include <type_traits>
 #include <utility>
 #include "Ravl2/Types.hh"
 #include "Ravl2/Geometry/Quaternion.hh"
 #include "Ravl2/Geometry/Isometry3.hh"
+#include "Ravl2/Geometry/Similarity3.hh"
 
 namespace Ravl2
 {
@@ -142,6 +144,34 @@ namespace Ravl2
       const Quaternion<RealT> dq = Quaternion<RealT>::fromRotationVector(w.template cast<RealT>());
       Vector<double, 6> delta;
       delta << w, (to.translation() - dq.template rotate<RealT>(from.translation())).template cast<double>();
+      return delta;
+    }
+  };
+
+  //! @brief A similarity, stepped on the left as Isometry3 is, with its scale by a factor: the step (w, v, sigma)
+  //! is a small similarity applied after S: R <- exp(w) R, s <- exp(sigma) s, t <- exp(sigma) exp(w) t + v.
+  //! sigma is the change in log scale, so the scale stays positive.
+  template <typename RealT>
+  struct Manifold<Similarity3<RealT>> {
+    static constexpr int tangentSize = 7;
+    static void retract(Similarity3<RealT> &x, const Vector<double, 7> &delta)
+    {
+      const Vector<RealT, 3> w = delta.template head<3>().template cast<RealT>();
+      const Vector<RealT, 3> v = delta.template segment<3>(3).template cast<RealT>();
+      const RealT factor = RealT(std::exp(delta[6]));
+      const Quaternion<RealT> dq = Quaternion<RealT>::fromRotationVector(w);
+      Quaternion<RealT> q = dq * x.rotation();
+      q.normalise();
+      x = Similarity3<RealT>(q, factor * dq.template rotate<RealT>(x.translation()) + v, factor * x.scale());
+    }
+    static Vector<double, 7> local(const Similarity3<RealT> &from, const Similarity3<RealT> &to)
+    {
+      const Vector<double, 3> w = Manifold<Quaternion<RealT>>::local(from.rotation(), to.rotation());
+      const double sigma = std::log(double(to.scale()) / double(from.scale()));
+      const Quaternion<RealT> dq = Quaternion<RealT>::fromRotationVector(w.template cast<RealT>());
+      const Vector<double, 3> moved = std::exp(sigma) * dq.template rotate<RealT>(from.translation()).template cast<double>();
+      Vector<double, 7> delta;
+      delta << w, to.translation().template cast<double>() - moved, sigma;
       return delta;
     }
   };

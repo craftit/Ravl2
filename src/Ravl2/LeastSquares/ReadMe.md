@@ -126,14 +126,20 @@ template <typename RealT> struct Manifold<Isometry3<RealT>> {
 };
 ```
 
-Provided: scalars, `Vector<RealT, N>`, `Quaternion`, `Isometry3`, `UnitVector<RealT, N>` (a homography's 9
+Provided: scalars, `Vector<RealT, N>`, `Quaternion`, `Isometry3`, `Similarity3` (7: rotation, translation, log
+scale), `UnitVector<RealT, N>` (a homography's 9
 elements: 8 degrees of freedom, no gauge penalty), and `std::tuple` of manifolds (e.g. pose + depth bias +
 photometric gain and offset: 9 unknowns). `Quaternion` has `fromRotationVector()` and `rotationVector()` (the
 exponential and log maps).
 
 The convention is fixed library-wide and stated in the header: left perturbation, rotation first. For
 `Isometry3` with δ = (w, v) the step is decoupled, SO(3) × R³: R ← exp(w)·R, t ← exp(w)·t + v (not the coupled
-SE(3) exponential). So for a camera point x = R·X + t, ∂x/∂w = -[x]× and ∂x/∂v = I.
+SE(3) exponential). So for a camera point x = R·X + t, ∂x/∂w = -[x]× and ∂x/∂v = I. `Similarity3` (x → s·R·x + t,
+`Geometry/Similarity3.hh`) is stepped the same way, with δ = (w, v, σ): R ← exp(w)·R, s ← e^σ·s,
+t ← e^σ·exp(w)·t + v.
+
+Each provided manifold also has `local(from, to)`, the step from one state to another (the inverse of
+`retract()`). `SparseLM::marginalise()` needs it; other code may use it to measure how far apart two states are.
 
 ### Robust kernel
 
@@ -187,6 +193,10 @@ Free functions with analytic Jacobians, on Ravl2 types and (row, col) image poin
   loop closure, a rig or turntable step of known size)
 - `poseAdjoint` (for a pose that is a product of two unknowns, such as a rig's pose times a camera's: the second
   factor's Jacobian is the product's times the adjoint of the first)
+- `similarityPointResidual`, `similarityPoseResidual` (the same point or camera in two reconstructions made at
+  their own scale, joined by an unknown `Similarity3`; Jacobians for the similarity and both sides)
+- `distanceResidual`, `centreDistanceResidual` (a known distance between two points or two camera centres: fixes
+  the scale of a reconstruction from pictures alone, or, with the current distance, holds it)
 
 A mesh vertex moved along its normal by an unknown offset uses the point Jacobian: `Joffset = Jpoint * normal`.
 A term that compares an image with a prediction needs the image's gradient: `sampleBilinear()` in
@@ -433,6 +443,16 @@ that is not very empty. Covariances of the kept blocks took a further second.
 - A scale unknown (a similarity, for building from photos without depth).
 
 Planned work is listed in `ROADMAP.md`.
+
+### Scale from pictures alone
+
+A reconstruction from pictures alone (video without depth) is known only up to a similarity. Holding the first
+camera leaves one free direction, the scale. `SparseLM` copes with it: with nothing to fix it, the solve
+converges and the scale hardly moves (a 150-point, 15-view bundle started 30% too large: the baseline moved
+0.6% with `DampingScale::Identity` and 0.13% with `Diagonal`; `test/test_Similarity.cc`). To set it, add a
+`centreDistanceResidual()` or `distanceResidual()` with a measured length; to hold it, the same with the current
+length and a small sigma. Pieces solved separately are joined by a `Similarity3` unknown with `similarityPoseResidual()` over cameras they
+share and `similarityPointResidual()` over points; `fitSimilarity()` (Umeyama) gives a start.
 
 ## Two views and calibration
 
