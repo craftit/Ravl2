@@ -105,7 +105,12 @@ Left in the library, none blocking, roughly by use:
   0.57 of its time, grey 1.3 and depth 3 times. Measurements and `examples/benchmarkOpenCV.cc`:
   `src/Ravl2/Image/ReadMe.md`. Left: an Orin and phones, if EnkiVision finds them short of time; threads; rotation
   and new intrinsics (stereo rectification), not wanted yet.
-- A triangle-mesh rasteriser with a depth buffer (visibility, depth, texture) (new).
+- Done (2026-12-24): a triangle-mesh rasteriser with a depth buffer (`3D/Rasterise.hh`, new), to go under
+  EnkiVision's `renderSurface()`: per pixel the nearest face (32-bit index), its camera z and the pixel centre's
+  barycentrics, exact for the ray through the centre; fixed-point coverage with a fill rule (shared edges drawn
+  once); back faces culled or not; clipped to the near plane; only the region drawn, buffers reused. About 1 to 1.4
+  ms for 14,000 triangles 450 pixels across at 1280 x 720 on one core (dragon, loaded). Left: textured colour from
+  a `TexTriMesh`, per-face visibility helpers, triangles following lens distortion (EnkiVision: none needed yet).
 - Mosaics from a moving camera (port: `Image/Processing/Tracking/MosaicBuilder`), if EnkiVision's table-top or
   flat-object enrolment needs it.
 

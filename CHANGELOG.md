@@ -556,6 +556,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Drawing a triangle mesh into a camera's view (`3D/Rasterise.hh`): `rasterise()` gives, per pixel, the nearest
+  face, its camera z and the pixel centre's barycentric coordinates, exact for the ray through the centre, Ravl2
+  (row, col). Coverage in fixed point with a fill rule (a closed mesh has no gaps or pixels drawn twice), back faces
+  culled or not, faces clipped to the near plane; the output covers only the region drawn, in a `MeshRender` whose
+  buffers are reused.
 - `examples/benchmarkOpenCV`: Ravl2's undistortion and signed distance transform against OpenCV's on one core,
   with their agreement; results for x86-64 and ARM in `src/Ravl2/Image/ReadMe.md`.
 - Resampling through a map, and undistorting images (`Image/Remap.hh`): `remap()` samples a source at each

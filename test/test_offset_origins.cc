@@ -34,6 +34,8 @@
 #include "Ravl2/Image/Segmentation/Boundary.hh"
 #include "Ravl2/Image/Segmentation/SegmentExtrema.hh"
 #include "Ravl2/Geometry/PointSet.hh"
+#include "Ravl2/3D/MeshShapes.hh"
+#include "Ravl2/3D/Rasterise.hh"
 #include "Ravl2/Geometry/Polygon.hh"
 #include "Ravl2/Video/FfmpegMediaWriter.hh"
 #include "Ravl2/Video/FfmpegMediaContainer.hh"
@@ -644,6 +646,26 @@ TEST_CASE("Remap is the same on a source with an offset origin, its map shifted 
         same = same && out(r, c) == outZero(r, c);
     CHECK(same);
   }
+}
+
+TEST_CASE("Rasterise into an image range away from zero draws the same pixels as the whole frame")
+{
+  // A camera whose frame starts at negative rows and cols (Ravl2 row, col), and a window of it.
+  const IndexRange<2> frame({{-40, 79}, {-60, 99}});
+  const auto camera = PinholeCamera0<float>::fromParameters<CameraCoordinateSystemT::OpenCV>(
+    15.0f, 12.0f, 140.0f, 140.0f, Matrix<float, 3, 3>::Identity(), Vector<float, 3>(0.0f, 0.0f, 0.8f), frame);
+  const auto sphere = createTriMeshSphere(8, 12, 0.25f);
+  MeshRender whole, window;
+  rasterise(whole, sphere, camera, frame);
+  const IndexRange<2> part({{-25, 30}, {-37, 20}});
+  rasterise(window, sphere, camera, part);
+  REQUIRE(!whole.region.empty());
+  REQUIRE(window.region == whole.region.clip(part));
+  bool same = true;
+  for(int r : window.region[0])
+    for(int c : window.region[1])
+      same = same && window.face[r][c] == whole.face[r][c] && window.depth[r][c] == whole.depth[r][c];
+  CHECK(same);
 }
 
 }// namespace Ravl2

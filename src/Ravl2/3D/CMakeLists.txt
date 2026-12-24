@@ -19,6 +19,7 @@ add_library (Ravl2x3D
   VoxelGrid.cc VoxelGrid.hh
   MarchingCubes.cc MarchingCubes.hh
   DepthFusion.cc DepthFusion.hh
+  Rasterise.cc Rasterise.hh
 )
 
 add_library(ravl2::Ravl2x3D ALIAS Ravl2x3D)
