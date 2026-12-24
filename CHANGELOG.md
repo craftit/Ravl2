@@ -572,6 +572,13 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `VoxelRayIter` (`3D/VoxelRayIter.hh`): the voxels a ray or segment passes through, in order, each with where
+  the ray enters and leaves it. Exact (Amanatides and Woo; through an edge or corner it steps diagonally), where
+  RAVL's `VoxelRayIterC` took equal steps and missed voxels the ray clipped.
+- `voxeliseMesh()` (`3D/VoxeliseMesh.hh`): which voxels are inside a closed mesh, by counting crossings along
+  lines on the three axes and a vote of two of three (RAVL's `VoxeliseMeshC`, which repairs small holes). A line
+  exactly through a shared edge or vertex crosses one face, so meshes whose vertices sit on voxel centres come
+  out right.
 - `SparseLM::marginalise()`: removes blocks (a pose leaving a sliding window, and the points only it saw) and
   keeps what their terms said about the blocks that stay as a prior, added to every later solve. Priors on blocks
   that leave are folded together; `removeBlock()` of a block a prior is on marginalises it out. `priorCount()`,

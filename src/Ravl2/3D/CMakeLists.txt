@@ -17,6 +17,8 @@ add_library (Ravl2x3D
   MeshShapes.cc MeshShapes.hh
   MeshIO.cc MeshIO.hh
   VoxelGrid.cc VoxelGrid.hh
+  VoxelRayIter.cc VoxelRayIter.hh
+  VoxeliseMesh.cc VoxeliseMesh.hh
   MarchingCubes.cc MarchingCubes.hh
   DepthFusion.cc DepthFusion.hh
   Rasterise.cc Rasterise.hh

@@ -74,6 +74,7 @@ add_executable(tests
         test_3d.cc
         test_mesh.cc
         test_volume.cc
+        test_voxels.cc
         test_io.cc
         test_ThreadedQueue.cc
         test_warpScale.cc
