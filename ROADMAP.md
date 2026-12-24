@@ -57,8 +57,8 @@ Left, with EnkiVision (its code, our solver):
 Left in the library, none blocking, roughly by use:
 
 - A scale unknown (a similarity, or a scale block) for building from photos without depth. EnkiVision: later.
-- Calibration: an analytic Jacobian for the intrinsics (it is numerical, about
-  18 projections a term); chart detection and starting poses (see section 4).
+- Calibration: chart detection and starting poses (see section 4). (An analytic Jacobian for the intrinsics:
+  done, 2026-12-24.)
 - `SparseLM`: marginalising removed blocks into a prior automatically; covariances between an eliminated block
   and another; the report's `weakestPivot` when the kept system is factorised sparsely, and for eliminated
   blocks.

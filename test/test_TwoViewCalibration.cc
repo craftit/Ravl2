@@ -4,6 +4,9 @@
 #include <catch2/generators/catch_generators.hpp>
 #include "Ravl2/3D/PinholeCamera0.hh"
 #include "Ravl2/3D/PinholeCamera2.hh"
+#include "Ravl2/3D/PinholeCameraFisheye.hh"
+#include "Ravl2/3D/PinholeCamera3.hh"
+#include "Ravl2/3D/PinholeCamera1.hh"
 #include "Ravl2/3D/PinholeCamera4.hh"
 #include "Ravl2/LeastSquares/CameraIntrinsics.hh"
 #include "Ravl2/LeastSquares/CheckJacobian.hh"
@@ -327,6 +330,67 @@ TEST_CASE("Camera intrinsics are read and set in the documented order")
   CHECK(J(1, 3) == Approx(1.0).margin(1e-6));
   CHECK(std::abs(J(0, 3)) < 1e-6);
   CHECK(std::abs(J(0, 0)) > 1e-3);
+}
+
+namespace
+{
+  //! The worst difference between the analytic and numerical Jacobians over points across the image, relative
+  //! to the size of each column.
+  template <typename CameraT>
+  double worstJacobianDifference(const CameraT &camera)
+  {
+    constexpr int N = CameraIntrinsics<CameraT>::size;
+    // The camera looks from (0.1, -0.2, -2) at the origin, a little turned.
+    const Matrix<double, 3, 3> R = camera.R().template cast<double>();
+    const Vector<double, 3> t = camera.t().template cast<double>();
+    double worst = 0;
+    int used = 0;
+    for(int i = -4; i <= 4; i++) {
+      for(int j = -4; j <= 4; j++) {
+        // A point on the ray through normalised (0.12 i, 0.12 j), and one on the axis.
+        const Vector<double, 3> Q = (i == 0 && j == 0) ? Vector<double, 3>(0, 0, 2.5) : Vector<double, 3>(0.3 * i, 0.3 * j, 2.5);
+        const Vector<double, 3> x = R.transpose() * (Q - t);
+        Matrix<double, 2, N> analytic;
+        Matrix<double, 2, N> numerical;
+        if(!projectIntrinsicsJacobian(analytic, camera, x))
+          continue;
+        REQUIRE(projectIntrinsicsJacobianNumerical(numerical, camera, x));
+        used++;
+        for(int k = 0; k < N; k++) {
+          const double size = std::max(1.0, numerical.col(k).norm());
+          worst = std::max(worst, (analytic.col(k) - numerical.col(k)).norm() / size);
+        }
+      }
+    }
+    CHECK(used > 60);
+    return worst;
+  }
+}// namespace
+
+TEST_CASE("Each camera's analytic Jacobian with respect to its intrinsics agrees with central differences")
+{
+  const Matrix<double, 3, 3> R = Quaternion<double>::fromRotationVector({0.05, -0.1, 0.2}).toMatrix();
+  const PinholeCamera0<double> base(245.0, 318.0, 610.0, 590.0, R, Vector<double, 3>(0.1, -0.2, 0.3), IndexRange<2>({{0, 479}, {0, 639}}));
+  CHECK(worstJacobianDifference(base) < 1e-8);
+  for(const double k : {0.0, 1.0}) {
+    CAPTURE(k);
+    CHECK(worstJacobianDifference(PinholeCamera1<double>(base, -2e-4 * k)) < 1e-6);
+    const double s = 610.0 * 0.5;
+    CHECK(worstJacobianDifference(PinholeCamera2<double>(base, 0.5, 0.6, 0.15 * k / (s * s), -0.05 * k / (s * s * s * s))) < 1e-5);
+    CHECK(worstJacobianDifference(PinholeCamera3<double>(base, -0.2 * k, 0.05 * k)) < 1e-6);
+    CHECK(worstJacobianDifference(PinholeCamera4<double>(base, {-0.12 * k, 0.05 * k, 0.001 * k, -0.0008 * k, 0.01 * k})) < 1e-6);
+    CHECK(worstJacobianDifference(PinholeCameraFisheye<double>(base, {0.05 * k, -0.01 * k, 0.002 * k, -0.0005 * k})) < 1e-6);
+  }
+  // Single precision cameras: the analytic Jacobian is worked out in double, so it is the double camera's to
+  // the precision of the parameters (central differences in float are good to about 1%).
+  const PinholeCamera4<float> single(PinholeCamera0<float>(245.0f, 318.0f, 610.0f, 590.0f, R.cast<float>(), Vector<float, 3>(0.1f, -0.2f, 0.3f), IndexRange<2>({{0, 479}, {0, 639}})), {-0.12f, 0.05f, 0.001f, -0.0008f, 0.01f});
+  const PinholeCamera4<double> same(base, {double(-0.12f), double(0.05f), double(0.001f), double(-0.0008f), double(0.01f)});
+  Matrix<double, 2, 9> Jsingle;
+  Matrix<double, 2, 9> Jsame;
+  const Vector<double, 3> x = R.transpose() * (Vector<double, 3>(0.6, -0.9, 2.5) - Vector<double, 3>(0.1, -0.2, 0.3));
+  REQUIRE(projectIntrinsicsJacobian(Jsingle, single, x));
+  REQUIRE(projectIntrinsicsJacobian(Jsame, same, x));
+  CHECK((Jsingle - Jsame).cwiseAbs().maxCoeff() < 1e-4 * Jsame.cwiseAbs().maxCoeff());
 }
 
 TEST_CASE("PinholeCamera2 calibrates, with its distortion scaled to the normalised image plane")

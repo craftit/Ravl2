@@ -26,6 +26,11 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- The Jacobian of a projection with respect to the camera's intrinsics (`projectIntrinsicsJacobian()`, and so
+  `reprojectionResidual()` with `Jcamera`) is analytic for every camera in `CameraIntrinsics.hh`, instead of
+  central differences: `PinholeCamera4` 512 -> 12 ns, the fisheye 43 us -> 50 ns. Values change by the central
+  differences' error (about 1e-7 relative). The numerical one is `projectIntrinsicsJacobianNumerical()`, used for
+  camera types whose `CameraIntrinsics` has no `jacobian()`.
 - `previous()` on video files keeps the frames it decodes on its way to the frame before (up to
   `FileOptions::stepBackFrames`, 32 by default; load hint `"stepBackFrames"`), so the next steps back take one
   instead of decoding from the keyframe again, and stepping forward with `next()` and back again stays cheap. A
