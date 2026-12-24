@@ -170,6 +170,25 @@ TEST_CASE("Manifold steps follow the stated conventions")
   }
 }
 
+TEST_CASE("Manifold local() is the step that retract() takes from one state to another")
+{
+  auto check = [](auto from, const auto &delta) {
+    using StateT = decltype(from);
+    StateT to = from;
+    retract(to, delta);
+    const auto back = Manifold<StateT>::local(from, to);
+    CHECK((back - delta).norm() < 1e-9);
+  };
+  check(1.5, Vector<double, 1>(0.25));
+  check(Vector<double, 3>(1, 2, 3), Vector<double, 3>(0.1, -0.2, 0.3));
+  check(Quaternion<double>::fromRotationVector({0.3, -0.2, 1.0}), Vector<double, 3>(0.2, 0.1, -0.4));
+  Vector<double, 6> poseStep;
+  poseStep << 0.02, -0.01, 0.03, 0.1, 0.2, -0.3;
+  check(somePose(), poseStep);
+  check(UnitVector<double, 4>(Vector<double, 4>(1, -2, 0.5, 3)), Vector<double, 3>(0.1, -0.05, 0.2));
+  check(std::tuple<Isometry3<double>, double>(somePose(), 2.0), (Vector<double, 7>() << poseStep, 0.5).finished());
+}
+
 TEST_CASE("Residual Jacobians agree with numerical differences")
 {
   const Isometry3<double> pose = somePose();

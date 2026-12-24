@@ -33,7 +33,7 @@ in `src/Ravl2/LeastSquares/ReadMe.md`.
   small dense system of poses and global values, the pattern EnkiVision measured on its turntable meshes. About
   2 s an iteration at 20,000 vertices and 110 views, on Eigen alone (no CHOLMOD, no GPL).
 - **Stage 3, done:** covariances of kept and eliminated blocks, `removeBlock()` for sliding windows, blocks of
-  run-time size. Left: marginalising removed blocks into a prior automatically.
+  run-time size, and `marginalise()`, which keeps what removed blocks' terms said as a prior (2026-12-24).
 - **Done:** the fundamental matrix (new type, rank 2 by construction; eight-point fit, robust fit, Sampson
   residual) and camera intrinsics as unknowns (calibration from chart views with `SparseLM`; `PinholeCamera2`
   too, 2026-12-24). Left for calibration: detecting the chart and finding starting poses. The essential matrix is written too, with
@@ -59,7 +59,7 @@ Left in the library, none blocking, roughly by use:
 - A scale unknown (a similarity, or a scale block) for building from photos without depth. EnkiVision: later.
 - Calibration: chart detection and starting poses (see section 4). (An analytic Jacobian for the intrinsics:
   done, 2026-12-24.)
-- `SparseLM`: marginalising removed blocks into a prior automatically; covariances between an eliminated block
+- `SparseLM`: covariances between an eliminated block
   and another; the report's `weakestPivot` when the kept system is factorised sparsely, and for eliminated
   blocks.
 - Measure `weakestPivot` on a nearly open fit (a second face seen at a grazing angle); none has turned up.

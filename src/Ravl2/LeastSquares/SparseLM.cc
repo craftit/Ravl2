@@ -1027,4 +1027,210 @@ namespace Ravl2
     return std::sqrt(sum);
   }
 
+
+  void SparseLM::collectMarginal(Marginal &marginal, double scale, const Eigen::MatrixXd &W, const Eigen::VectorXd &r, std::span<const MarginalPart> parts)
+  {
+    // Where each part is in the system, adding blocks met for the first time.
+    std::vector<Eigen::Index> at(parts.size(), -1);
+    for(size_t i = 0; i < parts.size(); i++) {
+      const uint32_t index = parts[i].index;
+      const BlockInfo &info = m_blocks[index];
+      RavlAssertMsg(!info.removed, "A term depends on block {}, which was removed.", index);
+      if(info.fixed)
+        continue;
+      if(marginal.offsetOf[index] < 0) {
+        const Eigen::Index n = marginal.H.rows();
+        marginal.offsetOf[index] = n;
+        marginal.blocks.push_back(index);
+        marginal.H.conservativeResize(n + info.size, n + info.size);
+        marginal.H.bottomRows(info.size).setZero();
+        marginal.H.rightCols(info.size).setZero();
+        marginal.g.conservativeResize(n + info.size);
+        marginal.g.tail(info.size).setZero();
+      }
+      at[i] = marginal.offsetOf[index];
+    }
+    const Eigen::VectorXd Wr = W * r;
+    for(size_t i = 0; i < parts.size(); i++) {
+      if(at[i] < 0)
+        continue;
+      const Eigen::MatrixXd &Ji = parts[i].J;
+      marginal.g.segment(at[i], Ji.cols()) += scale * (Ji.transpose() * Wr);
+      const Eigen::MatrixXd WJi = W * Ji;
+      for(size_t j = 0; j < parts.size(); j++) {
+        if(at[j] < 0)
+          continue;
+        const Eigen::MatrixXd &Jj = parts[j].J;
+        marginal.H.block(at[j], at[i], Jj.cols(), Ji.cols()) += scale * (Jj.transpose() * WJi);
+      }
+    }
+  }
+
+  void SparseLM::priorResidual(const Prior &prior, Eigen::VectorXd &r, std::vector<Eigen::MatrixXd> *J) const
+  {
+    Eigen::VectorXd delta(static_cast<Eigen::Index>(prior.size));
+    std::vector<uint8_t, Eigen::aligned_allocator<uint8_t>> moved;
+    Eigen::VectorXd ahead;
+    Eigen::VectorXd behind;
+    if(J != nullptr)
+      J->resize(prior.blocks.size());
+    for(size_t b = 0; b < prior.blocks.size(); b++) {
+      const BlockInfo &info = m_blocks[prior.blocks[b]];
+      const uint8_t *anchor = prior.anchor.data() + prior.anchorAt[b];
+      const Eigen::Index n = info.size;
+      info.local(anchor, info.state, delta.data() + prior.start[b], info.size);
+      if(J == nullptr)
+        continue;
+      // d delta / d step, by central differences (the identity when the block is where the prior was made).
+      Eigen::MatrixXd D(n, n);
+      constexpr double h = 1e-6;
+      moved.resize(info.bytes);
+      ahead.resize(n);
+      behind.resize(n);
+      for(Eigen::Index k = 0; k < n; k++) {
+        Eigen::VectorXd step = Eigen::VectorXd::Zero(n);
+        step[k] = h;
+        std::memcpy(moved.data(), info.state, info.bytes);
+        info.retract(moved.data(), step.data(), info.size);
+        info.local(anchor, moved.data(), ahead.data(), info.size);
+        step[k] = -h;
+        std::memcpy(moved.data(), info.state, info.bytes);
+        info.retract(moved.data(), step.data(), info.size);
+        info.local(anchor, moved.data(), behind.data(), info.size);
+        D.col(k) = (ahead - behind) / (2 * h);
+      }
+      (*J)[b] = prior.L.middleCols(prior.start[b], n) * D;
+    }
+    r = prior.r0 + prior.L * delta;
+  }
+
+  void SparseLM::addPriorTerms(Accumulator &acc)
+  {
+    Eigen::VectorXd r;
+    std::vector<Eigen::MatrixXd> J;
+    for(size_t p = 0; p < m_priors.size(); p++) {
+      const Prior &prior = m_priors[p];
+      if(acc.m_marginal != nullptr) {
+        // marginalise(): only the priors on the blocks being removed, which are folded into the new one.
+        bool touches = false;
+        for(const uint32_t index : prior.blocks)
+          touches = touches || acc.m_marginal->removing[index] != 0;
+        if(!touches)
+          continue;
+        acc.m_marginal->priorUsed[p] = 1;
+      }
+      priorResidual(prior, r, acc.m_jacobian ? &J : nullptr);
+      const double w = acc.note(prior.group, r.squaredNorm());
+      if(!acc.m_jacobian || !(w > 0))
+        continue;
+      if(acc.m_marginal != nullptr) {
+        std::vector<MarginalPart> parts;
+        for(size_t b = 0; b < prior.blocks.size(); b++)
+          parts.push_back({prior.blocks[b], J[b]});
+        collectMarginal(*acc.m_marginal, w, Eigen::MatrixXd::Identity(r.size(), r.size()), r, parts);
+        continue;
+      }
+      for(size_t a = 0; a < prior.blocks.size(); a++) {
+        const Block blockA {prior.blocks[a]};
+        if(m_blocks[blockA.index].fixed)
+          continue;
+        const Eigen::VectorXd g = w * (J[a].transpose() * r);
+        addGradientValues(blockA, g.data());
+        for(size_t b = 0; b <= a; b++) {
+          const Block blockB {prior.blocks[b]};
+          if(m_blocks[blockB.index].fixed)
+            continue;
+          const Eigen::MatrixXd P = w * (J[a].transpose() * J[b]);
+          addHessianValues(blockA, blockB, P.data(), a == b);
+        }
+      }
+    }
+  }
+
+  void SparseLM::schurComplement(Eigen::MatrixXd &Hkeep, Eigen::VectorXd &gkeep, const Eigen::MatrixXd &H, const Eigen::VectorXd &g,
+                                 const std::vector<Eigen::Index> &keep, const std::vector<Eigen::Index> &out)
+  {
+    Hkeep = H(keep, keep);
+    gkeep = g(keep);
+    if(out.empty())
+      return;
+    // A pseudo-inverse of the part taken off: a direction of it that nothing fixed says nothing about the rest.
+    const Eigen::MatrixXd Hoo = H(out, out);
+    const Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eigen(0.5 * (Hoo + Hoo.transpose()));
+    const Eigen::VectorXd values = eigen.eigenvalues();
+    const double largest = values.cwiseAbs().maxCoeff();
+    Eigen::VectorXd inverse = Eigen::VectorXd::Zero(values.size());
+    for(Eigen::Index i = 0; i < values.size(); i++)
+      if(values[i] > 1e-12 * largest)
+        inverse[i] = 1.0 / values[i];
+    const Eigen::MatrixXd Hko = H(keep, out);
+    const Eigen::MatrixXd scaled = Hko * eigen.eigenvectors();
+    Hkeep -= scaled * inverse.asDiagonal() * scaled.transpose();
+    gkeep -= scaled * inverse.asDiagonal() * (eigen.eigenvectors().transpose() * g(out));
+    Hkeep = 0.5 * (Hkeep + Hkeep.transpose()).eval();
+  }
+
+  void SparseLM::factorPrior(Prior &prior, const Eigen::MatrixXd &H, const Eigen::VectorXd &g)
+  {
+    // H = V diag(l) V^T: L = diag(sqrt l) V^T and r0 = diag(1/sqrt l) V^T g, over the directions H says
+    // something about, give |r0 + L delta|^2 / 2 = constant + g^T delta + delta^T H delta / 2.
+    const Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eigen(H);
+    const Eigen::VectorXd values = eigen.eigenvalues();
+    const double largest = values.size() > 0 ? values.cwiseAbs().maxCoeff() : 0.0;
+    std::vector<Eigen::Index> used;
+    for(Eigen::Index i = 0; i < values.size(); i++)
+      if(values[i] > 1e-12 * largest && values[i] > 0)
+        used.push_back(i);
+    const auto rank = static_cast<Eigen::Index>(used.size());
+    prior.L.resize(rank, H.cols());
+    prior.r0.resize(rank);
+    for(Eigen::Index k = 0; k < rank; k++) {
+      const double root = std::sqrt(values[used[static_cast<size_t>(k)]]);
+      const Eigen::VectorXd v = eigen.eigenvectors().col(used[static_cast<size_t>(k)]);
+      prior.L.row(k) = root * v.transpose();
+      prior.r0[k] = v.dot(g) / root;
+    }
+  }
+
+  void SparseLM::removeFromPriors(uint32_t index)
+  {
+    for(size_t p = m_priors.size(); p-- > 0;) {
+      Prior &prior = m_priors[p];
+      const auto found = std::find(prior.blocks.begin(), prior.blocks.end(), index);
+      if(found == prior.blocks.end())
+        continue;
+      const size_t which = static_cast<size_t>(found - prior.blocks.begin());
+      // The prior's own system in delta, at the point it was made: H = L^T L, g = L^T r0.
+      const Eigen::MatrixXd H = prior.L.transpose() * prior.L;
+      const Eigen::VectorXd g = prior.L.transpose() * prior.r0;
+      std::vector<Eigen::Index> keep;
+      std::vector<Eigen::Index> out;
+      Prior next;
+      next.group = prior.group;
+      for(size_t b = 0; b < prior.blocks.size(); b++) {
+        const Eigen::Index n = m_blocks[prior.blocks[b]].size;
+        for(Eigen::Index k = 0; k < n; k++)
+          (b == which ? out : keep).push_back(prior.start[b] + k);
+        if(b == which)
+          continue;
+        next.blocks.push_back(prior.blocks[b]);
+        next.start.push_back(static_cast<uint32_t>(next.size));
+        next.addAnchor(prior.anchor.data() + prior.anchorAt[b], m_blocks[prior.blocks[b]].bytes);
+        next.size += static_cast<size_t>(n);
+      }
+      if(next.blocks.empty()) {
+        m_priors.erase(m_priors.begin() + static_cast<std::ptrdiff_t>(p));
+        continue;
+      }
+      Eigen::MatrixXd Hkeep;
+      Eigen::VectorXd gkeep;
+      schurComplement(Hkeep, gkeep, H, g, keep, out);
+      factorPrior(next, Hkeep, gkeep);
+      if(next.L.rows() > 0)
+        prior = std::move(next);
+      else
+        m_priors.erase(m_priors.begin() + static_cast<std::ptrdiff_t>(p));
+    }
+  }
+
 }// namespace Ravl2

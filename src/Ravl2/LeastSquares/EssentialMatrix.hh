@@ -94,6 +94,12 @@ namespace Ravl2
       Manifold<UnitVector<RealT, 3>>::retract(direction, delta.template tail<2>());
       x = EssentialMatrix<RealT>(q, direction.vector());
     }
+    static Vector<double, 5> local(const EssentialMatrix<RealT> &from, const EssentialMatrix<RealT> &to)
+    {
+      Vector<double, 5> delta;
+      delta << Manifold<Quaternion<RealT>>::local(from.rotation(), to.rotation()), Manifold<UnitVector<RealT, 3>>::local(from.direction(), to.direction());
+      return delta;
+    }
   };
 
   //! The derivative of an essential matrix with respect to each element of its step.

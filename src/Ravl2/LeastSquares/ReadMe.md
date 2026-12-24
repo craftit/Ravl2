@@ -383,9 +383,23 @@ where the size is known. They can be kept or `Eliminate::Sparse`, not `Eliminate
 
 `removeBlock(block)` forgets one block and frees its handle for the next `addBlock()`; the other handles, the
 term groups and the damping are kept. So a window can slide along a track without the caller renumbering
-anything. What the removed block's terms said about the others is lost unless a prior takes their place:
-`covariance()` of a block that stays, taken before the removal, gives that prior's weight
-(`priorResidual()` in `Residuals.hh`).
+anything. What the removed block's terms said about the others is lost, unless the block leaves by
+`marginalise()` instead.
+
+`marginalise(blocks, terms, group)` linearises the terms on `blocks` at the current state, eliminates `blocks`
+from them (the Schur complement, with a pseudo-inverse for directions nothing fixes), and keeps the result as a
+quadratic prior on the blocks they were linked to: r = r0 + L·δ, δ being how far each of those has moved since
+(`Manifold::local()`). Every later solve and `computeCovariance()` adds it, in the term group given (give it one
+with the plain kernel). Then `blocks` are removed. Priors on the blocks that leave are folded into the new one,
+so a sliding window keeps one prior; `removeBlock()` of a block a prior is on marginalises it out of the prior.
+It returns false, changing nothing, if the blocks are linked to a Schur block (a point a leaving pose saw:
+marginalise the point too, or drop its term first) or to one whose `Manifold` has no `local()`.
+
+With linear terms it is exact: a window of four points sliding along a track, marginalising the oldest each
+time (moved off its optimum first), ends where solving the whole track at once does, to 1e-9. On a loop of
+poses, marginalising three at the optimum leaves the others there and their covariances unchanged (1e-6). With
+non-linear terms the prior is fixed at the state it was made at, as in any sliding-window filter: solve first.
+`priorResidual()` in `Residuals.hh` remains for a prior the caller makes (from `covariance()`).
 
 ### Timing at the size of a model-building problem
 
@@ -407,7 +421,8 @@ that is not very empty. Covariances of the kept blocks took a further second.
 
 ### What is not done
 
-- Marginalising removed blocks into a prior automatically. The caller adds the prior, as above.
+- A prior from `marginalise()` keeps the state it was made at (no first-estimate Jacobians are imposed on the
+  terms that remain, so a window that moves a long way can become a little overconfident).
 - `Eliminate::Sparse` leaves a dense kept system. Eliminating a connected mesh links every kept block that sees
   it to every other, so this is in the mathematics, not the code. With many poses that each see little of the
   mesh, register the offsets as `Eliminate::No`: the whole system is then stored and factorised sparsely. When

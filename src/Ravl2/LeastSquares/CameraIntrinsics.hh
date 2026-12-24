@@ -321,6 +321,10 @@ namespace Ravl2
     {
       CameraIntrinsics<CameraT>::set(x, (CameraIntrinsics<CameraT>::get(x) + delta).eval());
     }
+    static Vector<double, tangentSize> local(const CameraT &from, const CameraT &to)
+    {
+      return CameraIntrinsics<CameraT>::get(to) - CameraIntrinsics<CameraT>::get(from);
+    }
   };
 
   //! @brief The Jacobian of a projected point with respect to a step of the camera's intrinsics, by central

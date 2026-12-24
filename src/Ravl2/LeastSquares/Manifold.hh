@@ -33,6 +33,7 @@
 #include <array>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include "Ravl2/Types.hh"
 #include "Ravl2/Geometry/Quaternion.hh"
 #include "Ravl2/Geometry/Isometry3.hh"
@@ -43,6 +44,9 @@ namespace Ravl2
   //! A specialisation provides:
   //! - `static constexpr int tangentSize`: the degrees of freedom.
   //! - `static void retract(StateT &x, const Vector<double, tangentSize> &delta)`: move x by a step.
+  //! - Optionally `static Vector<double, tangentSize> local(const StateT &from, const StateT &to)`: the step that
+  //!   takes 'from' to 'to', so retract(from, local(from, to)) gives 'to'. SparseLM::marginalise() needs it,
+  //!   for a prior to see how far its blocks have moved.
   template <typename StateT, typename EnableT = void>
   struct Manifold;
 
@@ -51,6 +55,12 @@ namespace Ravl2
   concept FixedManifold = requires(StateT &x, const Vector<double, Manifold<StateT>::tangentSize> &delta) {
     requires Manifold<StateT>::tangentSize > 0;
     Manifold<StateT>::retract(x, delta);
+  };
+
+  //! A fixed-size unknown whose Manifold also gives local(), the step from one state to another.
+  template <typename StateT>
+  concept LocalManifold = FixedManifold<StateT> && requires(const StateT &from, const StateT &to) {
+    { Manifold<StateT>::local(from, to) } -> std::convertible_to<Vector<double, Manifold<StateT>::tangentSize>>;
   };
 
   //! The matrix [v]x, for which [v]x * a == v.cross(a).
@@ -72,6 +82,10 @@ namespace Ravl2
     {
       x += static_cast<RealT>(delta[0]);
     }
+    static Vector<double, 1> local(const RealT &from, const RealT &to)
+    {
+      return Vector<double, 1>(static_cast<double>(to) - static_cast<double>(from));
+    }
   };
 
   //! A fixed-size vector or point.
@@ -81,6 +95,10 @@ namespace Ravl2
     static void retract(Eigen::Matrix<RealT, N, 1> &x, const Vector<double, N> &delta)
     {
       x += delta.template cast<RealT>();
+    }
+    static Vector<double, N> local(const Eigen::Matrix<RealT, N, 1> &from, const Eigen::Matrix<RealT, N, 1> &to)
+    {
+      return to.template cast<double>() - from.template cast<double>();
     }
   };
 
@@ -93,6 +111,13 @@ namespace Ravl2
       const Vector<RealT, 3> w = delta.template cast<RealT>();
       x = Quaternion<RealT>::fromRotationVector(w) * x;
       x.normalise();
+    }
+    //! log(to * from^-1).
+    static Vector<double, 3> local(const Quaternion<RealT> &from, const Quaternion<RealT> &to)
+    {
+      Quaternion<RealT> d = to * from.inverse();
+      d.normalise();
+      return d.rotationVector().template cast<double>();
     }
   };
 
@@ -109,6 +134,15 @@ namespace Ravl2
       q.normalise();
       const Vector<RealT, 3> t = dq.template rotate<RealT>(x.translation()) + v;
       x = Isometry3<RealT>(q, t);
+    }
+    //! w = log(R_to R_from^-1), v = t_to - exp(w) t_from.
+    static Vector<double, 6> local(const Isometry3<RealT> &from, const Isometry3<RealT> &to)
+    {
+      const Vector<double, 3> w = Manifold<Quaternion<RealT>>::local(from.rotation(), to.rotation());
+      const Quaternion<RealT> dq = Quaternion<RealT>::fromRotationVector(w.template cast<RealT>());
+      Vector<double, 6> delta;
+      delta << w, (to.translation() - dq.template rotate<RealT>(from.translation())).template cast<double>();
+      return delta;
     }
   };
 
@@ -167,6 +201,14 @@ namespace Ravl2
       const Vector<RealT, N - 1> d = delta.template cast<RealT>();
       x = UnitVector<RealT, N>((x.vector() + x.tangentBasis() * d).eval());
     }
+    //! The step along from's tangent basis to the point where to's line meets the plane touching 'from'. 'to'
+    //! must be within 90 degrees of 'from'.
+    static Vector<double, N - 1> local(const UnitVector<RealT, N> &from, const UnitVector<RealT, N> &to)
+    {
+      const Vector<double, N> a = from.vector().template cast<double>();
+      const Vector<double, N> b = to.vector().template cast<double>();
+      return from.tangentBasis().template cast<double>().transpose() * (b / a.dot(b));
+    }
   };
 
   //! Several unknowns together: their steps follow one another, in order.
@@ -179,6 +221,13 @@ namespace Ravl2
     {
       int at = 0;
       std::apply([&](auto &...part) { (retractPart(part, delta, at), ...); }, x);
+    }
+    //! Each part's local(), in order (each part must have one).
+    static Vector<double, tangentSize> local(const std::tuple<StateTs...> &from, const std::tuple<StateTs...> &to)
+    {
+      Vector<double, tangentSize> delta;
+      localParts(delta, from, to, std::index_sequence_for<StateTs...> {});
+      return delta;
     }
 
     //! Where in the step the i'th unknown starts.
@@ -193,6 +242,15 @@ namespace Ravl2
     }
 
   private:
+    template <size_t... Is>
+    static void localParts(Vector<double, tangentSize> &delta, const std::tuple<StateTs...> &from, const std::tuple<StateTs...> &to,
+                           std::index_sequence<Is...>)
+    {
+      ((delta.template segment<Manifold<std::tuple_element_t<Is, std::tuple<StateTs...>>>::tangentSize>(offset<Is>()) =
+          Manifold<std::tuple_element_t<Is, std::tuple<StateTs...>>>::local(std::get<Is>(from), std::get<Is>(to))),
+       ...);
+    }
+
     template <typename PartT>
     static void retractPart(PartT &part, const Vector<double, tangentSize> &delta, int &at)
     {

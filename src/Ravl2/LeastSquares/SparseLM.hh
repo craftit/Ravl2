@@ -66,6 +66,7 @@
 
 #include <chrono>
 #include <cstring>
+#include <span>
 #include <vector>
 #include "Ravl2/LeastSquares/LevenbergMarquardt.hh"
 
@@ -155,6 +156,12 @@ namespace Ravl2
         const Vector<double, n> step = Eigen::Map<const Vector<double, n>>(delta);
         Manifold<StateT>::retract(*static_cast<StateT *>(state), step);
       };
+      if constexpr(LocalManifold<StateT>) {
+        info.local = [](const void *from, const void *to, double *delta, uint32_t) {
+          Eigen::Map<Vector<double, n>> out(delta);
+          out = Manifold<StateT>::local(*static_cast<const StateT *>(from), *static_cast<const StateT *>(to));
+        };
+      }
       info.size = static_cast<uint8_t>(n);
       info.bytes = static_cast<uint32_t>(sizeof(StateT));
       info.eliminated = eliminate == Eliminate::Schur;
@@ -178,6 +185,12 @@ namespace Ravl2
         for(uint32_t i = 0; i < size; i++)
           values[i] += delta[i];
       };
+      info.local = [](const void *from, const void *to, double *delta, uint32_t size) {
+        const auto *a = static_cast<const double *>(from);
+        const auto *b = static_cast<const double *>(to);
+        for(uint32_t i = 0; i < size; i++)
+          delta[i] = b[i] - a[i];
+      };
       info.size = static_cast<uint8_t>(x.size());
       info.bytes = static_cast<uint32_t>(static_cast<size_t>(x.size()) * sizeof(double));
       info.interior = eliminate == Eliminate::Sparse;
@@ -187,12 +200,14 @@ namespace Ravl2
     //! @brief Forget one block, for problems that change a little between solves (a sliding window).
     //! Its handle must not be used again; a later addBlock() may give the same handle to a new block. The
     //! handles of the other blocks, the term groups and the damping are kept. Terms that depended on the block
-    //! must no longer be added: what they said about the other blocks is lost unless a prior is put in their
-    //! place (see covariance()).
+    //! must no longer be added: what they said about the other blocks is lost, unless the block is removed with
+    //! marginalise() instead. A prior from marginalise() that covers the block keeps what it said about the
+    //! others (the block is marginalised out of it).
     void removeBlock(Block block)
     {
       BlockInfo &info = m_blocks.at(block.index);
       RavlAssertMsg(!info.removed, "SparseLM::removeBlock: block {} was already removed.", block.index);
+      removeFromPriors(block.index);
       info = BlockInfo();
       info.removed = true;
       info.fixed = true;
@@ -223,11 +238,61 @@ namespace Ravl2
       return m_blocks.size() - m_freeBlocks.size();
     }
 
-    //! Forget every block. Term groups and their kernels are kept.
+    //! Forget every block, and the priors from marginalise(). Term groups and their kernels are kept.
     void clearBlocks()
     {
       m_blocks.clear();
       m_freeBlocks.clear();
+      m_priors.clear();
+      invalidateLayout();
+    }
+
+    //! @brief Remove blocks, keeping what their terms said about the other blocks as a prior on those.
+    //!
+    //! For a sliding window: when an old pose leaves, the measurements that linked it to the poses that stay
+    //! still say something about those, and dropping them throws that away (and with it, often, the gauge).
+    //! This linearises the terms that depend on 'blocks' (and any earlier prior on them) at the current state,
+    //! eliminates 'blocks' from them (the Schur complement), and keeps the result as a quadratic prior on the
+    //! blocks they were linked to. Every later solve adds it: r = r0 + L delta, where delta is how far each of
+    //! those blocks has moved since (its Manifold's local()). Then 'blocks' are removed, as removeBlock().
+    //!
+    //! @code
+    //! // The window moves on: the oldest pose goes, and so do the points only it saw.
+    //! std::vector<SparseLM::Block> leaving {poseIds.front()};
+    //! for(size_t p : pointsOnlySeenBy(0)) leaving.push_back(pointIds[p]);
+    //! problem.marginalise(leaving, terms, priorGroup);
+    //! // ...stop adding their terms, add the new pose and its terms, solve again.
+    //! @endcode
+    //!
+    //! The prior is fixed at the linearisation it was made at (as in any sliding-window filter): solve before
+    //! marginalising, so the state it is made at is a good one.
+    //! @param blocks The blocks to remove. Their terms must not be added after this.
+    //! @param terms The term function, as given to solve(); only its terms on 'blocks' are used.
+    //! @param group The term group the prior's cost is counted in. Its kernel applies to the prior: give the
+    //!        prior a group of its own with the plain (default) kernel.
+    //! @return False, changing nothing, if a block the terms link 'blocks' to is a Schur block (a point seen by
+    //!         a pose that leaves: marginalise the point too, or stop adding the terms that link them first),
+    //!         or has no local() in its Manifold, or a term is not finite. Blocks held fixed get no prior.
+    template <typename TermsT>
+    bool marginalise(std::span<const Block> blocks, TermsT &&terms, size_t group = 0);
+
+    //! As marginalise() above, for one block.
+    template <typename TermsT>
+    bool marginalise(Block block, TermsT &&terms, size_t group = 0)
+    {
+      return marginalise(std::span<const Block>(&block, 1), std::forward<TermsT>(terms), group);
+    }
+
+    //! The number of priors marginalise() has made that are in use.
+    [[nodiscard]] size_t priorCount() const
+    {
+      return m_priors.size();
+    }
+
+    //! Forget the priors marginalise() made.
+    void clearPriors()
+    {
+      m_priors.clear();
       invalidateLayout();
     }
 
@@ -372,6 +437,8 @@ namespace Ravl2
     struct BlockInfo {
       void *state = nullptr;
       void (*retract)(void *, const double *, uint32_t) = nullptr;
+      //! The step from one state to another (Manifold::local), or null if the Manifold has none.
+      void (*local)(const void *, const void *, double *, uint32_t) = nullptr;
       uint32_t bytes = 0;
       uint32_t offset = 0;//!< Reduced: first unknown in the reduced system. Eliminated: index among those.
       uint32_t slot = 0;//!< Reduced: the slot of its diagonal block.
@@ -426,6 +493,56 @@ namespace Ravl2
         stats.assign(groups, GroupReport());
       }
     };
+
+    //! A prior made by marginalise(): r = r0 + L delta, delta being how far its blocks have moved since.
+    struct Prior {
+      std::vector<uint32_t> blocks;//!< By index.
+      std::vector<uint32_t> start;//!< Where each block's part of delta starts.
+      std::vector<uint32_t> anchorAt;//!< Where each block's state at the time is in 'anchor'.
+      //! The blocks' states when the prior was made, as bytes, each at a multiple of 64 (aligned for any type).
+      std::vector<uint8_t, Eigen::aligned_allocator<uint8_t>> anchor;
+      size_t size = 0;//!< Unknowns.
+      //! Add a block's state.
+      void addAnchor(const void *state, uint32_t bytes)
+      {
+        const size_t at = (anchor.size() + 63) / 64 * 64;
+        anchorAt.push_back(static_cast<uint32_t>(at));
+        anchor.resize(at + bytes);
+        std::memcpy(anchor.data() + at, state, bytes);
+      }
+      Eigen::MatrixXd L;
+      Eigen::VectorXd r0;
+      size_t group = 0;
+    };
+    std::vector<Prior> m_priors;
+
+    //! A term's Jacobian with respect to one block, for marginalise().
+    struct MarginalPart {
+      uint32_t index = 0;
+      Eigen::MatrixXd J;
+    };
+    //! The normal equations of the terms on the blocks marginalise() removes, over every block they reach.
+    struct Marginal {
+      std::vector<uint8_t> removing;//!< By block index.
+      std::vector<int64_t> offsetOf;//!< By block index: where it is in H, or -1.
+      std::vector<uint32_t> blocks;//!< In the order they were met.
+      std::vector<uint8_t> priorUsed;//!< By prior: it is on a block being removed, and is folded in.
+      Eigen::MatrixXd H;
+      Eigen::VectorXd g;
+    };
+    //! Add a term's part to a Marginal: scale J^T W J and scale J^T W r, over its blocks that are not fixed.
+    void collectMarginal(Marginal &marginal, double scale, const Eigen::MatrixXd &W, const Eigen::VectorXd &r, std::span<const MarginalPart> parts);
+    //! The prior's residual at the current state, and if J is given its Jacobian with respect to each block's step.
+    void priorResidual(const Prior &prior, Eigen::VectorXd &r, std::vector<Eigen::MatrixXd> *J) const;
+    //! Add the priors' terms (called after the term function on each pass).
+    void addPriorTerms(Accumulator &acc);
+    //! Marginalise a removed block out of the priors that cover it.
+    void removeFromPriors(uint32_t index);
+    //! Make the prior r = r0 + L delta whose cost is g^T delta + delta^T H delta / 2 (up to a constant).
+    static void factorPrior(Prior &prior, const Eigen::MatrixXd &H, const Eigen::VectorXd &g);
+    //! Take the unknowns 'out' off the system (H, g) over 'keep' (the Schur complement, with a pseudo-inverse).
+    static void schurComplement(Eigen::MatrixXd &Hkeep, Eigen::VectorXd &gkeep, const Eigen::MatrixXd &H, const Eigen::VectorXd &g,
+                                const std::vector<Eigen::Index> &keep, const std::vector<Eigen::Index> &out);
 
     using Matrix3T = Matrix<double, 3, 3>;
     using Vector3T = Vector<double, 3>;
@@ -642,10 +759,11 @@ namespace Ravl2
   class SparseLM::Accumulator
   {
   public:
-    Accumulator(SparseLM &solver, Sums &sums, bool jacobian)
+    Accumulator(SparseLM &solver, Sums &sums, bool jacobian, Marginal *marginal = nullptr)
         : m_solver(solver),
           m_sums(sums),
-          m_jacobian(jacobian)
+          m_jacobian(jacobian),
+          m_marginal(marginal)
     {}
 
     //! Are Jacobians wanted on this pass? When false, the Jacobians given to add() are not read.
@@ -679,6 +797,10 @@ namespace Ravl2
       const double w = note(group, rd.squaredNorm());
       if(!m_jacobian || !(w > 0))
         return;
+      if(m_marginal != nullptr) {
+        collect(w * inv * inv, Matrix<double, M, M>::Identity().eval(), Vector<double, M>(r), blocks...);
+        return;
+      }
       (m_solver.addGradient(blocks.block, blocks.jacobian, rd, w * inv), ...);
       addPairs(w * inv * inv, blocks...);
     }
@@ -711,6 +833,10 @@ namespace Ravl2
       const double w = note(group, rd.dot(Wr));
       if(!m_jacobian || !(w > 0))
         return;
+      if(m_marginal != nullptr) {
+        collect(w, W, rd, blocks...);
+        return;
+      }
       // J^T W r and Ja^T W Jb: each Jacobian is paired with itself times W.
       (m_solver.addGradient(blocks.block, blocks.jacobian, Wr, w), ...);
       addWeightedPairs(w, W, blocks...);
@@ -731,6 +857,19 @@ namespace Ravl2
     }
 
   private:
+    friend class SparseLM;
+
+    //! marginalise(): keep the term if it is on a block being removed.
+    template <int M, typename... JacobianTs>
+    void collect(double scale, const Matrix<double, M, M> &W, const Vector<double, M> &r, const BlockJacobian<JacobianTs> &...blocks)
+    {
+      const auto removing = [this](Block b) { return b.index < m_marginal->removing.size() && m_marginal->removing[b.index] != 0; };
+      if(!(removing(blocks.block) || ...))
+        return;
+      const std::array<MarginalPart, sizeof...(JacobianTs)> parts {MarginalPart {blocks.block.index, Eigen::MatrixXd(blocks.jacobian)}...};
+      m_solver.collectMarginal(*m_marginal, scale, Eigen::MatrixXd(W), Eigen::VectorXd(r), parts);
+    }
+
     template <typename FirstT, typename... RestTs>
     void addPairs(double scale, const BlockJacobian<FirstT> &first, const BlockJacobian<RestTs> &...rest)
     {
@@ -774,6 +913,7 @@ namespace Ravl2
     SparseLM &m_solver;
     Sums &m_sums;
     bool m_jacobian = true;
+    Marginal *m_marginal = nullptr;
   };
 
   template <typename JA, typename ResidualT>
@@ -901,6 +1041,7 @@ namespace Ravl2
       {
         Accumulator acc(*this, m_current, true);
         terms(acc);
+        addPriorTerms(acc);
       }
       finishLinearise();
       if(m_current.notFinite || m_current.terms == 0 || m_n == 0)
@@ -942,6 +1083,7 @@ namespace Ravl2
       m_current.clear(m_groups.size());
       Accumulator acc(*this, m_current, true);
       terms(acc);
+      addPriorTerms(acc);
       finishLinearise();
       m_timings.linearise += seconds(from);
     };
@@ -1008,6 +1150,7 @@ namespace Ravl2
       {
         Accumulator acc(*this, m_trial, false);
         terms(acc);
+        addPriorTerms(acc);
       }
       m_timings.cost += seconds(costFrom);
 
@@ -1050,6 +1193,70 @@ namespace Ravl2
       }
     }
     return finish();
+  }
+
+  template <typename TermsT>
+  bool SparseLM::marginalise(std::span<const Block> blocks, TermsT &&terms, size_t group)
+  {
+    RavlAssertMsg(group < m_groups.size(), "SparseLM::marginalise: group {} out of range.", group);
+    Marginal marginal;
+    marginal.removing.assign(m_blocks.size(), 0);
+    marginal.offsetOf.assign(m_blocks.size(), -1);
+    marginal.priorUsed.assign(m_priors.size(), 0);
+    for(const Block b : blocks) {
+      RavlAssertMsg(b.index < m_blocks.size() && !m_blocks[b.index].removed, "SparseLM::marginalise: block {} is not registered.", b.index);
+      marginal.removing[b.index] = 1;
+    }
+    Sums scratch;
+    scratch.clear(m_groups.size());
+    {
+      Accumulator acc(*this, scratch, true, &marginal);
+      terms(acc);
+      addPriorTerms(acc);
+    }
+    if(scratch.notFinite)
+      return false;
+    std::vector<Eigen::Index> keep;
+    std::vector<Eigen::Index> out;
+    std::vector<uint32_t> kept;
+    for(const uint32_t index : marginal.blocks) {
+      const BlockInfo &info = m_blocks[index];
+      const auto at = static_cast<Eigen::Index>(marginal.offsetOf[index]);
+      auto &list = marginal.removing[index] != 0 ? out : keep;
+      if(marginal.removing[index] == 0) {
+        if(info.eliminated || info.local == nullptr)
+          return false;
+        kept.push_back(index);
+      }
+      for(Eigen::Index k = 0; k < info.size; k++)
+        list.push_back(at + k);
+    }
+    // Fold in the priors on the blocks that go, and make the new one.
+    for(size_t p = m_priors.size(); p-- > 0;) {
+      if(marginal.priorUsed[p] != 0)
+        m_priors.erase(m_priors.begin() + static_cast<std::ptrdiff_t>(p));
+    }
+    if(!kept.empty()) {
+      Eigen::MatrixXd H;
+      Eigen::VectorXd g;
+      schurComplement(H, g, marginal.H, marginal.g, keep, out);
+      Prior prior;
+      prior.group = group;
+      for(const uint32_t index : kept) {
+        const BlockInfo &info = m_blocks[index];
+        prior.blocks.push_back(index);
+        prior.start.push_back(static_cast<uint32_t>(prior.size));
+        prior.addAnchor(info.state, info.bytes);
+        prior.size += info.size;
+      }
+      factorPrior(prior, H, g);
+      if(prior.L.rows() > 0)
+        m_priors.push_back(std::move(prior));
+    }
+    for(const Block b : blocks)
+      removeBlock(b);
+    invalidateLayout();
+    return true;
   }
 
 }// namespace Ravl2

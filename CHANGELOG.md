@@ -572,6 +572,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `SparseLM::marginalise()`: removes blocks (a pose leaving a sliding window, and the points only it saw) and
+  keeps what their terms said about the blocks that stay as a prior, added to every later solve. Priors on blocks
+  that leave are folded together; `removeBlock()` of a block a prior is on marginalises it out. `priorCount()`,
+  `clearPriors()`. `Manifold` specialisations gain `local(from, to)`, the step from one state to another (the
+  inverse of `retract()`), for every type in `Manifold.hh`, the essential matrix and camera intrinsics.
 - `PinholeCamera2` as an unknown for calibration (`LeastSquares/CameraIntrinsics.hh`): fx, fy, cx, cy and its k3,
   k5 scaled to the normalised image plane (k3 (fx sx)^2, k5 (fx sx)^4, about 0.1 rather than 1e-7 and 1e-13), so
   their steps and Jacobian columns are of a size with the others; the pixel sizes are held. A constructor

@@ -609,6 +609,192 @@ TEST_CASE("SparseLM blocks can be removed and added between solves, as a window 
   CHECK((estimate[0] - truth[0]).norm() < 1e-6);
 }
 
+TEST_CASE("SparseLM marginalises the blocks that leave a sliding window, giving the batch solution")
+{
+  // Points on a track, each tied to the next and to the one after by noisy steps, the first tied to where it
+  // is known to be. The terms are linear, so marginalising is exact wherever it is done: the window's final
+  // estimates must be those of solving the whole track at once.
+  const size_t length = 14;
+  const size_t window = 4;
+  std::mt19937 rng(21);
+  std::normal_distribution<double> noise(0.0, 0.01);
+  std::vector<Vector<double, 2>> truth;
+  for(size_t i = 0; i < length; i++)
+    truth.emplace_back(0.1 * static_cast<double>(i), 0.05 * std::sin(0.5 * static_cast<double>(i)));
+  struct Step {
+    size_t a = 0;
+    size_t b = 0;
+    Vector<double, 2> measured;
+  };
+  std::vector<Step> steps;
+  for(size_t i = 0; i + 1 < length; i++)
+    for(size_t k = 1; k <= 2 && i + k < length; k++)
+      steps.push_back({i, i + k, truth[i + k] - truth[i] + Vector<double, 2>(noise(rng), noise(rng))});
+  const Matrix<double, 2, 2> I2 = Matrix<double, 2, 2>::Identity();
+  const Matrix<double, 2, 2> minusI2 = -I2;
+
+  auto solveTrack = [&](bool slide) {
+    std::vector<Vector<double, 2>> estimate(length, Vector<double, 2>::Zero());
+    std::vector<SparseLM::Block> ids(length);
+    std::vector<uint8_t> present(length, 0);
+    SparseLM solver;
+    solver.setGroupCount(2);
+    auto terms = [&](auto &acc) {
+      if(present[0] != 0)
+        acc.add(0, estimate[0] - truth[0], 0.01, acc.block(ids[0], I2));
+      for(const Step &step : steps)
+        if(present[step.a] != 0 && present[step.b] != 0)
+          acc.add(0, (estimate[step.b] - estimate[step.a]) - step.measured, 0.01, acc.block(ids[step.b], I2), acc.block(ids[step.a], minusI2));
+    };
+    size_t first = 0;
+    for(size_t newest = 0; newest < length; newest++) {
+      if(newest > 0)
+        estimate[newest] = estimate[newest - 1];
+      ids[newest] = solver.addBlock(estimate[newest]);
+      present[newest] = 1;
+      if(!slide && newest + 1 < length)
+        continue;
+      if(slide && newest + 1 - first > window) {
+        // Move the oldest off the optimum first: with linear terms the prior must not depend on where it is made.
+        estimate[first] += Vector<double, 2>(0.03, -0.02);
+        REQUIRE(solver.marginalise(ids[first], terms, 1));
+        present[first] = 0;
+        first++;
+      }
+      const SolveReport report = solver.solve(LMOptions(), terms);
+      INFO(toString(report));
+      REQUIRE(report.usable());
+      if(slide && newest > window)
+        CHECK(solver.priorCount() == 1);
+    }
+    return estimate;
+  };
+  const std::vector<Vector<double, 2>> batch = solveTrack(false);
+  const std::vector<Vector<double, 2>> slid = solveTrack(true);
+  for(size_t i = length - window; i < length; i++)
+    CHECK((slid[i] - batch[i]).norm() < 1e-9);
+  // Without the prior the window would have nothing to hold it in place: what marginalising keeps matters.
+  CHECK((batch[length - 1] - truth[length - 1]).norm() < 0.05);
+}
+
+TEST_CASE("SparseLM's prior from marginalised poses keeps the optimum and the covariance of the poses that stay")
+{
+  // A loop of poses measured relative to each other, the first held. Marginalise three at the optimum: the
+  // others must stay where they are, and be known as well as before (the marginal covariance is unchanged).
+  const size_t n = 9;
+  std::vector<Isometry3<double>> truth;
+  for(size_t i = 0; i < n; i++) {
+    const double turn = 2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(n);
+    truth.emplace_back(Quaternion<double>::fromRotationVector({0.1 * std::sin(turn), turn, 0.05}), Vector<double, 3>(std::sin(turn), 0.1 * std::cos(2 * turn), 2.0 - std::cos(turn)));
+  }
+  std::mt19937 rng(5);
+  struct Link {
+    size_t a = 0;
+    size_t b = 0;
+    Isometry3<double> measured;
+  };
+  std::vector<Link> links;
+  Vector<double, 6> sigmas;
+  sigmas << 0.002, 0.002, 0.002, 0.001, 0.001, 0.001;
+  for(size_t i = 0; i < n; i++)
+    for(size_t k = 1; k <= 2; k++) {
+      const size_t b = (i + k) % n;
+      Isometry3<double> measured = truth[b] * truth[i].inverse();
+      Vector<double, 6> e;
+      for(int c = 0; c < 6; c++)
+        e[c] = Test::bundleUnit(rng) * sigmas[c];
+      retract(measured, e);
+      links.push_back({i, b, measured});
+    }
+  auto run = [&](bool viaRemove) {
+    std::vector<Isometry3<double>> poses = truth;
+    std::vector<uint8_t> present(n, 1);
+    SparseLM solver;
+    solver.setGroupCount(2);
+    std::vector<SparseLM::Block> ids;
+    for(auto &pose : poses)
+      ids.push_back(solver.addBlock(pose));
+    solver.setFixed(ids[0], true);
+    auto terms = [&](auto &acc) {
+      for(const Link &link : links) {
+        if(present[link.a] == 0 || present[link.b] == 0)
+          continue;
+        Vector<double, 6> r;
+        Matrix<double, 6, 6> JA;
+        Matrix<double, 6, 6> JB;
+        const bool jac = acc.wantsJacobian();
+        relativePoseResidual(r, jac ? &JA : nullptr, jac ? &JB : nullptr, poses[link.a], poses[link.b], link.measured);
+        acc.addWithSigmas(0, r, sigmas, acc.block(ids[link.a], JA), acc.block(ids[link.b], JB));
+      }
+    };
+    LMOptions options;
+    options.costTolerance = 1e-14;
+    options.stepTolerance = 1e-14;
+    REQUIRE(solver.solve(options, terms).usable());
+    REQUIRE(solver.computeCovariance(terms));
+    const std::vector<Isometry3<double>> optimum = poses;
+    std::vector<Eigen::MatrixXd> before;
+    for(size_t i = 4; i < n; i++)
+      before.push_back(solver.covariance(ids[i]));
+    const Eigen::MatrixXd crossBefore = solver.covariance(ids[5], ids[8]);
+
+    // Marginalise two together, then one more: the second folds the first prior into its own.
+    const std::array<SparseLM::Block, 2> leaving {ids[1], ids[2]};
+    REQUIRE(solver.marginalise(leaving, terms, 1));
+    present[1] = present[2] = 0;
+    CHECK(solver.priorCount() == 1);
+    REQUIRE(solver.marginalise(ids[3], terms, 1));
+    present[3] = 0;
+    CHECK(solver.priorCount() == 1);
+    CHECK(solver.blockCount() == n - 3);
+
+    const SolveReport report = solver.solve(options, terms);
+    INFO(toString(report));
+    REQUIRE(report.usable());
+    for(size_t i = 4; i < n; i++) {
+      CHECK((poses[i].translation() - optimum[i].translation()).norm() < 1e-8);
+      CHECK(Manifold<Isometry3<double>>::local(optimum[i], poses[i]).norm() < 1e-8);
+    }
+    REQUIRE(solver.computeCovariance(terms));
+    for(size_t i = 4; i < n; i++) {
+      const Eigen::MatrixXd after = solver.covariance(ids[i]);
+      INFO("pose " << i);
+      CHECK((after - before[i - 4]).norm() < 1e-6 * before[i - 4].norm());
+    }
+    CHECK((solver.covariance(ids[5], ids[8]) - crossBefore).norm() < 1e-6 * crossBefore.norm());
+
+    // Moving the poses off the optimum: the prior pulls them back to it, as the terms it replaced would have.
+    for(size_t i = 4; i < n; i++) {
+      Vector<double, 6> push;
+      push << 0.01, -0.02, 0.01, 0.02, 0.01, -0.01;
+      retract(poses[i], push);
+    }
+    // Start the damping afresh: the solves to 1e-14 above left it high, for steps too small to see here.
+    solver.setDamping(0);
+    REQUIRE(solver.solve(options, terms).usable());
+    for(size_t i = 4; i < n; i++)
+      CHECK(Manifold<Isometry3<double>>::local(optimum[i], poses[i]).norm() < 1e-6);
+
+    // Pose 4 leaves too, its links dropped first so that only the prior is on it. Removing it marginalises it
+    // out of the prior, as marginalise() does.
+    present[4] = 0;
+    if(viaRemove)
+      solver.removeBlock(ids[4]);
+    else
+      REQUIRE(solver.marginalise(ids[4], terms, 1));
+    CHECK(solver.priorCount() == 1);
+    solver.setDamping(0);
+    REQUIRE(solver.solve(options, terms).usable());
+    solver.clearPriors();
+    CHECK(solver.priorCount() == 0);
+    return poses;
+  };
+  const std::vector<Isometry3<double>> removed = run(true);
+  const std::vector<Isometry3<double>> marginalised = run(false);
+  for(size_t i = 5; i < n; i++)
+    CHECK(Manifold<Isometry3<double>>::local(marginalised[i], removed[i]).norm() < 1e-9);
+}
+
 TEST_CASE("SparseLM closes a loop of poses from relative poses, by sigmas or an information matrix alike")
 {
   // Twelve poses round a circle, each measured relative to the one before, and the last relative to the first.
