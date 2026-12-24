@@ -124,6 +124,6 @@ the SWIG bindings.
 
 - Video: decoding ahead on a background thread, so frames are ready while the caller is busy (next() no longer
   waits for the read-ahead; see CHANGELOG). Needs the decoder locked around seeks.
-- Video: stepping back with `previous()` decodes from the keyframe again for every step, and stepping into the
-  previous GOP decodes most of two GOPs (about 470 ms against 190 on EnkiAnnotate's 4K GoPro file). Keeping the
-  decoded frames of the current GOP would avoid both, at a cost in memory for 4K (unconverted frames).
+- Done (2026-12-24): `previous()` keeps the frames it decodes (`FileOptions::stepBackFrames`), so a step back
+  within a GOP takes a kept frame (4K HEVC: 260 -> 5 ms), and a step into the previous GOP no longer searches
+  from the same keyframe several times (1.9 -> 0.4 s). Left: check on EnkiAnnotate's GoPro file.

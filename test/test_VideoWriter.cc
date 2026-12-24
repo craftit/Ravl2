@@ -6,6 +6,7 @@
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <random>
 #include <string>
 #include <utility>
 
@@ -822,6 +823,9 @@ namespace Ravl2::Video
     options.hardwareDecode = false;
     options.deliverRgb = true;
     options.frameIndex = true;
+    // previous() keeping no frames, fewer than a GOP, and the default.
+    options.stepBackFrames = GENERATE(as<std::size_t> {}, 0, 3, 32);
+    INFO("stepBackFrames " << options.stepBackFrames);
     auto container = FfmpegMediaContainer::openFile(path.string(), options);
     REQUIRE(container.isSuccess());
     auto made = container.value()->createIterator(0);
@@ -867,6 +871,32 @@ namespace Ravl2::Video
         REQUIRE(it->previous().isSuccess());
         CHECK(frameNumber() == n);
       }
+    }
+    // A walk mostly backwards, with steps forward, from the last frame: previous() takes kept frames and
+    // decodes again where it must.
+    {
+      REQUIRE(it->seek(times.back(), SeekFlags::Precise).isSuccess());
+      std::mt19937 rng(3);
+      int n = count - 1;
+      for(int step = 0; step < 120; ++step) {
+        const bool back = (rng() % 3) != 0;
+        if(back && n > 0) {
+          REQUIRE(it->previous().isSuccess());
+          --n;
+        } else if(n + 1 < count) {
+          REQUIRE(it->next().isSuccess());
+          ++n;
+        } else {
+          continue;
+        }
+        INFO("step " << step);
+        CHECK(frameNumber() == n);
+        CHECK(it->currentFrame()->timestamp() == times[std::size_t(n)]);
+      }
+      // A seek forgets the kept frames.
+      REQUIRE(it->seek(times[20], SeekFlags::Precise).isSuccess());
+      REQUIRE(it->previous().isSuccess());
+      CHECK(frameNumber() == 19);
     }
     // From the end (past the last frame) back to the last.
     REQUIRE(it->seek(times.back(), SeekFlags::Precise).isSuccess());

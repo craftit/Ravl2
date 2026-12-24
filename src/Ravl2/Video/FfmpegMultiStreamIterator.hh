@@ -14,6 +14,7 @@
 #include <memory>
 #include <vector>
 #include <map>
+#include <deque>
 #include <queue>
 #include "Ravl2/Video/StreamIterator.hh"
 #include "Ravl2/Video/FfmpegMediaContainer.hh"
@@ -315,6 +316,29 @@ namespace Ravl2::Video
     bool m_wasSeekOperation = false;
     //! Timestamp of the last frame made current, so previous() can step back from the end of the stream.
     std::optional<MediaTime> m_lastFrameTime;
+
+    //! A decoded frame kept for previous(), and its local stream index.
+    struct KeptFrame
+    {
+      std::shared_ptr<Frame> frame;
+      std::size_t streamIndex = 0;
+    };
+    //! The frames just before the current one, in order, the last immediately before it, so previous() takes one
+    //! instead of decoding forward from a keyframe again (FileOptions::stepBackFrames at most). Valid only while
+    //! the current frame's time is m_keptBefore: a seek or a move elsewhere empties it; next() from that frame
+    //! adds the frame it leaves, so stepping back and forth stays cheap.
+    std::deque<KeptFrame> m_kept;
+    std::optional<MediaTime> m_keptBefore;
+    //! The time of the first frame read after the last seek to a keyframe: stepping back from it, previous()
+    //! starts its search further back.
+    std::optional<MediaTime> m_keyframeTime;
+
+    //! Forget the kept frames.
+    void clearKept()
+    {
+      m_kept.clear();
+      m_keptBefore.reset();
+    }
 
     //! Live devices running faster than asked: drops video frames to the rate asked for.
     FrameRateLimiter m_rateLimiter;

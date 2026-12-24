@@ -67,6 +67,11 @@ namespace Ravl2::Video
       //! own demuxer, by reading the file once without decoding (a large file takes as long as reading it); the
       //! first use waits for it. Through RavlIO: the load hint "frameIndex": true.
       bool frameIndex = false;
+      //! The most decoded frames previous() keeps, so that stepping back again takes one from them instead of
+      //! decoding forward from a keyframe once more. Each is a frame as decoded (4K 4:2:0 8-bit: about 12 MB), or
+      //! converted for frames next() stepped forward over. Kept until a seek, or while stepping back and forth
+      //! across them. 0 keeps none. Through RavlIO: the load hint "stepBackFrames".
+      std::size_t stepBackFrames = 32;
     };
 
     //! Open a media file with options. Through RavlIO: the load hint "hwDecode": "auto" (default) or "none".
@@ -191,6 +196,7 @@ namespace Ravl2::Video
 
     bool m_isLiveDevice = false;  //!< Opened with openDevice(): no read-ahead, non-blocking reads
     bool m_deliverRgb = false;    //!< FileOptions::deliverRgb
+    std::size_t m_stepBackFrames = 32; //!< FileOptions::stepBackFrames
     bool m_jpegToRgb = false;     //!< Live devices: MJPEG decoded straight to RGB with libjpeg (DeviceParameters::preferRgb)
     bool m_preferRgb = false;     //!< Live devices: DeviceParameters::preferRgb
     float m_readTimeout = 5.0f;   //!< Live devices: seconds without a frame before a read fails
@@ -223,6 +229,8 @@ namespace Ravl2::Video
 
     //! Video is delivered as RGB8 (FileOptions::deliverRgb).
     [[nodiscard]] bool deliverRgb() const { return m_deliverRgb; }
+    //! FileOptions::stepBackFrames.
+    [[nodiscard]] std::size_t stepBackFrames() const { return m_stepBackFrames; }
     //! Video of codec 'codecId' (an AVCodecID) and pixel format 'pixelFormat' (an AVPixelFormat) is delivered as
     //! RGB8: deliverRgb(), or from a device whose reader wants RGB, MJPEG (decoded with libjpeg) or packed 4:2:2
     //! (YUYV, UYVY: converted with packed422ToRgb()).

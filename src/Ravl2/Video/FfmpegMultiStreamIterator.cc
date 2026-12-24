@@ -665,6 +665,13 @@ namespace Ravl2::Video
     // Reset the last seek operation flag
     m_wasSeekOperation = false;
 
+    // The frame being left joins the kept frames when they run up to it (stepping forward after previous()).
+    KeptFrame leaving;
+    if (m_keptBefore && currentFrame() && currentFrame()->timestamp() == *m_keptBefore)
+      leaving = {currentFrame(), m_currentStreamIndex};
+    else
+      clearKept();
+
     try
     {
       // Read until the earliest frame queued is known to come next (see frontIsReady()), not until the queue is
@@ -685,6 +692,7 @@ namespace Ravl2::Video
       {
         // End of stream contract (StreamIterator::next): no current frame from here on.
         m_isAtEnd = true;
+        clearKept();
         setCurrentFrame(nullptr);
         return VideoResult<void>(VideoErrorCode::EndOfStream);
       }
@@ -725,6 +733,15 @@ namespace Ravl2::Video
       setCurrentFrame(nextPacket.frame);
       if (nextPacket.frame)
         m_lastFrameTime = nextPacket.frame->timestamp();
+      if (leaving.frame && nextPacket.frame)
+      {
+        m_kept.push_back(std::move(leaving));
+        while (m_kept.size() > ffmpegContainer().stepBackFrames())
+          m_kept.pop_front();
+        m_keptBefore = nextPacket.frame->timestamp();
+        if (m_kept.empty())
+          clearKept();
+      }
       m_currentStreamIndex = nextPacket.streamIndex;
 
       // Update the global stream index from the local index
@@ -768,19 +785,53 @@ namespace Ravl2::Video
     else
       return VideoResult<void>(VideoErrorCode::InvalidOperation);
 
+    // The frame before is one kept from the last time: no decoding. The current frame goes back on the queue, to
+    // come next.
+    if (!m_kept.empty() && currentFrame() && m_keptBefore && current == *m_keptBefore)
+    {
+      KeptFrame kept = std::move(m_kept.back());
+      m_kept.pop_back();
+      if (auto *pending = dynamic_cast<PendingVideoFrame *>(kept.frame.get()))
+        kept.frame = convertPending(*pending);
+      if (!kept.frame)
+      {
+        clearKept();
+        return VideoResult<void>(VideoErrorCode::DecodingError);
+      }
+      m_packetQueue.push(PacketInfo {currentFrame(), m_currentStreamIndex, current.count(), 0});
+      setCurrentFrame(kept.frame);
+      m_frameCounter--;
+      m_lastFrameTime = kept.frame->timestamp();
+      m_keptBefore = kept.frame->timestamp();
+      m_currentStreamIndex = kept.streamIndex;
+      if (m_currentStreamIndex < m_streamIndices.size())
+        mStreamIndex = m_streamIndices[m_currentStreamIndex];
+      m_isAtEnd = false;
+      return VideoResult<void>();
+    }
+
     std::shared_ptr<Frame> before;// the last frame before 'current' (unconverted)
     std::size_t beforeStream = 0;
-    // Normally the first keyframe at or before current - 1 us has frames before 'current' after it; go further back
-    // if not (unusual timestamps). The frames before 'current' are passed over unconverted.
+    std::vector<KeptFrame> passed;// the frames before it from the keyframe on, in order (unconverted)
+    // Normally the first keyframe at or before current - 1 us has frames before 'current' after it. Not when
+    // 'current' is a keyframe in a file with B-frames: the demuxer seeks by decoding time, a little before the
+    // presentation time, so a target just before a keyframe finds that keyframe again. Then go back 0.1 s, and
+    // further back by 4 each time; and from a frame found after a keyframe last time, start 0.1 s back (each
+    // wasted search decodes as many frames as the decoder has threads). The frames before 'current' are passed
+    // over unconverted.
     std::optional<PassOver> passOver;
     passOver.emplace(*this, current);
-    for (MediaTime window(1);; window *= 8)
+    const MediaTime stepBack(AV_TIME_BASE / 10);
+    for (MediaTime window = (m_keyframeTime == current) ? stepBack : MediaTime(1);; window = std::max(stepBack, window * 4))
     {
       const MediaTime target = std::max(MediaTime(0), current - window);
       if (!seek(target, SeekFlags::Keyframe).isSuccess())
         break;
+      passed.clear();
       while (currentFrame() && currentFrame()->timestamp() < current)
       {
+        if (before)
+          passed.push_back({before, beforeStream});
         before = currentFrame();
         beforeStream = m_currentStreamIndex;
         if (!next().isSuccess())
@@ -810,6 +861,13 @@ namespace Ravl2::Video
     setCurrentFrame(before);
     m_lastFrameTime = before->timestamp();
     m_currentStreamIndex = beforeStream;
+    // Keep the frames before it (the latest, as many as allowed) for the next step back.
+    clearKept();
+    const std::size_t keep = std::min(passed.size(), ffmpegContainer().stepBackFrames());
+    for (std::size_t i = passed.size() - keep; i < passed.size(); ++i)
+      m_kept.push_back(std::move(passed[i]));
+    if (!m_kept.empty() || ffmpegContainer().stepBackFrames() > 0)
+      m_keptBefore = before->timestamp();
     if (m_currentStreamIndex < m_streamIndices.size())
       mStreamIndex = m_streamIndices[m_currentStreamIndex];
     m_isAtEnd = false;
@@ -925,6 +983,7 @@ namespace Ravl2::Video
       return nextResult;
     if (!currentFrame())
       return VideoResult<void>(VideoErrorCode::EndOfStream);
+    m_keyframeTime = currentFrame()->timestamp();
     return VideoResult<void>();
   }
 
@@ -2211,6 +2270,7 @@ namespace Ravl2::Video
     std::priority_queue<PacketInfo, std::vector<PacketInfo>, PacketInfoComparator> empty;
     m_packetQueue.swap(empty);
     m_streamReached.clear();
+    clearKept();// the kept frames were before a current frame that is going
   }
 
   VideoResult<void> FfmpegMultiStreamIterator::fillPacketQueue(bool topUp)

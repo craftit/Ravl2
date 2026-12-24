@@ -338,6 +338,13 @@ namespace Ravl2::Video
             throw std::invalid_argument("Load hint 'decodeThreads' must be a whole number, 0 or more");
           fileOptions.decodeThreads = value.get<int>();
         }
+        // Load hint "stepBackFrames": the most decoded frames previous() keeps (see FileOptions).
+        if (ctx.mFormatHint.contains("stepBackFrames")) {
+          const auto &value = ctx.mFormatHint["stepBackFrames"];
+          if (!value.is_number_integer() || value.get<int64_t>() < 0)
+            throw std::invalid_argument("Load hint 'stepBackFrames' must be a whole number, 0 or more");
+          fileOptions.stepBackFrames = value.get<std::size_t>();
+        }
         // Load hint "frameIndex": true indexes every frame's time, so seeking to frame n is exact (see FileOptions).
         if (ctx.mFormatHint.contains("frameIndex")) {
           const auto &value = ctx.mFormatHint["frameIndex"];

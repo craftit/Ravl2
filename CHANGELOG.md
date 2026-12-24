@@ -26,6 +26,13 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- `previous()` on video files keeps the frames it decodes on its way to the frame before (up to
+  `FileOptions::stepBackFrames`, 32 by default; load hint `"stepBackFrames"`), so the next steps back take one
+  instead of decoding from the keyframe again, and stepping forward with `next()` and back again stays cheap. A
+  step back into the previous GOP no longer searches several times from just before the keyframe (in files with
+  B-frames that found the same keyframe). A 4K HEVC clip, a keyframe every 30 frames: 260 -> 5 ms a step, 1.9 s ->
+  0.4 s into the previous GOP. The kept frames cost memory (4K: about 12 MB each, 0.4 GB at most by default); set 0
+  to keep none.
 - `fitRobust()` for an `EssentialMatrix` samples five matches, not eight, with the new five-point solver, and
   counts a match that meets behind either camera as an outlier. It needs fewer samples, now works for points on a
   plane (where the eight-point method gave a wrong pose), and needs at least six matches, not eight. Results
