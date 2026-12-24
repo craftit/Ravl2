@@ -17,7 +17,7 @@ and `SparseLM` for bundle adjustment. What `SparseLM` still lacks is listed unde
 | `FitRobust.hh` | `refinePose()`, `fitRobust(Projection<RealT,2>&, ...)` |
 | `SparseLM.hh` | `SparseLM`: blocks of unknowns, Schur elimination, dense or sparse factorisation |
 | `FundamentalMatrix.hh` | `FundamentalMatrix` (always rank 2), `fitFundamental()`, `fitRobust()`, `sampsonResidual()` |
-| `EssentialMatrix.hh` | `EssentialMatrix` (a rotation and a direction), `fitEssential()`, `fitRobust()` from rays or from two cameras' image points |
+| `EssentialMatrix.hh` | `EssentialMatrix` (a rotation and a direction), `fitEssentialFivePoint()`, `fitEssential()` (eight points), `fitRobust()` from rays or from two cameras' image points |
 | `CameraIntrinsics.hh` | Cameras as unknowns (`Manifold`), `intrinsics()`, `reprojectionResidual()` with a camera Jacobian |
 
 **Examples.** Programs that run on synthetic data, need no files, and print what they find:
@@ -431,8 +431,12 @@ Image points are (row, col), and p2ᵀ F p1 = 0.
 the direction of translation between two views (5 degrees of freedom; the distance cannot be found).
 `fitRobust(E, camera2, second, camera1, first, options, rng)` takes image points and thresholds in pixels, and
 `E.pose()` is the pose from the first camera's frame to the second's with a translation of length 1. Samples
-are of eight matches (there is no five-point solver), and of the four poses a matrix allows it takes the one
-with the points in front of both cameras. Views that differ only by a rotation give no direction.
+are of five matches, solved by `fitEssentialFivePoint()` (up to ten matrices each; `ransac()` scores every one,
+from a fit that returns `RansacCandidates`), so planar scenes work. Of the four poses a matrix allows, the one
+with the points in front of both cameras is taken, and a match that meets behind either camera counts as an
+outlier: for points on a plane a second matrix fits as well as the true one, and only that tells them apart. The
+eight-point `fitEssential()` is still there; it fails for points on a plane. Views that differ only by a rotation
+give no direction.
 
 **Camera intrinsics** (`CameraIntrinsics.hh`). Including it makes `PinholeCamera0`, `1`, `3`, `4` (OpenCV's
 model) and `PinholeCameraFisheye` usable as unknowns: a step adds to (fx, fy, cx, cy, coefficients...).

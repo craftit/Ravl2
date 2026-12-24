@@ -28,6 +28,7 @@
 #include <span>
 #include <vector>
 #include "Ravl2/LeastSquares/FundamentalMatrix.hh"
+#include "Ravl2/LeastSquares/Ransac.hh"
 
 namespace Ravl2
 {
@@ -120,6 +121,18 @@ namespace Ravl2
       return {ray[0] / ray[2], ray[1] / ray[2]};
     }
 
+    //! Whether a pair of rays meets in front of both cameras for a pose.
+    [[nodiscard]] inline bool inFront(const Matrix<double, 3, 3> &R, const Vector<double, 3> &t, const Vector<double, 3> &ray2,
+                                      const Vector<double, 3> &ray1)
+    {
+      // depth1 * R * x1 + t = depth2 * x2, in the least-squares sense.
+      Matrix<double, 3, 2> A;
+      A.col(0) = R * ray1;
+      A.col(1) = -ray2;
+      const Vector<double, 2> depths = (A.transpose() * A).ldlt().solve(A.transpose() * (-t));
+      return depths[0] > 0 && depths[1] > 0;
+    }
+
     //! How many pairs of rays meet in front of both cameras for a pose.
     [[nodiscard]] inline size_t inFrontCount(const Matrix<double, 3, 3> &R, const Vector<double, 3> &t, std::span<const Vector<double, 3>> rays2,
                                              std::span<const Vector<double, 3>> rays1, std::span<const size_t> indices)
@@ -128,12 +141,7 @@ namespace Ravl2
       const size_t n = indices.empty() ? rays1.size() : indices.size();
       for(size_t k = 0; k < n; k++) {
         const size_t i = indices.empty() ? k : indices[k];
-        // depth1 * R * x1 + t = depth2 * x2, in the least-squares sense.
-        Matrix<double, 3, 2> A;
-        A.col(0) = R * rays1[i];
-        A.col(1) = -rays2[i];
-        const Vector<double, 2> depths = (A.transpose() * A).ldlt().solve(A.transpose() * (-t));
-        if(depths[0] > 0 && depths[1] > 0)
+        if(inFront(R, t, rays2[i], rays1[i]))
           count++;
       }
       return count;
@@ -147,8 +155,59 @@ namespace Ravl2
     return sampsonResidual<5>(nullptr, E.matrix(), {}, detail::onNormalisedPlane(ray1), detail::onNormalisedPlane(ray2));
   }
 
+  //! @brief The essential matrix for a 3 x 3 matrix (any scale or sign): of the four poses it stands for, the one
+  //! that puts the most pairs of rays in front of both cameras.
+  //! @param indices Which pairs decide; empty for all.
+  //! @return Nothing if the matrix isn't finite or is zero.
+  [[nodiscard]] inline std::optional<EssentialMatrix<double>> essentialFromMatrix(const Matrix<double, 3, 3> &M,
+                                                                                  std::span<const Vector<double, 3>> rays2,
+                                                                                  std::span<const Vector<double, 3>> rays1,
+                                                                                  std::span<const size_t> indices = {})
+  {
+    if(!M.allFinite() || M.norm() == 0)
+      return std::nullopt;
+    const Eigen::JacobiSVD<Matrix<double, 3, 3>> svd(M, Eigen::ComputeFullU | Eigen::ComputeFullV);
+    Matrix<double, 3, 3> U = svd.matrixU();
+    Matrix<double, 3, 3> V = svd.matrixV();
+    if(U.determinant() < 0)
+      U = -U;
+    if(V.determinant() < 0)
+      V = -V;
+    // The nearest essential matrix has singular values (1, 1, 0): U and V with W between them.
+    Matrix<double, 3, 3> W;
+    W << 0, -1, 0, 1, 0, 0, 0, 0, 1;
+    const std::array<Matrix<double, 3, 3>, 2> rotations {Matrix<double, 3, 3>(U * W * V.transpose()),
+                                                         Matrix<double, 3, 3>(U * W.transpose() * V.transpose())};
+    const Vector<double, 3> t = U.col(2);
+    std::optional<EssentialMatrix<double>> best;
+    size_t bestCount = 0;
+    for(const Matrix<double, 3, 3> &R : rotations) {
+      for(const double sign : {1.0, -1.0}) {
+        const Vector<double, 3> direction = sign * t;
+        const size_t count = detail::inFrontCount(R, direction, rays2, rays1, indices);
+        if(!best || count > bestCount) {
+          bestCount = count;
+          best = EssentialMatrix<double>(Quaternion<double>::fromMatrix(R), direction);
+        }
+      }
+    }
+    return best;
+  }
+
+  //! @brief The essential matrices that fit five pairs of rays exactly (the five-point method: Nistér's problem,
+  //! solved as Stewénius, Engels and Nistér do, by the eigenvectors of a 10 x 10 action matrix).
+  //! Up to ten; each with the pose that puts the five points in front of both cameras. Unlike the eight-point
+  //! method it copes with points on a plane, and RANSAC needs far fewer samples.
+  //! @param out The matrices found, the first of the count returned.
+  //! @param rays2 The direction of each point from the second camera, in its frame. Exactly five.
+  //! @param rays1 The same from the first camera.
+  //! @return How many were found: none for a degenerate sample.
+  size_t fitEssentialFivePoint(std::array<EssentialMatrix<double>, 10> &out, std::span<const Vector<double, 3>> rays2,
+                               std::span<const Vector<double, 3>> rays1);
+
   //! @brief Fit an essential matrix to eight or more pairs of rays (the eight-point method), and choose the one
   //! of its four poses that puts the points in front of both cameras.
+  //! The points must not all lie on a plane (fitEssentialFivePoint() copes with that).
   //! Every pair counts: use fitRobust() when some may be wrong.
   //! @param rays2 The direction of each point from the second camera, in its frame, pointing forwards.
   //! @param rays1 The same from the first camera. The same number, at least 8.
@@ -172,25 +231,7 @@ namespace Ravl2
     const auto F = fitFundamental<double>(second, first);
     if(!F)
       return std::nullopt;
-    // The nearest essential matrix has singular values (1, 1, 0): F's U and V with W between them.
-    Matrix<double, 3, 3> W;
-    W << 0, -1, 0, 1, 0, 0, 0, 0, 1;
-    const std::array<Matrix<double, 3, 3>, 2> rotations {Matrix<double, 3, 3>(F->U() * W * F->V().transpose()),
-                                                         Matrix<double, 3, 3>(F->U() * W.transpose() * F->V().transpose())};
-    const Vector<double, 3> t = F->U().col(2);
-    std::optional<EssentialMatrix<double>> best;
-    size_t bestCount = 0;
-    for(const Matrix<double, 3, 3> &R : rotations) {
-      for(const double sign : {1.0, -1.0}) {
-        const Vector<double, 3> direction = sign * t;
-        const size_t count = detail::inFrontCount(R, direction, rays2, rays1, indices);
-        if(!best || count > bestCount) {
-          bestCount = count;
-          best = EssentialMatrix<double>(Quaternion<double>::fromMatrix(R), direction);
-        }
-      }
-    }
-    return best;
+    return essentialFromMatrix(F->matrix(), rays2, rays1, indices);
   }
 
   //! @brief Refine an essential matrix on pairs of rays, minimising their Sampson distances.
@@ -222,10 +263,11 @@ namespace Ravl2
   }
 
   //! @brief Fit an essential matrix to pairs of rays when some of the pairs are wrong.
-  //! RANSAC over eight-point fits, then the Sampson distances refined on the pairs that agree.
+  //! RANSAC over five-point fits, then the Sampson distances refined on the pairs that agree (from the better of
+  //! the sample's matrix and an eight-point fit to all of them, which fails for points on a plane).
   //! @param options inlierThreshold and the kernel's scale are on the normalised image plane: pixels divided
   //!        by the focal length.
-  //! @return Nothing if no matrix agrees with at least eight pairs (or options.ransac.minInliers). The rms is
+  //! @return Nothing if no matrix agrees with at least six pairs (or options.ransac.minInliers). The rms is
   //!         on the normalised image plane.
   template <std::uniform_random_bit_generator RngT>
   [[nodiscard]] std::optional<RobustFit> fitRobust(EssentialMatrix<double> &E,
@@ -236,35 +278,55 @@ namespace Ravl2
   {
     RavlAssertMsg(rays2.size() == rays1.size(), "fitRobust(EssentialMatrix): ray arrays must have the same size.");
     RansacOptions ransacOptions = options.ransac;
-    ransacOptions.minInliers = std::max<size_t>(ransacOptions.minInliers, 8);
+    ransacOptions.minInliers = std::max<size_t>(ransacOptions.minInliers, 6);
+    // A pair's squared Sampson distance, or infinite if it meets behind either camera: for points on a plane,
+    // a second matrix fits as well as the true one, and only which side of the cameras the points are on tells
+    // them apart.
+    auto pairError = [&](const EssentialMatrix<double> &model, size_t i) {
+      const double r = sampsonResidual(model, rays1[i], rays2[i]);
+      if(!std::isfinite(r) || !detail::inFront(model.rotation().toMatrix(), model.direction().vector(), rays2[i], rays1[i]))
+        return std::numeric_limits<double>::infinity();
+      return r * r;
+    };
     auto found = ransac<EssentialMatrix<double>>(
-      rays1.size(), 8, ransacOptions, rng,
-      [&](std::span<const size_t> sample) -> std::optional<EssentialMatrix<double>> {
-        std::array<Vector<double, 3>, 8> from;
-        std::array<Vector<double, 3>, 8> to;
-        for(size_t i = 0; i < 8; i++) {
+      rays1.size(), 5, ransacOptions, rng,
+      [&](std::span<const size_t> sample) {
+        std::array<Vector<double, 3>, 5> from;
+        std::array<Vector<double, 3>, 5> to;
+        for(size_t i = 0; i < 5; i++) {
           from[i] = rays1[sample[i]];
           to[i] = rays2[sample[i]];
         }
-        return fitEssential(to, from);
+        RansacCandidates<EssentialMatrix<double>, 10> candidates;
+        std::array<EssentialMatrix<double>, 10> fits;
+        const size_t n = fitEssentialFivePoint(fits, to, from);
+        for(size_t k = 0; k < n; k++)
+          candidates.push(fits[k]);
+        return candidates;
       },
-      [&](const EssentialMatrix<double> &model, size_t i) {
-        const double r = sampsonResidual(model, rays1[i], rays2[i]);
-        return std::isfinite(r) ? r * r : std::numeric_limits<double>::infinity();
-      });
+      [&](const EssentialMatrix<double> &model, size_t i) { return pairError(model, i); });
     if(!found)
       return std::nullopt;
 
-    // All the pairs that agree give a better start than the best sample of eight.
-    EssentialMatrix<double> refined = found->model;
-    {
+    // The pose the sample's matrix stands for, chosen by all the pairs that agree; and an eight-point fit to them,
+    // if that agrees better (it fails for points on a plane).
+    const std::span<const size_t> inliers(found->inliers);
+    EssentialMatrix<double> refined = essentialFromMatrix(found->model.matrix(), rays2, rays1, inliers).value_or(found->model);
+    const double threshold2 = ransacOptions.inlierThreshold * ransacOptions.inlierThreshold;
+    auto score = [&](const EssentialMatrix<double> &model) {
+      double sum = 0;
+      for(const size_t i : inliers)
+        sum += std::min(pairError(model, i), threshold2);
+      return sum;
+    };
+    if(inliers.size() >= 8) {
       std::vector<Vector<double, 3>> from;
       std::vector<Vector<double, 3>> to;
-      for(const size_t i : found->inliers) {
+      for(const size_t i : inliers) {
         from.push_back(rays1[i]);
         to.push_back(rays2[i]);
       }
-      if(auto all = fitEssential(to, from))
+      if(auto all = fitEssential(to, from); all && score(*all) < score(refined))
         refined = *all;
     }
     LMWorkspace<EssentialMatrix<double>, 1> workspace;
@@ -284,9 +346,9 @@ namespace Ravl2
   //! @param camera2 The second camera, at its default pose. Any pinhole camera; its distortion is removed.
   //! @param second Where each point is in the second image, (row, col).
   //! @param camera1 The first camera.
-  //! @param first Where each point is in the first image. The same number, at least 8.
+  //! @param first Where each point is in the first image. The same number, at least 6.
   //! @param options inlierThreshold and the kernel's scale are in pixels (of the first camera).
-  //! @return Nothing if no matrix agrees with at least eight matches. The rms is in pixels.
+  //! @return Nothing if no matrix agrees with at least six matches. The rms is in pixels.
   template <typename Camera2T, typename Camera1T, typename RealT, std::uniform_random_bit_generator RngT>
     requires std::is_floating_point_v<RealT>
   [[nodiscard]] std::optional<RobustFit> fitRobust(EssentialMatrix<double> &E,

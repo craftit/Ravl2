@@ -26,6 +26,10 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- `fitRobust()` for an `EssentialMatrix` samples five matches, not eight, with the new five-point solver, and
+  counts a match that meets behind either camera as an outlier. It needs fewer samples, now works for points on a
+  plane (where the eight-point method gave a wrong pose), and needs at least six matches, not eight. Results
+  differ in detail from before (other samples are drawn); the minimum of `options.ransac.minInliers` is now 6.
 - Linux GCC builds (Debug, RelWithDebInfo; top level only) keep debug information once, compressed, in `.dwo` files
   beside the objects (`cmake/SplitDebugInfo.cmake`, `-gsplit-dwarf -gz=zstd`), for much smaller build folders.
   Programs copied elsewhere or packaged have only basic backtraces: configure those with `-DSPLIT_DEBUG_INFO=OFF`.
@@ -556,6 +560,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- The five-point essential matrix (`fitEssentialFivePoint()` in `LeastSquares/EssentialMatrix.hh`, Stewénius,
+  Engels and Nistér's method): up to ten matrices that fit five pairs of rays exactly, for points on a plane too;
+  and `essentialFromMatrix()`, the pose of a 3 x 3 matrix that puts the points in front of both cameras.
+- `ransac()` takes a fit that returns several models per sample (`RansacCandidates<ModelT, N>`), as minimal
+  solvers do; each is scored.
 - Drawing a triangle mesh into a camera's view (`3D/Rasterise.hh`): `rasterise()` gives, per pixel, the nearest
   face, its camera z and the pixel centre's barycentric coordinates, exact for the ray through the centre, Ravl2
   (row, col). Coverage in fixed point with a fill rule (a closed mesh has no gaps or pixels drawn twice), back faces

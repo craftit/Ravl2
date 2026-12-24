@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -19,6 +20,21 @@ namespace Ravl2
     double inlierThreshold = 1.0;//!< An item is an inlier if its error (not squared) is below this.
     double confidence = 0.999;//!< Stop early once a sample free of outliers has been drawn with this probability.
     size_t minInliers = 0;//!< Fail unless the best model has at least this many inliers.
+  };
+
+  //! @brief Several models fitted to one sample, as a minimal solver gives (the five-point essential matrix gives up
+  //! to ten): ransac() scores each. No allocation.
+  template <typename ModelT, size_t MaxN>
+  struct RansacCandidates {
+    std::array<ModelT, MaxN> models {};
+    size_t count = 0;
+
+    //! Add a model; ignored when full.
+    void push(const ModelT &model)
+    {
+      if(count < MaxN)
+        models[count++] = model;
+    }
   };
 
   //! What ransac() found.
@@ -45,7 +61,8 @@ namespace Ravl2
   //! @param sampleSize How many items one model fit needs.
   //! @param rng A random bit generator, such as std::mt19937. It is advanced.
   //! @param fit Called as fit(std::span<const size_t> sample) with the indices of a sample; returns
-  //!        std::optional<ModelT>, empty if the sample is degenerate.
+  //!        std::optional<ModelT>, empty if the sample is degenerate, or RansacCandidates<ModelT, N> when a sample
+  //!        gives several models (each is scored; samples are counted, not models).
   //! @param squaredError Called as squaredError(model, index); returns the squared error of one item.
   //! @return Nothing if there is too little data, no sample could be fitted, or too few inliers were found.
   //! Thread safety: reentrant; the generator must not be shared between threads.
@@ -74,33 +91,40 @@ namespace Ravl2
         const size_t j = i + (rng() - RngT::min()) % (dataSize - i);
         std::swap(order[i], order[j]);
       }
-      std::optional<ModelT> model = fit(std::span<const size_t>(order.data(), sampleSize));
-      if(!model)
-        continue;
-      double score = 0;
-      size_t inliers = 0;
-      for(size_t i = 0; i < dataSize && score < bestScore; i++) {
-        const double e2 = squaredError(*model, i);
-        if(e2 < threshold2) {
-          score += e2;
-          inliers++;
-        } else {
-          score += threshold2;
+      auto consider = [&](const ModelT &model) {
+        double score = 0;
+        size_t inliers = 0;
+        for(size_t i = 0; i < dataSize && score < bestScore; i++) {
+          const double e2 = squaredError(model, i);
+          if(e2 < threshold2) {
+            score += e2;
+            inliers++;
+          } else {
+            score += threshold2;
+          }
         }
-      }
-      if(!(score < bestScore))
-        continue;
-      bestScore = score;
-      best = std::move(model);
-      // How many samples until one is all inliers, at the share of inliers just seen.
-      const double share = static_cast<double>(inliers) / static_cast<double>(dataSize);
-      const double allInliers = std::pow(share, static_cast<double>(sampleSize));
-      if(allInliers >= 1.0) {
-        needed = iterations;
-      } else if(allInliers > 0.0 && options.confidence < 1.0) {
-        const double n = std::log(1.0 - options.confidence) / std::log1p(-allInliers);
-        if(n < static_cast<double>(options.maxIterations))
-          needed = std::max(iterations, static_cast<size_t>(std::ceil(n)));
+        if(!(score < bestScore))
+          return;
+        bestScore = score;
+        best = model;
+        // How many samples until one is all inliers, at the share of inliers just seen.
+        const double share = static_cast<double>(inliers) / static_cast<double>(dataSize);
+        const double allInliers = std::pow(share, static_cast<double>(sampleSize));
+        if(allInliers >= 1.0) {
+          needed = iterations;
+        } else if(allInliers > 0.0 && options.confidence < 1.0) {
+          const double n = std::log(1.0 - options.confidence) / std::log1p(-allInliers);
+          if(n < static_cast<double>(options.maxIterations))
+            needed = std::max(iterations, static_cast<size_t>(std::ceil(n)));
+        }
+      };
+      const auto fitted = fit(std::span<const size_t>(order.data(), sampleSize));
+      if constexpr(requires { fitted.count; }) {
+        for(size_t k = 0; k < fitted.count; k++)
+          consider(fitted.models[k]);
+      } else {
+        if(fitted)
+          consider(*fitted);
       }
     }
     if(!best)

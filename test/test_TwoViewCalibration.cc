@@ -208,6 +208,97 @@ TEST_CASE("fitRobust finds the relative pose of two cameras when a quarter of th
   CHECK(cosine > 0.995);
 }
 
+TEST_CASE("The five-point method finds the true essential matrix among its solutions, for points on a plane too")
+{
+  std::mt19937 rng(21);
+  size_t found = 0, trials = 0, worstCount = 10, bestCount = 0;
+  for(const bool planar : {false, true}) {
+    for(int trial = 0; trial < 25; trial++) {
+      trials++;
+      // The first camera's frame to the second's: a turn of up to about 0.4 rad and a unit shift.
+      const Quaternion<double> rotation = Quaternion<double>::fromRotationVector(Vector<double, 3>(0.3 * unit(rng), 0.3 * unit(rng), 0.3 * unit(rng)));
+      const Vector<double, 3> shift = Vector<double, 3>(unit(rng), 0.3 * unit(rng), 0.2 * unit(rng)).normalized();
+      const Isometry3<double> relative(rotation, shift);
+      std::array<Vector<double, 3>, 5> rays1, rays2;
+      for(size_t i = 0; i < 5; i++) {
+        // Points 3 to 6 units in front of the first camera; on the plane z = 4 + 0.3 x when planar.
+        Vector<double, 3> X(unit(rng), unit(rng), 4.5 + 1.5 * unit(rng));
+        if(planar)
+          X[2] = 4.0 + 0.3 * X[0];
+        rays1[i] = X.normalized();
+        rays2[i] = relative.transform(X).normalized();
+      }
+      std::array<EssentialMatrix<double>, 10> solutions;
+      const size_t n = fitEssentialFivePoint(solutions, rays2, rays1);
+      worstCount = std::min(worstCount, n);
+      bestCount = std::max(bestCount, n);
+      bool hit = false;
+      for(size_t k = 0; k < n; k++) {
+        const double turn = (solutions[k].rotation() * rotation.inverse()).rotationVector().norm();
+        const double cosine = solutions[k].direction().vector().dot(shift);
+        hit = hit || (turn < 1e-7 && cosine > 1 - 1e-12);
+      }
+      found += hit;
+    }
+  }
+  CAPTURE(worstCount, bestCount);
+  CHECK(found == trials);
+  CHECK(bestCount <= 10);
+}
+
+TEST_CASE("fitRobust finds the relative pose of two views of a flat scene, where the eight-point method fails")
+{
+  std::mt19937 rng(31);
+  const PinholeCamera0<double> camera(700.0, Point<double, 2>(240.0, 320.0), IndexRange<2>({{0, 479}, {0, 639}}));
+  const Isometry3<double> pose1(Quaternion<double>(), {0.0, 0.0, 2.0});
+  const Isometry3<double> pose2(Quaternion<double>::fromRotationVector({0.05, -0.25, 0.1}), {0.5, 0.1, 2.2});
+  const Isometry3<double> relative = pose2 * pose1.inverse();
+  // Points on a tilted plane (a table, a wall), with 0.3 px of noise, and a fifth of the matches wrong.
+  TwoViews views;
+  while(views.first.size() < 150) {
+    const double a = unit(rng), b = unit(rng);
+    const Vector<double, 3> X(0.6 * a, 0.6 * b, 0.25 * a - 0.1 * b);
+    Point<double, 2> z1, z2;
+    if(!camera.projectCheck(z1, pose1.transform(X)) || !camera.projectCheck(z2, pose2.transform(X)))
+      continue;
+    views.first.push_back(z1 + Point<double, 2>(unit(rng), unit(rng)) * 0.3);
+    views.second.push_back(z2 + Point<double, 2>(unit(rng), unit(rng)) * 0.3);
+  }
+  for(size_t i = 0; i < views.first.size(); i += 5)
+    views.second[i] += Point<double, 2>(60.0 * unit(rng), 60.0 * unit(rng));
+
+  RobustFitOptions options;
+  options.ransac.inlierThreshold = 1.5;
+  std::mt19937 fitRng(5);
+  EssentialMatrix<double> E;
+  const auto fit = fitRobust(E, camera, std::span<const Point<double, 2>>(views.second), camera, std::span<const Point<double, 2>>(views.first), options, fitRng);
+  REQUIRE(fit.has_value());
+  CHECK(fit->inliers.size() >= 115);
+  CHECK(fit->rms < 1.0);
+  const double turn = (E.rotation() * relative.rotation().inverse()).rotationVector().norm();
+  const double cosine = E.direction().vector().dot(relative.translation().normalized());
+  CAPTURE(turn, cosine);
+  CHECK(turn < 0.01);
+  CHECK(cosine > 0.99);
+
+  // The eight-point method on the true matches alone: its matrix is not determined by points on a plane.
+  std::vector<Vector<double, 3>> rays1, rays2;
+  for(size_t i = 0; i < views.first.size(); i++) {
+    if(i % 5 == 0)
+      continue;
+    Vector<double, 3> r1, r2;
+    camera.projectInverseDirection(r1, views.first[i]);
+    camera.projectInverseDirection(r2, views.second[i]);
+    rays1.push_back(r1);
+    rays2.push_back(r2);
+  }
+  const auto eight = fitEssential(rays2, rays1);
+  const double eightTurn = eight ? (eight->rotation() * relative.rotation().inverse()).rotationVector().norm() : 1.0;
+  const double eightCosine = eight ? eight->direction().vector().dot(relative.translation().normalized()) : 0.0;
+  CAPTURE(eightTurn, eightCosine);
+  CHECK((eightTurn > 0.02 || eightCosine < 0.99));
+}
+
 TEST_CASE("Camera intrinsics are read and set in the documented order")
 {
   const PinholeCamera0<double> base(601.0, 603.0, 610.0, 605.0, Matrix<double, 3, 3>::Identity(), Vector<double, 3>::Zero(), IndexRange<2>({{0, 479}, {0, 639}}));
