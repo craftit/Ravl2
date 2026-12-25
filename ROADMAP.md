@@ -76,8 +76,9 @@ Left in the library, none blocking, roughly by use:
   `MarchingCubes.hh`, the `doVolume` tool). They match EnkiVision's Python
   (`scripts/vision/turntable_surface_mesh.py`). Stepping a ray through voxels (`VoxelRayIter.hh`, exact) and
   turning a closed mesh into voxels (`VoxeliseMesh.hh`), ported from `3D/Voxels` (2026-12-24).
-- Left: voxel sets and octrees (sparse storage; `3D/Voxels`); smoothing that skips NaN voxels; threads for
-  fusion; a 3D view of volumes in Display. RAVL's voxel skeleton and surface code is not planned.
+- Smoothing that skips NaN voxels: done (2026-12-25).
+- Left: voxel sets and octrees (sparse storage; `3D/Voxels`); threads for fusion; a 3D view of volumes in
+  Display. RAVL's voxel skeleton and surface code is not planned.
 
 ## 4. Later, as needed
 

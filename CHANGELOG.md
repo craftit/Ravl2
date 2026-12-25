@@ -26,6 +26,9 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- `gaussianFilter()` on voxels skips NaN (unobserved) voxels: each known voxel becomes the weighted mean of the
+  known voxels around it, and NaN voxels stay NaN. Before, NaN spread 4 sigma into the known voxels around it.
+  Volumes without NaN give the same bytes as before.
 - `PinholeCameraArray::Triangulate()` uses `triangulate()`: refined in pixels with step halving, so it no
   longer stops at a worse point when a full step overshoots. It returns false only when all the rays are
   parallel (it used to whenever the first two were).

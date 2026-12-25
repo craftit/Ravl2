@@ -1,6 +1,7 @@
 //! Dense voxel grids. See VoxelGrid.hh.
 
 #include <algorithm>
+#include <cmath>
 #include <bit>
 #include <cctype>
 #include <cstring>
@@ -228,42 +229,65 @@ namespace Ravl2
     return unflatten(f, occupancy.range());
   }
 
+  namespace
+  {
+    //! Separable Gaussian, truncated at 4 sigma, reflected at the edges, applied to f in place.
+    template <typename DataT>
+    void gaussianLines(Flat<DataT> &f, float sigma)
+    {
+      const int radius = int(4.0 * double(sigma) + 0.5);
+      std::vector<double> kernel(size_t(2 * radius + 1));
+      double total = 0;
+      for(int x = -radius; x <= radius; x++) {
+        const double w = std::exp(-0.5 * double(x * x) / (double(sigma) * double(sigma)));
+        kernel[size_t(x + radius)] = w;
+        total += w;
+      }
+      for(auto &w : kernel)
+        w /= total;
+      std::vector<double> line;
+      for(unsigned axis = 0; axis < 3; axis++) {
+        forEachLine(f, axis, [&](size_t first, size_t count, size_t stride) {
+          line.resize(count);
+          for(size_t q = 0; q < count; q++)
+            line[q] = double(f.mData[first + q * stride]);
+          const auto n = std::ptrdiff_t(count);
+          for(std::ptrdiff_t q = 0; q < n; q++) {
+            double sum = 0;
+            for(int x = -radius; x <= radius; x++) {
+              // Reflect about the edges: d c b a | a b c d | d c b a (scipy's "reflect").
+              std::ptrdiff_t s = q + x;
+              while(s < 0 || s >= n) {
+                s = s < 0 ? -s - 1 : 2 * n - s - 1;
+              }
+              sum += kernel[size_t(x + radius)] * line[size_t(s)];
+            }
+            f.mData[first + size_t(q) * stride] = DataT(sum);
+          }
+        });
+      }
+    }
+  }// namespace
+
   Array<float, 3> gaussianFilter(const Array<float, 3> &volume, float sigma)
   {
     auto f = flatten<float>(volume, [](float v) { return v; });
     if(!(sigma > 0))
       return unflatten(f, volume.range());
-    const int radius = int(4.0 * double(sigma) + 0.5);
-    std::vector<double> kernel(size_t(2 * radius + 1));
-    double total = 0;
-    for(int x = -radius; x <= radius; x++) {
-      const double w = std::exp(-0.5 * double(x * x) / (double(sigma) * double(sigma)));
-      kernel[size_t(x + radius)] = w;
-      total += w;
+    if(std::none_of(f.mData.begin(), f.mData.end(), [](float v) { return std::isnan(v); })) {
+      gaussianLines(f, sigma);
+      return unflatten(f, volume.range());
     }
-    for(auto &w : kernel)
-      w /= total;
-    std::vector<double> line;
-    for(unsigned axis = 0; axis < 3; axis++) {
-      forEachLine(f, axis, [&](size_t first, size_t count, size_t stride) {
-        line.resize(count);
-        for(size_t q = 0; q < count; q++)
-          line[q] = double(f.mData[first + q * stride]);
-        const auto n = std::ptrdiff_t(count);
-        for(std::ptrdiff_t q = 0; q < n; q++) {
-          double sum = 0;
-          for(int x = -radius; x <= radius; x++) {
-            // Reflect about the edges: d c b a | a b c d | d c b a (scipy's "reflect").
-            std::ptrdiff_t s = q + x;
-            while(s < 0 || s >= n) {
-              s = s < 0 ? -s - 1 : 2 * n - s - 1;
-            }
-            sum += kernel[size_t(x + radius)] * line[size_t(s)];
-          }
-          f.mData[first + size_t(q) * stride] = float(sum);
-        }
-      });
-    }
+    // Normalised convolution: the smoothed values over the smoothed weights, the weight 1 where a value is known
+    // and 0 where it is NaN. Both are separable, so the quotient is the weighted mean over the known voxels of the
+    // whole 3D kernel.
+    auto values = flatten<double>(volume, [](float v) { return std::isnan(v) ? 0.0 : double(v); });
+    auto weights = flatten<double>(volume, [](float v) { return std::isnan(v) ? 0.0 : 1.0; });
+    gaussianLines(values, sigma);
+    gaussianLines(weights, sigma);
+    for(size_t at = 0; at < f.mData.size(); at++)
+      if(!std::isnan(f.mData[at]))
+        f.mData[at] = float(values.mData[at] / weights.mData[at]);
     return unflatten(f, volume.range());
   }
 

@@ -4,6 +4,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <random>
@@ -207,6 +208,64 @@ namespace Ravl2
     const auto flat = gaussianFilter(Array<float, 3>(range, 2.5f), 2.0f);
     CHECK(std::abs(flat[1][-7][0] - 2.5f) < 1e-5f);
     CHECK(std::abs(flat[15][7][14] - 2.5f) < 1e-5f);
+  }
+
+  TEST_CASE("The Gaussian filter skips NaN voxels and keeps them NaN")
+  {
+    const IndexRange<3> range({{1, 15}, {-7, 7}, {0, 14}});
+    // A constant with an unobserved slab, an edge included: the known voxels stay at the constant (NaN used to
+    // spread 4 sigma into them), the unknown ones stay unknown.
+    Array<float, 3> slab(range, 2.5f);
+    for(int i : range[0])
+      for(int j : range[1])
+        for(int k = 10; k <= 14; k++)
+          slab[i][j][k] = std::numeric_limits<float>::quiet_NaN();
+    const auto smoothed = gaussianFilter(slab, 2.0f);
+    for(int i : range[0])
+      for(int j : range[1])
+        for(int k : range[2]) {
+          if(k >= 10) {
+            CHECK(std::isnan(smoothed[i][j][k]));
+          } else {
+            CHECK(std::abs(smoothed[i][j][k] - 2.5f) < 1e-5f);
+          }
+        }
+    // Scattered NaN in random values: each known voxel away from the edges is the kernel-weighted mean of the
+    // known voxels within 4 sigma.
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<float> value(-1.0f, 1.0f);
+    Array<float, 3> noisy(range);
+    for(int i : range[0])
+      for(int j : range[1])
+        for(int k : range[2])
+          noisy[i][j][k] = (rng() % 4 == 0) ? std::numeric_limits<float>::quiet_NaN() : value(rng);
+    const float sigma = 1.0f;
+    const auto g = gaussianFilter(noisy, sigma);
+    auto weight = [&](int x) { return std::exp(-0.5 * x * x / (double(sigma) * double(sigma))); };
+    size_t checked = 0;
+    for(int i = range[0].min() + 4; i <= range[0].max() - 4; i++)
+      for(int j = range[1].min() + 4; j <= range[1].max() - 4; j++)
+        for(int k = range[2].min() + 4; k <= range[2].max() - 4; k++) {
+          if(std::isnan(noisy[i][j][k])) {
+            CHECK(std::isnan(g[i][j][k]));
+            continue;
+          }
+          double sum = 0;
+          double total = 0;
+          for(int di = -4; di <= 4; di++)
+            for(int dj = -4; dj <= 4; dj++)
+              for(int dk = -4; dk <= 4; dk++) {
+                const float v = noisy[i + di][j + dj][k + dk];
+                if(std::isnan(v))
+                  continue;
+                const double w = weight(di) * weight(dj) * weight(dk);
+                sum += w * double(v);
+                total += w;
+              }
+          CHECK(std::abs(double(g[i][j][k]) - sum / total) < 1e-5);
+          checked++;
+        }
+    CHECK(checked > 100);
   }
 
   TEST_CASE("Marching cubes gives a closed outward surface")

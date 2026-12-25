@@ -11,7 +11,8 @@
 //! for(const auto &[camera, depth] : views)   // PinholeCamera0<float>, Array<uint16_t, 2> in mm
 //!   tsdf.fuse(camera, depth, options);
 //! VoxelVolume<float> distance = tsdf.distance(3);
-//! // ... fill or bound the voxels too few views saw (NaN), e.g. from a hull, then:
+//! // Voxels too few views saw are NaN: smoothing skips them, and marching cubes leaves a hole there. For a closed
+//! // mesh, fill or bound them first (e.g. from a hull).
 //! TriMesh<float> mesh = marchingCubes(gaussianFilter(distance, 0.0007f));
 //! @endcode
 //!

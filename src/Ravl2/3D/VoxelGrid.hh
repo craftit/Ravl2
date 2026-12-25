@@ -244,7 +244,9 @@ namespace Ravl2
   [[nodiscard]] Array<uint8_t, 3> fillHoles(const Array<uint8_t, 3> &occupancy);
 
   //! Gaussian smoothing with sigma in voxels, separable, truncated at 4 sigma and reflected at the edges (as
-  //! scipy.ndimage.gaussian_filter). NaN values spread; fill them first.
+  //! scipy.ndimage.gaussian_filter). NaN voxels (unobserved, as DepthFusion leaves them) are skipped: each other
+  //! voxel becomes the weighted mean of the known voxels around it, and NaN voxels stay NaN. Without NaN the
+  //! result is the plain Gaussian's (the same bytes as before NaN was skipped).
   [[nodiscard]] Array<float, 3> gaussianFilter(const Array<float, 3> &volume, float sigma);
 
   //! The signed distance of an occupancy volume, in world units.
