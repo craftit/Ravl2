@@ -14,13 +14,16 @@
 //!   per pixel, in double; stored as float), not interpolated across the screen.
 //! - Which pixels a triangle covers is decided in fixed point (1/256 pixel), with a fill rule: a pixel centre
 //!   exactly on an edge two triangles share is drawn by exactly one of them, so a closed mesh has no gaps and no
-//!   pixel drawn twice. The same on every machine.
+//!   pixel drawn twice. The same on every machine. (Depth and barycentrics can differ in their last bit between
+//!   builds that fuse multiply-adds differently, as -march=native may.)
 //! - Where two faces are at the same depth (as float), the earlier face in the mesh is kept.
 //! - Triangles are clipped to the near plane (RasteriseOptions::nearZ), so the camera may be close to or inside
 //!   the mesh.
 //!
 //! The output covers only the pixels the drawn faces project to (MeshRender::region), not the whole image, and its
-//! arrays are reused from call to call: once they have grown, drawing allocates nothing.
+//! arrays are reused from call to call: once they have grown, drawing allocates nothing. Each vertex is moved into
+//! the camera's frame once, however many faces share it. Callers that need only faces and depths (an outline, a
+//! mask) can turn off RasteriseOptions::barycentrics.
 //! @code
 //! MeshRender render;
 //! rasterise(render, mesh, camera, camera.range());// camera: PinholeCamera0 (or a view of one), world -> camera
@@ -54,7 +57,11 @@ namespace Ravl2
   struct RasteriseOptions {
     FaceCulling culling = FaceCulling::BackFaces;
     //! Nothing nearer the camera than this camera z (in the mesh's units) is drawn: faces crossing it are clipped.
+    //! Must be above 0.
     double nearZ = 0.01;
+    //! Fill MeshRender::barycentric. Off, it is left empty: callers that need only the face and depth (an
+    //! outline, a mask) save writing 12 bytes a pixel.
+    bool barycentrics = true;
   };
 
   //! @brief A mesh drawn into a view: per pixel of 'region', the nearest face and what it shows there.
@@ -70,24 +77,30 @@ namespace Ravl2
     //! Camera z of the face at the pixel's centre; 0 for none.
     Array<float, 2> depth;
     //! The pixel centre's barycentric coordinates on its face: the weights of the face's corners 0, 1 and 2,
-    //! summing to 1 (perspective correct: the point on the face is their weighted sum). Zero for none.
+    //! summing to 1 (perspective correct: the point on the face is their weighted sum). Zero for none. Empty when
+    //! RasteriseOptions::barycentrics is off.
     Array<Vector<float, 3>, 2> barycentric;
 
-    //! Set the arrays to cover 'newRegion', as nothing drawn, reusing the buffers where they are large enough.
-    void prepare(const IndexRange<2> &newRegion);
+    //! Set the arrays to cover 'newRegion', as nothing drawn, reusing the buffers where they are large enough;
+    //! without barycentrics, that array is left empty.
+    void prepare(const IndexRange<2> &newRegion, bool barycentrics = true);
 
     //! A triangle ready to draw (rasterise()'s working list, kept to reuse its storage).
     struct Prepared;
+    //! A mesh vertex in the camera's frame, worked out once for all the faces that use it.
+    struct PreparedVertex;
 
   private:
     std::shared_ptr<int32_t[]> mFaceBuffer;
     std::shared_ptr<float[]> mDepthBuffer;
     std::shared_ptr<Vector<float, 3>[]> mBarycentricBuffer;
     size_t mCapacity = 0;
+    size_t mBarycentricCapacity = 0;
 
   public:
     //! rasterise()'s working storage.
     std::vector<Prepared> mPrepared;
+    std::vector<PreparedVertex> mVertices;
   };
 
   //! A triangle ready to draw: its corners in fixed point (1/256 pixel, Ravl2 row, col) and its plane's linear
@@ -97,6 +110,14 @@ namespace Ravl2
     std::array<std::array<double, 3>, 3> weight {}; //!< w_i(r, c) = a r + b c + k: corner i's weight times 1/z's scale
     double volume = 0;                              //!< z = volume / (w_0 + w_1 + w_2)
     int32_t face = -1;
+  };
+
+  //! A vertex in the camera's internal (row, col, depth) frame; inside every clip plane or not, and if inside, its
+  //! pixel in fixed point.
+  struct MeshRender::PreparedVertex {
+    Vector<double, 3> camera = Vector<double, 3>::Zero();
+    std::array<int64_t, 2> fixed {};
+    bool inside = false;
   };
 
   //! @brief Draw a mesh as a camera sees it (see the file's documentation).

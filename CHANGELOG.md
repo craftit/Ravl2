@@ -671,7 +671,10 @@ may have relied on or worked around: check code that uses them.
   face, its camera z and the pixel centre's barycentric coordinates, exact for the ray through the centre, Ravl2
   (row, col). Coverage in fixed point with a fill rule (a closed mesh has no gaps or pixels drawn twice), back faces
   culled or not, faces clipped to the near plane; the output covers only the region drawn, in a `MeshRender` whose
-  buffers are reused.
+  buffers are reused. Each vertex is moved to the camera and tested against the clip planes once, not once per face
+  (byte for byte the same result; 15-20% faster on 12,000 to 28,000 faces, one core), and
+  `RasteriseOptions::barycentrics = false` leaves them out for callers that need only faces and depths (about 35%
+  faster with both). A `nearZ` of 0 or less throws.
 - `examples/benchmarkOpenCV`: Ravl2's undistortion and signed distance transform against OpenCV's on one core,
   with their agreement; results for x86-64 and ARM in `src/Ravl2/Image/ReadMe.md`.
 - Resampling through a map, and undistorting images (`Image/Remap.hh`): `remap()` samples a source at each

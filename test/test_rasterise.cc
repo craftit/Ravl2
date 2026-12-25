@@ -290,3 +290,50 @@ TEST_CASE("Rasterise culls back faces, covers only the region drawn, and reuses 
   rasterise(render, behind, camera, frame, both);
   CHECK(render.region.empty());
 }
+
+TEST_CASE("Rasterise keeps a face's front whichever way the camera's frame is handed, and can leave out barycentrics")
+{
+  const IndexRange<2> frame({{0, 99}, {0, 139}});
+  const Eigen::Matrix3d turn = Eigen::AngleAxisd(0.3, Eigen::Vector3d(0.2, 1.0, -0.4).normalized()).toRotationMatrix();
+  // An OpenCV camera (its internal (row, col, depth) frame a reflection of the world's) and one built on that
+  // frame directly (the world's axes are row, col and depth: no reflection).
+  const auto opencv = PinholeCamera0<double>::fromParameters<CameraCoordinateSystemT::OpenCV>(70.0, 50.0, 120.0, 120.0, turn, Vector<double, 3>(0.1, -0.05, 2.0), frame);
+  const PinholeCamera0<double> native(50.0, 70.0, 120.0, 120.0, turn, Vector<double, 3>(0.1, -0.05, 2.0), frame);
+  REQUIRE(opencv.R().determinant() < 0);
+  REQUIRE(native.R().determinant() > 0);
+  const std::vector<Point<double, 3>> corners {toPoint<double>(-0.3, -0.2, 0.0), toPoint<double>(-0.2, 0.3, 0.1), toPoint<double>(0.4, 0.1, -0.1)};
+  for(const auto *camera : {&opencv, &native}) {
+    // The front by the world's geometry: the normal (counter-clockwise winding) towards the camera's centre.
+    const Vector<double, 3> centre = -(camera->R().inverse() * camera->t());
+    for(const Index<3> &winding : {Index<3>(0, 1, 2), Index<3>(0, 2, 1)}) {
+      const TriMesh<double> mesh(corners, std::vector<Index<3>> {winding});
+      const Vector<double, 3> a = corners[size_t(winding[0])], b = corners[size_t(winding[1])], c = corners[size_t(winding[2])];
+      const bool front = (b - a).cross(c - a).dot(centre - a) > 0;
+      MeshRender render;
+      rasterise(render, mesh, *camera, frame);
+      CAPTURE(camera == &native, winding[1]);
+      CHECK(render.region.empty() == !front);
+    }
+  }
+
+  // Without barycentrics: the same faces and depths, and no barycentric array.
+  const auto sphere = inDouble(createTriMeshSphere(10, 14, 0.2f));
+  MeshRender with;
+  MeshRender without;
+  RasteriseOptions noBarycentrics;
+  noBarycentrics.barycentrics = false;
+  rasterise(with, sphere, opencv, frame);
+  rasterise(without, sphere, opencv, frame, noBarycentrics);
+  REQUIRE(!with.region.empty());
+  REQUIRE(with.region == without.region);
+  CHECK(without.barycentric.range().empty());
+  bool same = true;
+  for(int r : with.region[0])
+    for(int c : with.region[1])
+      same = same && with.face[r][c] == without.face[r][c] && with.depth[r][c] == without.depth[r][c];
+  CHECK(same);
+  // And with them again, into the same render.
+  rasterise(without, sphere, opencv, frame);
+  REQUIRE(without.barycentric.range() == with.region);
+  CHECK(without.barycentric[with.region.min()] == with.barycentric[with.region.min()]);
+}

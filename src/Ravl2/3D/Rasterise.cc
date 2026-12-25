@@ -90,7 +90,7 @@ namespace Ravl2
     }
   }// namespace
 
-  void MeshRender::prepare(const IndexRange<2> &newRegion)
+  void MeshRender::prepare(const IndexRange<2> &newRegion, bool barycentrics)
   {
     region = newRegion;
     if(newRegion.empty()) {
@@ -103,17 +103,24 @@ namespace Ravl2
     if(elements > mCapacity) {
       mFaceBuffer = detail::makeArrayBuffer<int32_t>(elements);
       mDepthBuffer = detail::makeArrayBuffer<float>(elements);
-      mBarycentricBuffer = detail::makeArrayBuffer<Vector<float, 3>>(elements);
       mCapacity = elements;
+    }
+    if(barycentrics && elements > mBarycentricCapacity) {
+      mBarycentricBuffer = detail::makeArrayBuffer<Vector<float, 3>>(elements);
+      mBarycentricCapacity = elements;
     }
     const std::array<std::ptrdiff_t, 2> strides {std::ptrdiff_t(newRegion.size(1)), 1};
     const std::ptrdiff_t origin = -(std::ptrdiff_t(newRegion.min(0)) * strides[0] + std::ptrdiff_t(newRegion.min(1)));
     face = Array<int32_t, 2>(mFaceBuffer.get() + origin, newRegion, strides, mFaceBuffer);
     depth = Array<float, 2>(mDepthBuffer.get() + origin, newRegion, strides, mDepthBuffer);
-    barycentric = Array<Vector<float, 3>, 2>(mBarycentricBuffer.get() + origin, newRegion, strides, mBarycentricBuffer);
     std::fill(mFaceBuffer.get(), mFaceBuffer.get() + elements, -1);
     std::fill(mDepthBuffer.get(), mDepthBuffer.get() + elements, 0.0f);
-    std::fill(mBarycentricBuffer.get(), mBarycentricBuffer.get() + elements, Vector<float, 3>::Zero());
+    if(barycentrics) {
+      barycentric = Array<Vector<float, 3>, 2>(mBarycentricBuffer.get() + origin, newRegion, strides, mBarycentricBuffer);
+      std::fill(mBarycentricBuffer.get(), mBarycentricBuffer.get() + elements, Vector<float, 3>::Zero());
+    } else {
+      barycentric = Array<Vector<float, 3>, 2>();
+    }
   }
 
   template <typename RealT>
@@ -128,12 +135,15 @@ namespace Ravl2
     }
     if(imageRange.size(0) > (1 << 20) || imageRange.size(1) > (1 << 20))
       throw std::out_of_range("rasterise: image range over 2^20 pixels across");
+    if(!(options.nearZ > 0))
+      throw std::invalid_argument("rasterise: nearZ must be above 0");
 
     // The camera, in its internal (row, col, depth) frame: row = cx + fx X / Z, col = cy + fy Y / Z.
     const Eigen::Matrix3d R = camera.R().template cast<double>();
     const V3 t = camera.t().template cast<double>();
     const double cx = double(camera.cx()), cy = double(camera.cy()), fx = double(camera.fx()), fy = double(camera.fy());
-    const V3 centre = -R.inverse() * t;// the camera's centre in the world
+    // The internal frame is a reflection of the world's for most cameras (row and col swap x and y).
+    const double handedness = R.determinant() < 0 ? -1.0 : 1.0;
 
     // Near plane, then the image range with a guard band: row >= lo <=> fx X + (cx - lo) Z >= 0 (as Z > 0), etc.
     const double rowLo = imageRange.min(0) - kGuard, rowHi = imageRange.max(0) + kGuard;
@@ -145,38 +155,54 @@ namespace Ravl2
       return {std::llround((cx + fx * v[0] / v[2]) * double(kSub)), std::llround((cy + fy * v[1] / v[2]) * double(kSub))};
     };
 
+    // Each vertex once (a vertex is in about six faces): its camera space position, whether it is inside every
+    // plane, and if so its pixel.
+    auto &vertices = out.mVertices;
+    vertices.resize(mesh.vertices().size());
+    for(size_t v = 0; v < vertices.size(); v++) {
+      MeshRender::PreparedVertex &pv = vertices[v];
+      pv.camera = R * mesh.vertices()[v].position().template cast<double>() + t;
+      pv.inside = true;
+      for(const ClipPlane &plane : planes)
+        pv.inside = pv.inside && plane.at(pv.camera) >= 0;
+      if(pv.inside)
+        pv.fixed = toFixed(pv.camera);
+    }
+
     int64_t rowMin = std::numeric_limits<int64_t>::max(), rowMax = std::numeric_limits<int64_t>::min();
     int64_t colMin = rowMin, colMax = rowMax;
     const auto &faces = mesh.faces();
     for(size_t f = 0; f < faces.size(); f++) {
       const Tri<RealT> &tri = faces[f];
-      std::array<V3, 3> world;
-      for(unsigned k = 0; k < 3; k++)
-        world[k] = mesh.position(tri, k).template cast<double>();
-      const V3 normal = (world[1] - world[0]).cross(world[2] - world[0]);
-      const double facing = normal.dot(centre - world[0]);
+      const std::array<const MeshRender::PreparedVertex *, 3> v {&vertices[size_t(tri.vertexIndex(0))], &vertices[size_t(tri.vertexIndex(1))],
+                                                                 &vertices[size_t(tri.vertexIndex(2))]};
+      // The camera's centre is the origin here, so the face's front is towards it when the volume of the corners
+      // (c0 . c1 x c2) is negative, in a frame that isn't a reflection of the world's.
+      const double volume = v[0]->camera.dot(v[1]->camera.cross(v[2]->camera));
+      const double facing = -volume * handedness;
       if(facing == 0 || (options.culling == FaceCulling::BackFaces && facing < 0))
         continue;
 
-      // Camera space corners, and the plane's forms: w_i = e_i . d for the ray d = ((r - cx) / fx, (c - cy) / fy, 1)
-      // gives the corners' weights w_i / sum and the depth z = volume / sum.
-      Polygon polygon;
-      polygon.count = 3;
-      for(size_t k = 0; k < 3; k++)
-        polygon.corner[k] = R * world[k] + t;
+      // The plane's forms: w_i = e_i . d for the ray d = ((r - cx) / fx, (c - cy) / fy, 1) gives the corners'
+      // weights w_i / sum and the depth z = volume / sum.
       MeshRender::Prepared base;
       base.face = int32_t(f);
       for(size_t k = 0; k < 3; k++) {
-        const V3 e = polygon.corner[(k + 1) % 3].cross(polygon.corner[(k + 2) % 3]);
+        const V3 e = v[(k + 1) % 3]->camera.cross(v[(k + 2) % 3]->camera);
         base.weight[k] = {e[0] / fx, e[1] / fy, e[2] - e[0] * cx / fx - e[1] * cy / fy};
       }
-      base.volume = polygon.corner[0].dot(polygon.corner[1].cross(polygon.corner[2]));
+      base.volume = volume;
 
-      bool inside = true;
-      for(const ClipPlane &plane : planes)
+      std::array<Fixed, 9> fixed;
+      int corners = 3;
+      if(v[0]->inside && v[1]->inside && v[2]->inside) {
         for(size_t k = 0; k < 3; k++)
-          inside = inside && plane.at(polygon.corner[k]) >= 0;
-      if(!inside) {
+          fixed[k] = v[k]->fixed;
+      } else {
+        Polygon polygon;
+        polygon.count = 3;
+        for(size_t k = 0; k < 3; k++)
+          polygon.corner[k] = v[k]->camera;
         Polygon other;
         for(const ClipPlane &plane : planes) {
           clip(other, polygon, plane);
@@ -186,13 +212,12 @@ namespace Ravl2
         }
         if(polygon.count < 3)
           continue;
+        corners = polygon.count;
+        for(int k = 0; k < corners; k++)
+          fixed[size_t(k)] = toFixed(polygon.corner[size_t(k)]);
       }
-
-      std::array<Fixed, 9> fixed;
-      for(int k = 0; k < polygon.count; k++)
-        fixed[size_t(k)] = toFixed(polygon.corner[size_t(k)]);
       // A fan of triangles, each turned counter-clockwise on screen (its weights stay its face's).
-      for(int k = 1; k + 1 < polygon.count; k++) {
+      for(int k = 1; k + 1 < corners; k++) {
         MeshRender::Prepared piece = base;
         piece.corner = {fixed[0], fixed[size_t(k)], fixed[size_t(k + 1)]};
         const int64_t area = cross(piece.corner[0], piece.corner[1], piece.corner[2]);
@@ -221,7 +246,8 @@ namespace Ravl2
       out.prepare(IndexRange<2>());
       return;
     }
-    out.prepare(IndexRange<2>({{int(r0), int(r1)}, {int(c0), int(c1)}}));
+    out.prepare(IndexRange<2>({{int(r0), int(r1)}, {int(c0), int(c1)}}), options.barycentrics);
+    const bool barycentrics = options.barycentrics;
     const IndexRange<2> &region = out.region;
 
     for(const MeshRender::Prepared &piece : prepared) {
@@ -251,7 +277,7 @@ namespace Ravl2
         // Pixels from 'left', by address (rows contiguous).
         int32_t *faceRow = &out.face[r][left];
         float *depthRow = &out.depth[r][left];
-        Vector<float, 3> *baryRow = &out.barycentric[r][left];
+        Vector<float, 3> *baryRow = barycentrics ? &out.barycentric[r][left] : nullptr;
         for(int c = left; c <= right; c++) {
           const auto i = size_t(c - left);
           if((e[0] | e[1] | e[2]) >= 0) {
@@ -263,7 +289,8 @@ namespace Ravl2
             if(faceRow[i] < 0 || z < depthRow[i]) {
               faceRow[i] = piece.face;
               depthRow[i] = z;
-              baryRow[i] = Vector<float, 3>(float(w0 * scale), float(w1 * scale), float(w2 * scale));
+              if(baryRow != nullptr)
+                baryRow[i] = Vector<float, 3>(float(w0 * scale), float(w1 * scale), float(w2 * scale));
             }
           }
           for(size_t k = 0; k < 3; k++)
