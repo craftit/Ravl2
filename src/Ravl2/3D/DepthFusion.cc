@@ -101,7 +101,7 @@ namespace Ravl2
       m = total > 0 ? (m * total + w * value) / (total + w) : value;
       total += w;
       increment(views[v]);
-    });
+    }, options.mThreads);
   }
 
   template void TsdfVolume::fuse(const PinholeCamera0<float> &, const Array<uint16_t, 2> &, const DepthFusionOptions &);
@@ -139,7 +139,7 @@ namespace Ravl2
     requireSameGrid(mMaskViews, mSeenPast, "ViewCounts");
   }
 
-  void ViewCounts::addMask(const PinholeCamera0<float> &camera, const Array<uint8_t, 2> &mask, float minDepth)
+  void ViewCounts::addMask(const PinholeCamera0<float> &camera, const Array<uint8_t, 2> &mask, float minDepth, unsigned threads)
   {
     auto &views = mMaskViews.voxels();
     auto &in = mInMask.voxels();
@@ -147,7 +147,7 @@ namespace Ravl2
       increment(views[v]);
       if(mask[pixel] != 0)
         increment(in[v]);
-    });
+    }, threads);
   }
 
   template <typename DepthT>
@@ -163,7 +163,7 @@ namespace Ravl2
       increment(views[v]);
       if(d > z + margin)
         increment(past[v]);
-    });
+    }, options.mThreads);
   }
 
   template void ViewCounts::addDepth(const PinholeCamera0<float> &, const Array<uint16_t, 2> &, float, const DepthFusionOptions &);

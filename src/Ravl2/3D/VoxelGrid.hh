@@ -20,6 +20,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 #include <cereal/cereal.hpp>
@@ -183,12 +184,37 @@ namespace Ravl2
   //! camera and projects into image (a range of (row, col) pixels). pixel is the nearest pixel, halves rounding to
   //! even as numpy's round(); depth is along the camera's optical axis. This is the one projection used by depth
   //! fusion and the view counts, so they agree on which pixel a voxel sees.
+  //! @param threads Threads to share the voxels between, in slabs along the first axis: 0 for one per core, 1 for
+  //!        the calling thread only. fn is then called from several threads at once, each voxel once, so it may
+  //!        change what belongs to its own voxel but nothing shared. Volumes under about a million voxels stay on
+  //!        the calling thread.
   template <typename FuncT>
   void projectVoxels(const VoxelFrame &frame, const IndexRange<3> &range, const PinholeCamera0<float> &camera, const IndexRange<2> &image, float minDepth,
-                     FuncT &&fn)
+                     FuncT &&fn, unsigned threads = 1)
   {
     if(range.empty() || image.empty())
       return;
+    if(threads == 0)
+      threads = std::max(1u, std::thread::hardware_concurrency());
+    threads = unsigned(std::min<size_t>(threads, std::max<size_t>(1, range.elements() / (1u << 20))));
+    threads = std::min(threads, unsigned(range.size(0)));
+    if(threads > 1) {
+      // Slabs of whole planes, as even as they can be; the calling thread does the last.
+      std::vector<std::jthread> workers;
+      const int planes = range.size(0);
+      int first = range.min(0);
+      for(unsigned t = 0; t < threads; t++) {
+        const int count = planes / int(threads) + (int(t) < planes % int(threads) ? 1 : 0);
+        IndexRange<3> slab = range;
+        slab[0] = IndexRange<1>(first, first + count - 1);
+        first += count;
+        if(t + 1 < threads)
+          workers.emplace_back([&, slab]() { projectVoxels(frame, slab, camera, image, minDepth, fn, 1); });
+        else
+          projectVoxels(frame, slab, camera, image, minDepth, fn, 1);
+      }
+      return;// the workers join as they go
+    }
     // The camera's internal frame is (row, col, depth); see PinholeCamera0.
     const Matrix<float, 3, 3> &R = camera.R();
     const Vector<float, 3> step = R.col(2) * frame.mVoxelSize;

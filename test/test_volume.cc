@@ -502,6 +502,63 @@ namespace Ravl2
     CHECK(std::abs(mmDistance[89][50][50] + 0.002f) < 0.0006f);
   }
 
+  TEST_CASE("Depth fusion and view counts give the same bytes on any number of threads")
+  {
+    // 155^3 voxels: enough for the work to be shared.
+    const float radius = 0.08f;
+    auto [frame, range] = VoxelFrame::covering(toPoint<float>(-0.1f, -0.1f, -0.1f), toPoint<float>(0.1f, 0.1f, 0.1f), 0.0013f);
+    REQUIRE(range.elements() > 3'000'000);
+    std::vector<TsdfVolume> fused;
+    std::vector<ViewCounts> counted;
+    for(const unsigned threads : {1u, 3u, 0u}) {
+      CAPTURE(threads);
+      TsdfVolume tsdf(frame, range);
+      ViewCounts counts(frame, range);
+      DepthFusionOptions options;
+      options.mTruncation = 0.008f;
+      options.mWeightByViewAngle = true;
+      options.mThreads = threads;
+      for(int a = 0; a < 4; a++) {
+        const float azimuth = float(a) * std::numbers::pi_v<float> / 2 + 0.3f;
+        const Point<float, 3> at = 0.4f * toPoint<float>(std::cos(azimuth), std::sin(azimuth), 0.2f);
+        const auto camera = lookAt(at, 400, 240, 320);
+        const auto depth = sphereDepth(at, radius, 400, 240, 320);
+        Array<uint8_t, 2> mask(depth.range());
+        for(int r : depth.range(0))
+          for(int c : depth.range(1))
+            mask[r][c] = depth[r][c] > 0 ? 255 : 0;
+        tsdf.fuse(camera, depth, options);
+        counts.addMask(camera, mask, 0.05f, threads);
+        counts.addDepth(camera, depth, 0.005f, options);
+      }
+      fused.push_back(std::move(tsdf));
+      counted.push_back(std::move(counts));
+    }
+    for(size_t t = 1; t < fused.size(); t++) {
+      CAPTURE(t);
+      const auto &a = fused[0].meanDistance().voxels();
+      const auto &b = fused[t].meanDistance().voxels();
+      size_t differ = 0;
+      for(int i : range[0])
+        for(int j : range[1])
+          differ += std::memcmp(&a[i][j][range[2].min()], &b[i][j][range[2].min()], sizeof(float) * size_t(range.size(2))) != 0 ? 1u : 0u;
+      CHECK(differ == 0);
+      CHECK(same(fused[0].weights().voxels(), fused[t].weights().voxels()));
+      CHECK(same(fused[0].views().voxels(), fused[t].views().voxels()));
+      CHECK(same(counted[0].maskViews().voxels(), counted[t].maskViews().voxels()));
+      CHECK(same(counted[0].inMask().voxels(), counted[t].inMask().voxels()));
+      CHECK(same(counted[0].depthViews().voxels(), counted[t].depthViews().voxels()));
+      CHECK(same(counted[0].seenPast().voxels(), counted[t].seenPast().voxels()));
+    }
+    // Something was fused.
+    size_t seen = 0;
+    for(int i : range[0])
+      for(int j : range[1])
+        for(int k : range[2])
+          seen += fused[0].views().voxels()[i][j][k] > 0 ? 1u : 0u;
+    CHECK(seen > range.elements() / 4);
+  }
+
   TEST_CASE("Views count voxels in silhouettes and seen past")
   {
     const float radius = 0.05f;

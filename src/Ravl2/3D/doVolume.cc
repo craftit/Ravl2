@@ -196,9 +196,11 @@ namespace
     float mScale = 0.001f;
     float mOffset = 0;
     float mMinDepth = 0.05f;
+    unsigned mThreads = 0;
 
     void add(CLI::App *app)
     {
+      app->add_option("--threads", mThreads, "Threads to share each view's voxels between (0: one per core)")->capture_default_str();
       app->add_option("--depth-scale", mScale, "Metres per depth reading")->capture_default_str();
       app->add_option("--depth-offset", mOffset, "Subtracted from every reading, metres (the sensor reads long)")->capture_default_str();
       app->add_option("--min-depth", mMinDepth, "Skip voxels nearer the camera, metres")->capture_default_str();
@@ -209,6 +211,7 @@ namespace
       options.mDepthScale = mScale;
       options.mDepthOffset = mOffset;
       options.mMinDepth = mMinDepth;
+      options.mThreads = mThreads;
     }
   };
 }// namespace
@@ -396,7 +399,7 @@ int main(int argc, char **argv)
       unsigned depths = 0;
       for(const auto &view : readViews(viewsFile)) {
         if(!view.mMask.empty()) {
-          counts.addMask(view.mCamera, loadImage<uint8_t>(view.mMask), depthOptions.mMinDepth);
+          counts.addMask(view.mCamera, loadImage<uint8_t>(view.mMask), depthOptions.mMinDepth, depthOptions.mThreads);
           masks++;
         }
         if(!view.mDepth.empty()) {

@@ -584,6 +584,10 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Depth fusion and view counts share each view's voxels between threads: `DepthFusionOptions::mThreads` (default
+  0, one per core), `ViewCounts::addMask(..., threads)`, `doVolume fuse/count --threads`. 17 million voxels: 82 ms
+  a view on one thread, 7 ms on all of 32. The result is the same, byte for byte, on any number; volumes under
+  about a million voxels stay on the calling thread.
 - `SparseLM`'s report gives `weakestPivot` when the kept system is factorised sparsely (it was NaN; still NaN
   with CHOLMOD), and the new `SolveReport::weakestEliminatedPivot` for eliminated blocks, with
   `SparseLM::weakestEliminatedBlock()` naming the block: for a point, about the square of its parallax.
