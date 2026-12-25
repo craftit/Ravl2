@@ -171,10 +171,40 @@ Left in the library, none blocking, roughly by use:
 - Mosaics from a moving camera (port: `Image/Processing/Tracking/MosaicBuilder`), if EnkiVision's table-top or
   flat-object enrolment needs it.
 
+## 5. Estimation and control, for EnkiKinematics (to look at)
+
+EnkiKinematics (quadruped control, C++23; 2026-12-25) is moving from open-loop gaits to balance feedback: first a
+small Luwu XGO (position servos and an IMU over serial), later DogBot, possibly with torque control. In the order it
+would use them; 1 and 2 soon, nothing blocked yet. Already there: rotation vectors (`Quaternion::fromRotationVector()`,
+`rotationVector()`, the `Manifold` retract and local maps), and least squares with manifolds, robust kernels and
+covariance (`solveLM`, `SparseLM`). Out of scope: robot dynamics (MuJoCo has them) and reinforcement learning.
+
+1. Least squares for fitting a robot from its logs (servo lag, link lengths, joint offsets; camera calibration
+   could use it too): simple bounds on unknowns, and Jacobians by numerical differences for residuals without
+   analytic ones. New, in `LeastSquares`. EnkiKinematics' sizes (estimates, no robot logs yet): small and dense,
+   3-5 unknowns per joint or 40-70 for a whole robot, unknown count known at run time; 1e3-1e5 residuals. Box
+   bounds on some unknowns (>= 0; within a few percent of nominal). Numeric Jacobians are the main need (residuals
+   from simulation rollouts), with a step size per unknown (contacts and 0.24-0.6 degree encoder steps defeat tiny
+   steps). Offline: speed and allocation don't matter; covariance wanted. Test on synthetic data with known values.
+2. Kalman filters, for robot state and for visual tracking: an error-state filter with a quaternion attitude
+   (IMU prediction, generic measurement updates; leg odometry and foot contact stay in EnkiKinematics), and linear
+   and extended filters for tracking. Port: RAVL's `PatternRec/KalmanFilter` (linear and extended filters, motion
+   and measurement models) for the design. EnkiKinematics needs: 15 error states (attitude, velocity, position,
+   gyro and accelerometer biases), extendable at compile time (+12 for feet); fixed size, no allocation per step,
+   float as well as double; variable time steps (IMU from under 100 Hz to 1 kHz); any number of measurements per
+   step, each with its own noise; Mahalanobis gating; late measurements (serial link delay); gravity a vector
+   parameter; unobservable position and yaw drifting without upsetting the filter. Body to world quaternions.
+   Not urgent: their trot works with simpler filtering.
+3. CMA-ES behind `Optimise`, for noisy simulation costs with more settings than the Bayesian search handles well
+   (EnkiKinematics tunes 5 now). New.
+4. Later, for torque control: a small dense QP interface over an existing solver, and LQR (discrete Riccati).
+   Candidates: ProxQP (BSD-2), eiquadprog (licence to check); a 2025 review (arXiv 2510.21773) found eiquadprog the
+   fastest dense C++ solver on condensed MPC. Check both sources and licences before choosing.
+
 ## Not planned
 
-EnkiVision rated these low (done with OpenCV, PyTorch or its own code): feature tracking (`PointTracker`), Kalman
-filter, optic flow, classifiers and datasets, the region growing stack (GAP-1), signal processing beyond the FFT,
+EnkiVision rated these low (done with OpenCV, PyTorch or its own code): feature tracking (`PointTracker`), optic
+flow, classifiers and datasets, the region growing stack (GAP-1), signal processing beyond the FFT,
 histograms beyond what exists. Not worth porting: RAVL's containers, OS, threads, network, linear algebra, old
 video/audio IO, GTK GUI, active appearance models, face recognition, genetic algorithms, logic and planning, and
 the SWIG bindings.
