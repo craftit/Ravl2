@@ -426,12 +426,22 @@ namespace Ravl2
     //!         is held fixed.
     [[nodiscard]] Eigen::MatrixXd covariance(Block a, Block b) const;
 
+    //! @brief The eliminated block with the report's weakestEliminatedPivot, as last factorised: for a
+    //! reconstruction, the point whose depth is least well fixed. None if no step was tried or nothing is
+    //! eliminated.
+    [[nodiscard]] std::optional<Block> weakestEliminatedBlock() const
+    {
+      if(m_weakestEliminated == Block().index)
+        return std::nullopt;
+      return Block {m_weakestEliminated};
+    }
+
     //! @brief Minimise the cost of the terms over the registered blocks.
     //! @param options Limits and tolerances. reportConditioning is not supported here (the report's eigenvalue
     //!        and condition number stay NaN). The report's diagonalRatio is of the kept blocks at the
     //!        last state linearised, and its weakestPivot of the kept system as last factorised (after
-    //!        elimination, with damping; NaN if no step was tried). Eliminated blocks are not looked at, so a
-    //!        point seen from one view does not show.
+    //!        elimination, with damping; NaN if no step was tried, or if CHOLMOD factorised it). The
+    //!        eliminated blocks have their own figure, weakestEliminatedPivot (see weakestEliminatedBlock()).
     //! @param terms Called as terms(acc) with a SparseLM::Accumulator; it adds every residual.
     //! @return Why it stopped and the cost before and after.
     template <typename TermsT>
@@ -581,6 +591,8 @@ namespace Ravl2
     bool invertReduced();
     template <typename DampingT>
     bool eliminateInterior(const DampingT &dampingOf);
+    //! Note an eliminated block's weakest pivot share, keeping the least.
+    void noteEliminatedPivot(double share, uint32_t block);
     //! Take the batch of eliminated blocks gathered in m_batch off the dense reduced system, and empty it.
     void flushEliminationBatch();
     void rebuildSparsePattern();
@@ -688,6 +700,8 @@ namespace Ravl2
     Eigen::VectorXd m_diag;//!< What multiplies the damping, for each reduced unknown.
     double m_diagonalRatio = std::numeric_limits<double>::quiet_NaN();//!< Of the kept system as last factorised.
     double m_weakestPivot = std::numeric_limits<double>::quiet_NaN();
+    double m_weakestEliminatedPivot = std::numeric_limits<double>::quiet_NaN();
+    uint32_t m_weakestEliminated = 0xffffffffu;//!< Its block.
     Eigen::VectorXd m_rhs;
     Eigen::VectorXd m_delta;
 
@@ -1079,6 +1093,8 @@ namespace Ravl2
     SolveReport report;
     m_diagonalRatio = std::numeric_limits<double>::quiet_NaN();
     m_weakestPivot = std::numeric_limits<double>::quiet_NaN();
+    m_weakestEliminatedPivot = std::numeric_limits<double>::quiet_NaN();
+    m_weakestEliminated = Block().index;
     m_timings = SparseLMTimings();
     const ClockT::time_point started = ClockT::now();
     const ClockT::time_point deadline = options.timeBudget ? started + *options.timeBudget : ClockT::time_point();
@@ -1099,6 +1115,7 @@ namespace Ravl2
       report.finalCost = m_current.cost;
       report.diagonalRatio = m_diagonalRatio;
       report.weakestPivot = m_weakestPivot;
+      report.weakestEliminatedPivot = m_weakestEliminatedPivot;
       m_timings.total = seconds(started);
       return report;
     };

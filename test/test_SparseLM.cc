@@ -1149,3 +1149,137 @@ TEST_CASE("SparseLM eliminates small blocks each linked to many kept blocks, as 
     samePoses = samePoses && again.poses[v] == eliminated.poses[v] && again.lights[v] == eliminated.lights[v];
   CHECK(samePoses);
 }
+
+TEST_CASE("SparseLM's weakest pivot is found when the kept system is factorised sparsely")
+{
+  // Three numbers: a read, b - c measured; c read too (healthy) or not (b + c open).
+  const Matrix<double, 1, 1> one = Matrix<double, 1, 1>::Identity();
+  for(const bool sparse : {false, true}) {
+    for(const bool readC : {true, false}) {
+      CAPTURE(sparse, readC);
+      double a = 0;
+      double b = 0;
+      double c = 0;
+      SparseLM solver;
+      if(sparse)
+        solver.setDenseLimits(0, 2.0);
+      const SparseLM::Block ida = solver.addBlock(a);
+      const SparseLM::Block idb = solver.addBlock(b);
+      const SparseLM::Block idc = solver.addBlock(c);
+      const SolveReport report = solver.solve(LMOptions(), [&](auto &acc) {
+        acc.add(0, a - 1.0, 1.0, acc.block(ida, one));
+        acc.add(0, b - c - 0.5, 1.0, acc.block(idb, one), acc.block(idc, Matrix<double, 1, 1>(-one)));
+        if(readC)
+          acc.add(0, c - 2.0, 1.0, acc.block(idc, one));
+      });
+      INFO(toString(report));
+      REQUIRE(report.usable());
+      CHECK(solver.isDense() == !sparse);
+      if(sparse && std::string(SparseLM::sparseBackend()) == "CHOLMOD") {
+        CHECK(std::isnan(report.weakestPivot));
+        continue;
+      }
+      if(readC) {
+        CHECK(report.weakestPivot > 0.3);
+        CHECK_FALSE(report.weaklyConstrained());
+      } else {
+        // Held up by the damping it was last factorised with (SolveReport::weakestPivot).
+        CHECK(report.weakestPivot < 1e-3);
+      }
+      CHECK(std::isnan(report.weakestEliminatedPivot));
+      CHECK_FALSE(solver.weakestEliminatedBlock().has_value());
+    }
+  }
+}
+
+TEST_CASE("SparseLM reports the eliminated block least fixed by its own terms")
+{
+  // Points located from a kept origin, each seen by two rays at right angles, except point 3: seen by two rays
+  // 0.01 rad apart (far away, or a short baseline), or by one ray (open along it). Each ray measures the two
+  // directions across it.
+  auto across = [](const Vector<double, 3> &direction) {
+    const Vector<double, 3> d = direction.normalized();
+    const Vector<double, 3> u = d.cross(Vector<double, 3>(0.3, -0.2, 1.0)).normalized();
+    Matrix<double, 2, 3> B;
+    B.row(0) = u.transpose();
+    B.row(1) = d.cross(u).transpose();
+    return B;
+  };
+  const Vector<double, 3> d1(1.0, 1.0, 1.0);
+  for(const Eliminate kind : {Eliminate::Schur, Eliminate::Sparse}) {
+    for(const double angle : {std::numbers::pi / 2, 0.01, -1.0}) {
+      CAPTURE(int(kind), angle);
+      const Vector<double, 3> d2 = Eigen::AngleAxisd(angle, Vector<double, 3>(1.0, -1.0, 0.0).normalized()) * d1;
+      Vector<double, 3> origin = Vector<double, 3>::Zero();
+      std::vector<Vector<double, 3>> points(6, Vector<double, 3>::Zero());
+      SparseLM solver;
+      const SparseLM::Block originId = solver.addBlock(origin);
+      std::vector<SparseLM::Block> ids;
+      for(auto &p : points)
+        ids.push_back(solver.addBlock(p, kind));
+      const Matrix<double, 3, 3> I = Matrix<double, 3, 3>::Identity();
+      const SolveReport report = solver.solve(LMOptions(), [&](auto &acc) {
+        acc.add(0, Vector<double, 3>(origin - Vector<double, 3>(1.0, 2.0, 3.0)), 1.0, acc.block(originId, I));
+        for(size_t i = 0; i < points.size(); i++) {
+          const Vector<double, 3> r = points[i] - origin - Vector<double, 3>(double(i), 1.0, -double(i));
+          const bool weak = i == 3;
+          std::vector<Vector<double, 3>> rays {d1, weak ? d2 : Vector<double, 3>(1.0, -1.0, 0.0)};
+          if(weak && angle < 0)
+            rays.pop_back();
+          for(const auto &ray : rays) {
+            const Matrix<double, 2, 3> B = across(ray);
+            acc.add(0, Vector<double, 2>(B * r), 0.1, acc.block(ids[i], B), acc.block(originId, Matrix<double, 2, 3>(-B)));
+          }
+        }
+      });
+      INFO(toString(report) << " weakest eliminated pivot " << report.weakestEliminatedPivot);
+      REQUIRE(report.usable());
+      // The kept origin is healthy whatever the points do.
+      CHECK_FALSE(report.weaklyConstrained());
+      REQUIRE(solver.weakestEliminatedBlock().has_value());
+      if(angle > 1.0) {
+        CHECK(report.weakestEliminatedPivot > 0.3);
+      } else {
+        // About the square of the angle between the rays, or held up by the damping for one ray.
+        CHECK(report.weakestEliminatedPivot < 1e-3);
+        if(angle > 0) {
+          CHECK(report.weakestEliminatedPivot > angle * angle / 3);
+          CHECK(report.weakestEliminatedPivot < angle * angle * 3);
+        }
+        CHECK(solver.weakestEliminatedBlock()->index == ids[3].index);
+      }
+    }
+  }
+}
+
+TEST_CASE("SparseLM's weakest pivot matches each pivot to its own unknown when the factorisation reorders them")
+{
+  // A hub linked to six others, and read a thousand times more finely: a sparse factorisation puts it last. Every
+  // unknown is well fixed; matching a pivot to another unknown's diagonal would make one look open.
+  const Matrix<double, 1, 1> one = Matrix<double, 1, 1>::Identity();
+  for(const bool sparse : {false, true}) {
+    CAPTURE(sparse);
+    double hub = 0;
+    std::array<double, 6> others {};
+    SparseLM solver;
+    if(sparse)
+      solver.setDenseLimits(0, 2.0);
+    const SparseLM::Block hubId = solver.addBlock(hub);
+    std::vector<SparseLM::Block> ids;
+    for(double &x : others)
+      ids.push_back(solver.addBlock(x));
+    const SolveReport report = solver.solve(LMOptions(), [&](auto &acc) {
+      acc.add(0, hub - 1.0, 0.001, acc.block(hubId, one));
+      for(size_t i = 0; i < others.size(); i++) {
+        acc.add(0, others[i] - double(i), 1.0, acc.block(ids[i], one));
+        acc.add(0, others[i] - hub, 1.0, acc.block(ids[i], one), acc.block(hubId, Matrix<double, 1, 1>(-one)));
+      }
+    });
+    INFO(toString(report));
+    REQUIRE(report.usable());
+    CHECK(solver.isDense() == !sparse);
+    if(sparse && std::string(SparseLM::sparseBackend()) == "CHOLMOD")
+      continue;
+    CHECK(report.weakestPivot > 0.3);
+  }
+}

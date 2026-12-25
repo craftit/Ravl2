@@ -581,6 +581,10 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `SparseLM`'s report gives `weakestPivot` when the kept system is factorised sparsely (it was NaN; still NaN
+  with CHOLMOD), and the new `SolveReport::weakestEliminatedPivot` for eliminated blocks, with
+  `SparseLM::weakestEliminatedBlock()` naming the block: for a point, about the square of its parallax.
+  `weaklyConstrained()` does not count it.
 - `SparseLM::covariance(a, b)` between any two blocks, eliminated ones included (a point and a pose that sees it,
   two points, two mesh heights); before, both had to be kept.
 - `startTwoViews()` (`LeastSquares/TwoViewStart.hh`): the motion between two views of calibrated cameras and the

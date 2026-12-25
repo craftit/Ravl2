@@ -227,6 +227,7 @@ struct SolveReport {
   double conditionNumber;
   double diagonalRatio;                           // always: smallest over largest diagonal entry
   double weakestPivot;                            // always: smallest Cholesky pivot over its own diagonal entry
+  double weakestEliminatedPivot;                  // SparseLM: the same for eliminated blocks (points)
   bool converged() const;
   bool usable() const;
   bool weaklyConstrained(double tolerance = 1e-10) const;
@@ -255,6 +256,12 @@ face seen at a grazing angle) has been measured. For the
 true smallest eigenvalue and the direction itself, set `reportConditioning`. With `SparseLM` the figures are of
 the kept blocks: the pivot is of the system as last factorised with its damping, so it does not fall much below `damping()`, and
 is not found when that system is factorised sparsely; eliminated blocks are not looked at.
+
+`SparseLM` gives `weakestPivot` for the kept system whether it is factorised densely or sparsely (not with
+CHOLMOD), and `weakestEliminatedPivot` for the eliminated blocks, each fixed by its own terms with the kept blocks
+held; `weakestEliminatedBlock()` says which. For a point it is about the square of its parallax in radians:
+1.1e-4 for a point seen by two rays 0.01 rad apart, 0.89 for rays at right angles. Far points are normal in a
+reconstruction, so it does not count in `weaklyConstrained()`: use it to find the points to drop or to watch.
 
 The damping follows the ratio of the actual to the predicted fall in cost (Nielsen's rule). A singular system
 is reported, not thrown.
@@ -439,10 +446,7 @@ that is not very empty. Covariances of the kept blocks took a further second.
   it to every other, so this is in the mathematics, not the code. With many poses that each see little of the
   mesh, register the offsets as `Eliminate::No`: the whole system is then stored and factorised sparsely. When
   each view sees much of the mesh that is the slower arrangement; see the timing above.
-- Covariances between an eliminated block and another block (each eliminated block's own covariance is given).
-- The report's `weakestPivot` for a kept system factorised sparsely, and any look at eliminated blocks (a point
-  seen from one view is open and does not show).
-- A scale unknown (a similarity, for building from photos without depth).
+- The report's `weakestPivot` when CHOLMOD factorises the kept system (NaN; Eigen's factorisation gives it).
 
 Planned work is listed in `ROADMAP.md`.
 

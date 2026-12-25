@@ -237,10 +237,31 @@ namespace Ravl2
       m_edgeOrder[m_cursor[m_edges[i].elim]++] = static_cast<uint32_t>(i);
   }
 
+  namespace
+  {
+    //! Each pivot of a sparse factorisation over the diagonal entry it came from, by unknown (in the order before
+    //! the factorisation's own); 'entry(k)' is unknown k's diagonal entry (0 for one that no term depends on).
+    template <typename LLT, typename EntryT>
+    void sparsePivotShares(Eigen::VectorXd &shares, const LLT &llt, Eigen::Index n, const EntryT &entry)
+    {
+      const auto &L = llt.matrixL().nestedExpression();
+      const auto &P = llt.permutationP().indices();
+      shares.resize(n);
+      for(Eigen::Index k = 0; k < n; k++) {
+        const Eigen::Index at = P[k];
+        const double root = L.coeff(at, at);
+        const double e = entry(k);
+        shares[k] = e > 0 ? root * root / e : 0.0;
+      }
+    }
+  }// namespace
+
   bool SparseLM::eliminateAndSolve(double damping, DampingScale scale)
   {
     using ClockT = std::chrono::steady_clock;
     const ClockT::time_point started = ClockT::now();
+    m_weakestEliminatedPivot = std::numeric_limits<double>::quiet_NaN();
+    m_weakestEliminated = Block().index;
     const auto n = static_cast<Eigen::Index>(m_n);
 
     double largest = m_n > 0 ? m_diag.maxCoeff() : 0.0;
@@ -288,6 +309,16 @@ namespace Ravl2
       const Eigen::LLT<Matrix3T> llt(H);
       if(llt.info() != Eigen::Success)
         return false;
+      {
+        double share = 1.0;
+        for(int k = 0; k < de; k++) {
+          // An unknown no term depends on counts as 0 (the damping alone would make it look whole).
+          const double entry = m_elimDiag[e][k] > 0 ? m_elimDiag[e][k] + dampingOf(m_elimDiag[e][k]) : 0.0;
+          const double root = llt.matrixLLT()(k, k);
+          share = std::min(share, entry > 0 ? root * root / entry : 0.0);
+        }
+        noteEliminatedPivot(share, m_elimBlocks[e]);
+      }
       const Matrix3T inv = llt.solve(Matrix3T::Identity());
       if(!inv.allFinite())
         return false;
@@ -451,6 +482,13 @@ namespace Ravl2
         if(m_sparseLLT.info() != Eigen::Success)
           return false;
         m_delta = m_sparseLLT.solve(m_rhs);
+#ifndef RAVL2_HAVE_CHOLMOD
+        {
+          Eigen::VectorXd shares;
+          sparsePivotShares(shares, m_sparseLLT, n, [&](Eigen::Index k) { return m_diag[k] > 0 ? m_diag[k] + dampingOf(m_diag[k]) : 0.0; });
+          m_weakestPivot = std::min(1.0, shares.minCoeff());
+        }
+#endif
       }
       if(!m_delta.allFinite())
         return false;
@@ -561,6 +599,15 @@ namespace Ravl2
     ownWork = 0;
   }
 
+
+  void SparseLM::noteEliminatedPivot(double share, uint32_t block)
+  {
+    if(std::isnan(m_weakestEliminatedPivot) || share < m_weakestEliminatedPivot) {
+      m_weakestEliminatedPivot = share;
+      m_weakestEliminated = block;
+    }
+  }
+
   template <typename DampingT>
   bool SparseLM::eliminateInterior(const DampingT &dampingOf)
   {
@@ -580,6 +627,16 @@ namespace Ravl2
     m_interiorLLT.factorize(m_interiorSparse);
     if(m_interiorLLT.info() != Eigen::Success)
       return false;
+    {
+      Eigen::VectorXd shares;
+      sparsePivotShares(shares, m_interiorLLT, static_cast<Eigen::Index>(m_ni), [&](Eigen::Index k) {
+        return m_interiorDiag[k] > 0 ? m_interiorDiag[k] + dampingOf(m_interiorDiag[k]) : 0.0;
+      });
+      for(const uint32_t blockIndex : m_interiorBlocks) {
+        const BlockInfo &info = m_blocks[blockIndex];
+        noteEliminatedPivot(shares.segment(static_cast<Eigen::Index>(info.offset), info.size).minCoeff(), blockIndex);
+      }
+    }
     if(m_n == 0)
       return true;
     // Y = L^-1 P C^T; the reduced system loses Y^T Y and its right-hand side gains Y^T L^-1 P g.

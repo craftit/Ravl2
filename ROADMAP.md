@@ -46,7 +46,8 @@ in `src/Ravl2/LeastSquares/ReadMe.md`.
   iteration with the offsets as `Eliminate::Sparse`. Charles decided the model building uses `SparseLM`, not
   Ceres.
 - **Done:** cheap estimates of an open direction in every report (`weakestPivot`, `diagonalRatio`,
-  `weaklyConstrained()`), with the tolerance for poses set from EnkiVision's real fits.
+  `weaklyConstrained()`), with the tolerance for poses set from EnkiVision's real fits; then for sparse kept
+  systems and eliminated blocks (`weakestEliminatedPivot`, 2026-12-25).
 
 Left, with EnkiVision (its code, our solver):
 
@@ -63,8 +64,6 @@ Left in the library, none blocking, roughly by use:
   two-view starts that choose a homography for near-planar scenes (`startTwoViews()`, 2026-12-25).
 - Calibration: chart detection and starting poses (see section 4). (An analytic Jacobian for the intrinsics:
   done, 2026-12-24.)
-- `SparseLM`: the report's `weakestPivot` when the kept system is factorised sparsely, and for eliminated
-  blocks.
 - Measure `weakestPivot` on a nearly open fit (a second face seen at a grazing angle); none has turned up.
 - Checked at `70eacd4` (2026-12-23): the Ceres comparison, now kept as `examples/benchmarkCeres.cc` (no change in
   the ratios), and the build and tests with `RAVL2_WITH_CHOLMOD`.

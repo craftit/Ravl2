@@ -161,8 +161,14 @@ namespace Ravl2
     //! its own: diagonalRatio does): for the true figure and the direction use LMOptions::reportConditioning.
     //! solveLM(): always found, at the final state, undamped. SparseLM: of the kept system as last factorised,
     //! damping included, so it does not fall much below the damping; NaN when that system was factorised
-    //! sparsely.
+    //! sparsely by CHOLMOD.
     double weakestPivot = std::numeric_limits<double>::quiet_NaN();
+    //! SparseLM: the same figure for the eliminated blocks (points, mesh heights), each fixed by its own terms with
+    //! the kept blocks held, as last factorised (damping included). A point seen from nearly one direction (far
+    //! away, or a short baseline) is weak in depth: about the square of its parallax in radians.
+    //! SparseLM::weakestEliminatedBlock() says which. Not counted by weaklyConstrained(): far points are common
+    //! in a healthy reconstruction. NaN for solveLM(), or with no eliminated blocks.
+    double weakestEliminatedPivot = std::numeric_limits<double>::quiet_NaN();
 
     //! @brief Is some direction of the unknowns hardly fixed by the terms, by the cheap estimates?
     //! With the default DampingScale::Diagonal the state can slide along such a direction from solve to solve
