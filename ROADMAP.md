@@ -20,7 +20,8 @@ test that would have caught it.
 - [x] Non-finite vertices or a scene of one point break the camera (NaN target, UB in the grid size): bounds skip
   them, the fit has a relative floor.
 - [x] Points may not show on Vulkan/Metal (no point size written): bgfx can't write one for SPIR-V or Metal and
-  relies on drivers drawing a pixel; checked on screen with Vulkan and OpenGL, Metal asked of the Mac.
+  relies on drivers drawing a pixel; checked on screen with Vulkan, OpenGL and Metal (one-pixel dots, hidden
+  behind meshes).
 - [x] Smaller: a mesh with no faces left draws as a triangle soup; alpha below 255 makes holes (draw the view
   opaque); any change re-uploads every item; inf now shows white/black (CHANGELOG); URL tests check only that
   `ioSave` succeeds.
@@ -39,12 +40,14 @@ test that would have caught it.
   recovered; comments promise no loss without conditions.
 
 **Two-view start (a5381e7)**
-- [ ] A camera moving straight at a plane is always "ambiguous" with itself as the alternative: merge candidates
+- [x] A camera moving straight at a plane is always "ambiguous" with itself as the alternative: merge candidates
   that are the same motion. A camera that only turned gives TooLittleParallax, not NoMotion (docs), and NoMotion
   doesn't fall back to the essential matrix. Tests: forward motion, rotation only (exact status), a short
   baseline at a plane, the normal's sign.
-- [ ] Smaller: cameras with a pose give wrong rays unchecked; no minimum share of inliers for the chosen motion;
-  the comment on backward rays.
+- [x] Smaller: cameras with a pose give wrong rays unchecked; the comment on backward rays. Also found: the
+  plane normal's sign rule (n[2] > 0) was wrong for a wall seen steeply; it now points away from the camera.
+- [ ] No minimum share of inliers for the chosen motion (ORB-SLAM asks for 90% in front): needs a case that shows
+  it matters before adding an option.
 
 **Threads and voxels (04362ae, 5bc51d8, 6a6c52e)**
 - [ ] A thread that fails to start leaves a view half fused (finish on the calling thread); `fn` must not throw

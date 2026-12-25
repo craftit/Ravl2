@@ -622,7 +622,11 @@ may have relied on or worked around: check code that uses them.
   first points, for starting a reconstruction from video. Fits both an essential matrix and a homography, and
   takes the homography for scenes that are nearly a plane (ORB-SLAM's score and rule). A homography's motions
   come from `decomposeHomography()` (Faugeras); when two explain the views about equally well the result says
-  so and gives the other. On a box face filling the picture from 10 cm away, the homography's translation
+  so and gives the other (motions within 3 degrees of turn and 10 of translation and normal count as one, so a
+  camera moving straight at a plane isn't ambiguous with itself). Each plane normal points away from the first
+  camera (n . X > 0 on the plane). If no motion of the homography puts the points in front, the essential matrix
+  is used. A camera that only turned gives `TooLittleParallax`. Each camera's pose is ignored: rays are taken in
+  its own frame. On a box face filling the picture from 10 cm away, the homography's translation
   direction is within 1.4 degrees where the essential matrix's is 30 degrees out.
 - `Similarity3` (`Geometry/Similarity3.hh`): x → s R x + t, with composition, inverse, `fitSimilarity()`
   (Umeyama; refuses points on a line) and `poseInFrame()` (a camera's pose after its world is moved). Usable as a

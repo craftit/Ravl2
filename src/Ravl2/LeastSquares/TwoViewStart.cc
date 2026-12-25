@@ -1,4 +1,5 @@
 #include <cmath>
+#include <numbers>
 #include "Ravl2/LeastSquares/TwoViewStart.hh"
 
 namespace Ravl2
@@ -31,12 +32,18 @@ namespace Ravl2
       if(!(length > 0))
         return;
       t /= length;
-      Vector<double, 3> n = V * np;
-      if(n[2] < 0)
+      Vector<double, 3> n = (V * np).normalized();
+      // H = a R + b t n^T, up to the fit's scale and sign: the plane is n . X = a / b. Point n away from the first
+      // camera, so that distance is positive.
+      Eigen::Matrix<double, 9, 2> A;
+      A.col(0) = R.reshaped();
+      A.col(1) = (t * n.transpose()).reshaped();
+      const Vector<double, 2> ab = A.colPivHouseholderQr().solve(H.reshaped());
+      if(ab[0] * ab[1] < 0)
         n = -n;
       Quaternion<double> q = Quaternion<double>::fromMatrix(R);
       q.normalise();
-      motions.push_back({Isometry3<double>(q, t), n.normalized()});
+      motions.push_back({Isometry3<double>(q, t), n});
     };
     // d' = d2.
     const double stheta = std::sqrt((d1 * d1 - d2 * d2) * (d2 * d2 - d3 * d3)) / ((d1 + d3) * d2);
@@ -150,31 +157,38 @@ namespace Ravl2
       return start.points.size();
     }
 
+    bool sameHomographyMotion(const HomographyMotion &a, const HomographyMotion &b)
+    {
+      constexpr double maxTurn = 3.0 * std::numbers::pi / 180.0;
+      const double minCosine = std::cos(10.0 * std::numbers::pi / 180.0);
+      return (a.pose.rotation() * b.pose.rotation().inverse()).rotationVector().norm() < maxTurn
+             && a.pose.translation().normalized().dot(b.pose.translation().normalized()) > minCosine && a.normal.dot(b.normal) > minCosine;
+    }
+
     void chooseHomographyMotion(TwoViewStart &start, const Matrix<double, 3, 3> &H, std::span<const Point<double, 2>> second,
                                 std::span<const Point<double, 2>> first, double maxError2, double maxError1, const TwoViewStartOptions &options)
     {
       const std::vector<HomographyMotion> motions = decomposeHomography(H);
-      size_t bestGood = 0;
-      size_t secondGood = 0;
-      std::optional<size_t> best;
-      std::optional<size_t> runnerUp;
+      std::vector<size_t> good(motions.size(), 0);
       TwoViewStart trial;
+      std::optional<size_t> best;
       for(size_t m = 0; m < motions.size(); m++) {
-        const size_t good = triangulateStart(trial, motions[m].pose, second, first, start.inliers, maxError2, maxError1);
-        if(good > bestGood) {
-          secondGood = bestGood;
-          runnerUp = best;
-          bestGood = good;
+        good[m] = triangulateStart(trial, motions[m].pose, second, first, start.inliers, maxError2, maxError1);
+        if(good[m] > 0 && (!best || good[m] > good[*best]))
           best = m;
-        } else if(good > secondGood) {
-          secondGood = good;
-          runnerUp = m;
-        }
       }
-      if(!best || bestGood == 0) {
+      if(!best) {
         start.status = TwoViewStatus::NoMotion;
         return;
       }
+      // The best of the motions that differ from it: a camera moving along the plane's normal gives two copies of
+      // one motion, a little apart with noise, which are not an ambiguity.
+      std::optional<size_t> runnerUp;
+      for(size_t m = 0; m < motions.size(); m++)
+        if(m != *best && good[m] > 0 && !sameHomographyMotion(motions[m], motions[*best]) && (!runnerUp || good[m] > good[*runnerUp]))
+          runnerUp = m;
+      const size_t bestGood = good[*best];
+      const size_t secondGood = runnerUp ? good[*runnerUp] : 0;
       start.pose = motions[*best].pose;
       start.planeNormal = motions[*best].normal;
       triangulateStart(start, start.pose, second, first, start.inliers, maxError2, maxError1);

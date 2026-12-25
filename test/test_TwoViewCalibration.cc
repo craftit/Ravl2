@@ -667,8 +667,9 @@ TEST_CASE("startTwoViews chooses the essential matrix for a deep scene and a hom
     const bool other = start.alternative && sameMotion(start.alternative->pose, relative, 0.01, 0.99);
     CHECK((chosen || (start.ambiguous && other)));
     if(chosen) {
+      // Pointing away from the camera.
       const Vector<double, 3> trueNormal = Vector<double, 3>(-tilt, 0, 1).normalized();
-      CHECK(std::abs(start.planeNormal.dot(trueNormal)) > 0.99);
+      CHECK(start.planeNormal.dot(trueNormal) > 0.99);
     }
   }
 }
@@ -720,6 +721,113 @@ TEST_CASE("startTwoViews removes each camera's distortion")
   REQUIRE(start.ok());
   CHECK(start.model == TwoViewModel::Essential);
   // The base camera's frame is (row, col, depth), so compare with the motion in that frame: the same as 'relative'.
+  CHECK(sameMotion(start.pose, relative, 0.005, 0.999));
+  CHECK(start.inliers.size() >= 195);
+}
+
+TEST_CASE("startTwoViews: forward motion, a short baseline at a plane, and the plane's normal pointing away")
+{
+  const PinholeCamera0<double> camera(700.0, Point<double, 2>(240.0, 320.0), IndexRange<2>({{0, 479}, {0, 639}}));
+  std::mt19937 rng(53);
+  std::mt19937 fitRng(6);
+  TwoViewStartOptions options;
+  options.sigma = 0.5;
+  auto start = [&](const TwoViews &views) {
+    return startTwoViews(camera, std::span<const Point<double, 2>>(views.second), camera, std::span<const Point<double, 2>>(views.first), options, fitRng);
+  };
+
+  SECTION("Moving straight ahead")
+  {
+    const double depthSpread = GENERATE(0.0, 1.0);
+    INFO("depth spread " << depthSpread);
+    // Towards the plane z = 2 (or a deep scene), turning a little.
+    const Isometry3<double> forward(Quaternion<double>::fromRotationVector({0.0, 0.02, 0.0}), {0.0, 0.0, -0.4});
+    const TwoViews views = viewsOf(camera, forward, 200, depthSpread, 0.0, 0.3, rng);
+    const TwoViewStart found = start(views);
+    INFO("status " << int(found.status) << " model " << int(found.model) << " ambiguous " << found.ambiguous);
+    REQUIRE(found.ok());
+    CHECK(sameMotion(found.pose, forward, 0.01, 0.99));
+    // Not ambiguous with itself.
+    if(found.ambiguous) {
+      REQUIRE(found.alternative.has_value());
+      CHECK_FALSE(sameMotion(found.alternative->pose, found.pose, 0.02, 0.98));
+    }
+  }
+  SECTION("A camera that only turned, before a deep scene or a plane, has too little parallax")
+  {
+    const double depthSpread = GENERATE(0.0, 1.0);
+    INFO("depth spread " << depthSpread);
+    const Isometry3<double> turned(Quaternion<double>::fromRotationVector({0.02, -0.1, 0.03}), Vector<double, 3>::Zero());
+    const TwoViewStart found = start(viewsOf(camera, turned, 150, depthSpread, 0.0, 0.3, rng));
+    INFO("model " << int(found.model));
+    CHECK(found.status == TwoViewStatus::TooLittleParallax);
+  }
+  SECTION("Moved 2 cm before a plane 2 m away: too little parallax")
+  {
+    const Isometry3<double> nudged(Quaternion<double>::fromRotationVector({0.0, -0.01, 0.0}), {0.02, 0.0, 0.0});
+    const TwoViewStart found = start(viewsOf(camera, nudged, 150, 0.0, 0.3, 0.3, rng));
+    INFO("model " << int(found.model));
+    CHECK(found.status == TwoViewStatus::TooLittleParallax);
+  }
+  SECTION("The normal points away from the first camera, n . X > 0 on the plane, whichever way it faces")
+  {
+    // A wall to the right, its normal pointing slightly back towards the camera's axis: n[2] < 0.
+    const Vector<double, 3> n = Vector<double, 3>(0.8, 0.1, -0.1).normalized();
+    const double d = 0.3;
+    const Isometry3<double> relative(Quaternion<double>::fromRotationVector({0.0, -0.05, 0.02}), {0.25, 0.05, 0.05});
+    TwoViews views;
+    while(views.first.size() < 200) {
+      const Vector<double, 3> ray(0.2 + 0.25 * (unit(rng) + 1) / 2, 0.3 * unit(rng), 1.0);
+      const Vector<double, 3> X = ray * (d / n.dot(ray));
+      Point<double, 2> z1;
+      Point<double, 2> z2;
+      if(!camera.projectCheck(z1, X) || !camera.projectCheck(z2, relative.transform(X)))
+        continue;
+      views.first.push_back(z1 + Point<double, 2>(unit(rng), unit(rng)) * 0.3);
+      views.second.push_back(z2 + Point<double, 2>(unit(rng), unit(rng)) * 0.3);
+    }
+    const TwoViewStart found = start(views);
+    INFO("status " << int(found.status) << " model " << int(found.model) << " ambiguous " << found.ambiguous << " normal " << found.planeNormal.transpose());
+    REQUIRE(found.ok());
+    REQUIRE(found.model == TwoViewModel::Homography);
+    if(sameMotion(found.pose, relative, 0.03, 0.99)) {
+      CHECK(found.planeNormal.dot(n) > 0.99);
+    } else {
+      REQUIRE(found.alternative.has_value());
+      CHECK(sameMotion(found.alternative->pose, relative, 0.03, 0.99));
+      CHECK(found.alternative->normal.dot(n) > 0.99);
+    }
+    for(const auto &X : found.points)
+      CHECK(found.planeNormal.dot(X) > 0);
+  }
+}
+
+TEST_CASE("startTwoViews takes each camera's rays in its own frame, whatever its pose")
+{
+  // World to camera poses; the motion between the cameras' frames is P2 P1^-1.
+  const Isometry3<double> P1(Quaternion<double>::fromRotationVector({0.3, -0.5, 0.2}), {1.0, -2.0, 0.5});
+  const Isometry3<double> relative(Quaternion<double>::fromRotationVector({0.02, -0.12, 0.03}), {0.3, 0.02, 0.05});
+  const Isometry3<double> P2 = relative * P1;
+  const IndexRange<2> frame({{0, 479}, {0, 639}});
+  const PinholeCamera0<double> camera1(frame, 700.0f, P1);
+  const PinholeCamera0<double> camera2(frame, 700.0f, P2);
+  std::mt19937 rng(59);
+  std::mt19937 fitRng(7);
+  TwoViews views;
+  while(views.first.size() < 200) {
+    const Vector<double, 3> X(0.9 * unit(rng), 0.7 * unit(rng), 2.0 + unit(rng));// in the first camera's frame
+    const Vector<double, 3> world = P1.inverse().transform(X);
+    Point<double, 2> z1;
+    Point<double, 2> z2;
+    if(!camera1.projectCheck(z1, world) || !camera2.projectCheck(z2, world))
+      continue;
+    views.first.push_back(z1);
+    views.second.push_back(z2);
+  }
+  const TwoViewStart start = startTwoViews(camera2, std::span<const Point<double, 2>>(views.second), camera1, std::span<const Point<double, 2>>(views.first),
+                                           TwoViewStartOptions(), fitRng);
+  REQUIRE(start.ok());
+  CHECK(start.model == TwoViewModel::Essential);
   CHECK(sameMotion(start.pose, relative, 0.005, 0.999));
   CHECK(start.inliers.size() >= 195);
 }
