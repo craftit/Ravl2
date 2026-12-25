@@ -581,6 +581,8 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `SparseLM::covariance(a, b)` between any two blocks, eliminated ones included (a point and a pose that sees it,
+  two points, two mesh heights); before, both had to be kept.
 - `startTwoViews()` (`LeastSquares/TwoViewStart.hh`): the motion between two views of calibrated cameras and the
   first points, for starting a reconstruction from video. Fits both an essential matrix and a homography, and
   takes the homography for scenes that are nearly a plane (ORB-SLAM's score and rule). A homography's motions

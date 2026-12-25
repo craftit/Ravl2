@@ -418,8 +418,12 @@ namespace Ravl2
       return covariance(block, block);
     }
 
-    //! @brief The covariance between the steps of two kept blocks, after computeCovariance().
-    //! @return A matrix with a row for each degree of freedom of 'a' and a column for each of 'b'.
+    //! @brief The covariance between the steps of two blocks, after computeCovariance().
+    //! Any two: kept or eliminated (a point and the pose that sees it, two points). Between kept blocks it is read
+    //! from the kept blocks' covariance; with an eliminated block it is worked out when asked for, like
+    //! covariance(block).
+    //! @return A matrix with a row for each degree of freedom of 'a' and a column for each of 'b'. Zero if either
+    //!         is held fixed.
     [[nodiscard]] Eigen::MatrixXd covariance(Block a, Block b) const;
 
     //! @brief Minimise the cost of the terms over the registered blocks.
@@ -564,7 +568,11 @@ namespace Ravl2
     //! matrix: the general forms, used for blocks of run-time size.
     void addGradientValues(Block a, const double *g);
     void addHessianValues(Block a, Block b, const double *P, bool same);
-    [[nodiscard]] Eigen::MatrixXd eliminatedCovariance(const BlockInfo &info) const;
+    //! An eliminated block's part of A^-1 ('own') and of C^T A^-1 ('links', a row for each kept unknown), where
+    //! the normal matrix is [A C; C^T B] with this kind of eliminated block first.
+    void eliminatedParts(const BlockInfo &info, Eigen::MatrixXd &own, Eigen::MatrixXd &links) const;
+    //! S^-1 x: the kept blocks' covariance times x.
+    [[nodiscard]] Eigen::MatrixXd keptCovarianceTimes(const Eigen::MatrixXd &x) const;
 
     void layout();
     void startLinearise();

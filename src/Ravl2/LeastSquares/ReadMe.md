@@ -377,8 +377,10 @@ for each view, one depth bias; 875 kept unknowns), one thread, on dragon while i
 
 After a solve, `computeCovariance(terms)` factorises the reduced system without damping. `covariance(block)`
 gives the marginal covariance of any block, kept or eliminated (a point, a mesh offset), in the step of its
-manifold, and `covariance(a, b)` that between two kept blocks. It is the
-same whether or not other blocks were eliminated. It returns false when the system is singular, such as when no
+manifold, and `covariance(a, b)` that between any two: a point and a pose that sees it, two points, two
+heights of a mesh. It is the same whether or not other blocks were eliminated. Between kept blocks it is read
+from what `computeCovariance` worked out; with an eliminated block it is worked out when asked for, from the
+kept blocks its terms link it to. It returns false when the system is singular, such as when no
 pose is held to fix the gauge. Use: the weakest views of a reconstruction are those whose poses have the
 largest covariance.
 

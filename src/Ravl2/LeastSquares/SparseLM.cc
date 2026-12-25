@@ -748,27 +748,59 @@ namespace Ravl2
     const auto nb = static_cast<Eigen::Index>(ib.size);
     if(ia.fixed || ib.fixed || !hasCovariance())
       return Eigen::MatrixXd::Zero(na, nb);
-    if(ia.eliminated || ia.interior || ib.eliminated || ib.interior) {
-      RavlAssertMsg(a.index == b.index, "SparseLM::covariance: between two blocks only if both are kept (Eliminate::No).");
-      return eliminatedCovariance(ia);
+    const bool aKept = !ia.eliminated && !ia.interior;
+    const bool bKept = !ib.eliminated && !ib.interior;
+    if(aKept && bKept) {
+      if(m_dense || m_factorDense)
+        return m_covariance.block(static_cast<Eigen::Index>(ia.offset), static_cast<Eigen::Index>(ib.offset), na, nb);
+      Eigen::MatrixXd columns = Eigen::MatrixXd::Zero(static_cast<Eigen::Index>(m_n), nb);
+      for(Eigen::Index k = 0; k < nb; k++)
+        columns(static_cast<Eigen::Index>(ib.offset) + k, k) = 1.0;
+      const Eigen::MatrixXd solved = m_sparseLLT.solve(columns);
+      return solved.middleRows(static_cast<Eigen::Index>(ia.offset), na);
     }
-    if(m_dense || m_factorDense)
-      return m_covariance.block(static_cast<Eigen::Index>(ia.offset), static_cast<Eigen::Index>(ib.offset), na, nb);
-    Eigen::MatrixXd columns = Eigen::MatrixXd::Zero(static_cast<Eigen::Index>(m_n), nb);
-    for(Eigen::Index k = 0; k < nb; k++)
-      columns(static_cast<Eigen::Index>(ib.offset) + k, k) = 1.0;
-    const Eigen::MatrixXd solved = m_sparseLLT.solve(columns);
-    return solved.middleRows(static_cast<Eigen::Index>(ia.offset), na);
+    // With the normal matrix [A C; C^T B] (eliminated blocks first) and S^-1 the kept blocks' covariance, the
+    // inverse is [A^-1 + A^-1 C S^-1 C^T A^-1, -A^-1 C S^-1; -S^-1 C^T A^-1, S^-1].
+    if(!bKept && aKept)
+      return covariance(b, a).transpose();
+    Eigen::MatrixXd ownA;
+    Eigen::MatrixXd linksA;
+    eliminatedParts(ia, ownA, linksA);
+    if(bKept) {
+      if(m_n == 0)
+        return Eigen::MatrixXd::Zero(na, nb);
+      return -keptCovarianceTimes(linksA).middleRows(static_cast<Eigen::Index>(ib.offset), nb).transpose();
+    }
+    Eigen::MatrixXd ownB;
+    Eigen::MatrixXd linksB;
+    if(a.index == b.index) {
+      ownB = ownA;
+      linksB = linksA;
+    } else {
+      eliminatedParts(ib, ownB, linksB);
+    }
+    // A^-1's block between them: its own for one block; between two Eliminate::Sparse blocks, from the interior
+    // factorisation; none between Schur blocks or across the two kinds (no term links them).
+    Eigen::MatrixXd result;
+    if(a.index == b.index) {
+      result = ownA;
+    } else if(ia.interior && ib.interior) {
+      Eigen::MatrixXd columns = Eigen::MatrixXd::Zero(static_cast<Eigen::Index>(m_ni), nb);
+      for(Eigen::Index k = 0; k < nb; k++)
+        columns(static_cast<Eigen::Index>(ib.offset) + k, k) = 1.0;
+      result = m_interiorLLT.solve(columns).middleRows(static_cast<Eigen::Index>(ia.offset), na);
+    } else {
+      result = Eigen::MatrixXd::Zero(na, nb);
+    }
+    if(m_n > 0)
+      result.noalias() += linksA.transpose() * keptCovarianceTimes(linksB);
+    return result;
   }
 
-  Eigen::MatrixXd SparseLM::eliminatedCovariance(const BlockInfo &info) const
+  void SparseLM::eliminatedParts(const BlockInfo &info, Eigen::MatrixXd &own, Eigen::MatrixXd &links) const
   {
     const auto n = static_cast<Eigen::Index>(m_n);
     const auto size = static_cast<Eigen::Index>(info.size);
-    // With the unknowns ordered (this kind, kept) the normal matrix is [A C; C^T B], and the covariance of the
-    // first part is A^-1 + (A^-1 C) S^-1 (A^-1 C)^T, S^-1 being the covariance of the kept blocks.
-    Eigen::MatrixXd own;//!< The block's part of A^-1.
-    Eigen::MatrixXd links;//!< Its part of C^T A^-1: a row for each kept unknown.
     if(info.eliminated) {
       const size_t e = info.offset;
       own = m_elimInv[e].topLeftCorner(size, size);
@@ -787,14 +819,13 @@ namespace Ravl2
       own = solved.middleRows(static_cast<Eigen::Index>(info.offset), size);
       links = m_links.transpose() * solved;
     }
-    if(m_n == 0)
-      return own;
-    Eigen::MatrixXd spread;
+  }
+
+  Eigen::MatrixXd SparseLM::keptCovarianceTimes(const Eigen::MatrixXd &x) const
+  {
     if(m_dense || m_factorDense)
-      spread = m_covariance.selfadjointView<Eigen::Lower>() * links;
-    else
-      spread = m_sparseLLT.solve(links);
-    return own + links.transpose() * spread;
+      return m_covariance.selfadjointView<Eigen::Lower>() * x;
+    return m_sparseLLT.solve(x);
   }
 
   void SparseLM::addGradientValues(Block a, const double *g)

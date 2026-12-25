@@ -396,6 +396,8 @@ TEST_CASE("SparseLM gives the marginal covariance of kept blocks")
     std::array<Eigen::MatrixXd, 3> own;
     std::array<Eigen::MatrixXd, 3> cross;
     std::array<Eigen::MatrixXd, 3> pointCov;
+    std::array<Eigen::MatrixXd, 3> pointPose;
+    std::array<Eigen::MatrixXd, 3> pointPoint;
     for(size_t variant = 0; variant < 3; variant++) {
       BundleProblem problem = Test::makeBundleProblem(settings);
       SparseLM solver;
@@ -431,6 +433,15 @@ TEST_CASE("SparseLM gives the marginal covariance of kept blocks")
       // A point's covariance, whether the point was kept or eliminated.
       pointCov[variant] = solver.covariance(pointIds[17]);
       REQUIRE(pointCov[variant].rows() == 3);
+      // Between a point and a pose, and between two points, kept or eliminated.
+      pointPose[variant] = solver.covariance(pointIds[17], poseIds[5]);
+      REQUIRE(pointPose[variant].rows() == 3);
+      REQUIRE(pointPose[variant].cols() == 6);
+      CHECK((solver.covariance(poseIds[5], pointIds[17]) - pointPose[variant].transpose()).norm() <= 1e-9 * pointPose[variant].norm());
+      pointPoint[variant] = solver.covariance(pointIds[17], pointIds[23]);
+      CHECK((solver.covariance(pointIds[23], pointIds[17]) - pointPoint[variant].transpose()).norm() <= 1e-9 * pointPoint[variant].norm());
+      CHECK((solver.covariance(pointIds[17], pointIds[17]) - pointCov[variant]).norm() == 0.0);
+      CHECK(solver.covariance(pointIds[17], poseIds[0]).norm() == 0.0);
       CHECK((solver.covariance(poseIds[9], poseIds[5]) - cross[variant].transpose()).norm() <= 1e-9 * cross[variant].norm());
       CHECK(solver.covariance(poseIds[0]).norm() == 0.0);
       // Seen with half a pixel of noise from about a metre: known to well under a degree and a centimetre.
@@ -443,7 +454,12 @@ TEST_CASE("SparseLM gives the marginal covariance of kept blocks")
       CHECK((own[variant] - own[0]).norm() < 1e-3 * own[0].norm());
       CHECK((cross[variant] - cross[0]).norm() < 1e-3 * own[0].norm());
       CHECK((pointCov[variant] - pointCov[0]).norm() < 1e-3 * pointCov[0].norm());
+      CHECK((pointPose[variant] - pointPose[0]).norm() < 1e-3 * pointPose[0].norm());
+      CHECK((pointPoint[variant] - pointPoint[0]).norm() < 1e-3 * pointPoint[0].norm());
     }
+    // Not trivially zero: the point and the pose that sees it, and two points seen together, move together.
+    CHECK(pointPose[0].norm() > 0.01 * std::sqrt(pointCov[0].norm() * own[0].norm()));
+    CHECK(pointPoint[0].norm() > 0.01 * pointCov[0].norm());
     CHECK(pointCov[0](0, 0) > 0.0);
   }
   SECTION("Mesh offsets eliminated sparsely: the same covariance as keeping them")
@@ -454,6 +470,8 @@ TEST_CASE("SparseLM gives the marginal covariance of kept blocks")
     options.maxIterations = 60;
     std::array<double, 2> biasVariance {};
     std::array<double, 2> heightVariance {};
+    std::array<double, 2> heightsCovariance {};
+    std::array<double, 2> heightBias {};
     for(size_t variant = 0; variant < 2; variant++) {
       Test::MeshProblem problem = Test::makeMeshProblem(settings);
       SparseLM solver;
@@ -463,12 +481,23 @@ TEST_CASE("SparseLM gives the marginal covariance of kept blocks")
       // The bias is the last block registered by solveMesh().
       biasVariance[variant] = solver.covariance(SparseLM::Block {static_cast<uint32_t>(solver.blockCount() - 1)})(0, 0);
       // The heights are the first blocks: one in the middle of the mesh, kept in one solve and eliminated in the other.
-      heightVariance[variant] = solver.covariance(SparseLM::Block {static_cast<uint32_t>(problem.width * 5 + 6)})(0, 0);
+      const SparseLM::Block height {static_cast<uint32_t>(problem.width * 5 + 6)};
+      const SparseLM::Block neighbour {static_cast<uint32_t>(problem.width * 5 + 7)};
+      const SparseLM::Block bias {static_cast<uint32_t>(solver.blockCount() - 1)};
+      heightVariance[variant] = solver.covariance(height)(0, 0);
+      // Between two eliminated heights, and between an eliminated height and a kept block.
+      heightsCovariance[variant] = solver.covariance(height, neighbour)(0, 0);
+      heightBias[variant] = solver.covariance(height, bias)(0, 0);
+      CHECK(solver.covariance(bias, height)(0, 0) == Approx(heightBias[variant]).epsilon(1e-12));
     }
     CHECK(heightVariance[0] > 0.0);
     CHECK(heightVariance[1] == Approx(heightVariance[0]).epsilon(1e-3));
     CHECK(biasVariance[0] > 0.0);
     CHECK(biasVariance[1] == Approx(biasVariance[0]).epsilon(1e-3));
+    CHECK(std::abs(heightsCovariance[0]) > 0.01 * heightVariance[0]);
+    CHECK(heightsCovariance[1] == Approx(heightsCovariance[0]).epsilon(1e-3));
+    CHECK(std::abs(heightBias[0]) > 0.01 * std::sqrt(heightVariance[0] * biasVariance[0]));
+    CHECK(heightBias[1] == Approx(heightBias[0]).epsilon(1e-3));
   }
   SECTION("A gauge left free: no covariance")
   {

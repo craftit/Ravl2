@@ -32,8 +32,9 @@ in `src/Ravl2/LeastSquares/ReadMe.md`.
 - **Mesh offsets, done:** `Eliminate::Sparse` eliminates a mesh's vertex offsets by sparse factorisation onto a
   small dense system of poses and global values, the pattern EnkiVision measured on its turntable meshes. About
   2 s an iteration at 20,000 vertices and 110 views, on Eigen alone (no CHOLMOD, no GPL).
-- **Stage 3, done:** covariances of kept and eliminated blocks, `removeBlock()` for sliding windows, blocks of
-  run-time size, and `marginalise()`, which keeps what removed blocks' terms said as a prior (2026-12-24).
+- **Stage 3, done:** covariances of kept and eliminated blocks and between any two (2026-12-25),
+  `removeBlock()` for sliding windows, blocks of run-time size, and `marginalise()`, which keeps what removed
+  blocks' terms said as a prior (2026-12-24).
 - **Done:** the fundamental matrix (new type, rank 2 by construction; eight-point fit, robust fit, Sampson
   residual) and camera intrinsics as unknowns (calibration from chart views with `SparseLM`; `PinholeCamera2`
   too, 2026-12-24). Left for calibration: detecting the chart and finding starting poses. The essential matrix is written too, with
@@ -62,8 +63,7 @@ Left in the library, none blocking, roughly by use:
   two-view starts that choose a homography for near-planar scenes (`startTwoViews()`, 2026-12-25).
 - Calibration: chart detection and starting poses (see section 4). (An analytic Jacobian for the intrinsics:
   done, 2026-12-24.)
-- `SparseLM`: covariances between an eliminated block
-  and another; the report's `weakestPivot` when the kept system is factorised sparsely, and for eliminated
+- `SparseLM`: the report's `weakestPivot` when the kept system is factorised sparsely, and for eliminated
   blocks.
 - Measure `weakestPivot` on a nearly open fit (a second face seen at a grazing angle); none has turned up.
 - Checked at `70eacd4` (2026-12-23): the Ceres comparison, now kept as `examples/benchmarkCeres.cc` (no change in
