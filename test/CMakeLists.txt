@@ -112,6 +112,7 @@ add_executable(tests
         test_vectordocument.cc
         test_LeastSquares.cc
         test_SparseLM.cc
+        test_LeastSquaresBounds.cc
         test_TwoViewCalibration.cc
 )
 target_compile_definitions(tests PRIVATE -DRAVL_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

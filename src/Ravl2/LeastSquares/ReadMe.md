@@ -13,6 +13,7 @@ and `SparseLM` for bundle adjustment. What `SparseLM` still lacks is listed unde
 | `LevenbergMarquardt.hh` | `solveLM()`, `LMWorkspace`, `LMOptions`, `SolveReport` |
 | `Residuals.hh` | Residual functions with Jacobians, `whitenImplicit()` |
 | `CheckJacobian.hh` | `checkJacobian()` for unit tests |
+| `NumericJacobian.hh` | `numericJacobian()`: Jacobians by differences, for residuals with no analytic one (a simulation) |
 | `Ransac.hh` | `ransac()`, seeded and repeatable |
 | `FitRobust.hh` | `refinePose()`, `fitRobust(Projection<RealT,2>&, ...)` |
 | `SparseLM.hh` | `SparseLM`: blocks of unknowns, Schur elimination, dense or sparse factorisation |
@@ -29,6 +30,7 @@ and `SparseLM` for bundle adjustment. What `SparseLM` still lacks is listed unde
 | `examples/exTwoView.cc` | `fitRobust()` for a fundamental matrix (epipolar lines, epipole) and for an essential matrix (the relative pose of two calibrated cameras) |
 | `examples/exBundleAdjust.cc` | `SparseLM` on cameras and points: blocks, Schur elimination, holding the gauge, kernel, report and timings |
 | `examples/exCalibrate.cc` | Camera calibration from chart views with `SparseLM`: the camera as a block, a prior to hold a parameter, each parameter with its standard deviation |
+| `examples/exFitServo.cc` | A model known only by simulating it (a servo's delay, lag and offset from a log): `numericJacobian()`, bounds, covariance |
 | `examples/exMeshOffsets.cc` | `Eliminate::Sparse`: thousands of heights linked to their neighbours, beside a few scan offsets; covariances of both |
 
 Each header also has a short snippet at its top.
@@ -279,7 +281,24 @@ is reported, not thrown.
 
 - Soft: ordinary terms (priors on turntable angles, motion, annotation).
 - Hard: a fixed block, or a manifold that cannot leave the constraint.
-- Bounds: not in the first version; they fit as projected steps.
+- Bounds: `SparseLM::setBounds()`, lower <= x <= upper element by element, on kept blocks of doubles (a
+  double, `Vector<double, N>`, `Eigen::VectorXd`). Projected steps: an element at a bound with the cost falling
+  outwards is held there for the step (its row and column cleared from the reduced system, so the others are
+  solved as though it were fixed), and a step that would cross a bound stops at it. Convergence is judged on the
+  gradient of the elements free to move. `heldAtBounds()` and `isHeldAtBound()` say which ended on a bound;
+  `covariance()` ignores the bounds. `solveLM()` has none yet.
+
+### Models known only by simulation
+
+When residuals come from running a model (a servo, a robot in MuJoCo), `numericJacobian()` gives the Jacobian
+by central or forward differences, stepping copies of the state through its `Manifold`, with a step for each
+unknown: large enough to see past encoder steps, contacts and a simulation's own noise. Given the bounds too,
+it never calls the residual outside them (next to a bound it takes the difference on the inside).
+`SparseLM::Accumulator::addElements()` adds such a residual vector element by element, each with its own
+kernel weight. `examples/exFitServo.cc` fits a servo's delay, lag and offset this way: from 600 readings in
+0.3 degree encoder steps it finds the delay to 0.1 ms. A delay between samples must keep the simulation
+continuous in it (interpolate the logged command): rounding to the nearest sample makes the differences
+meaningless, and the fit stops at a wrong answer.
 
 ## The large solver
 

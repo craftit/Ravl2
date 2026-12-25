@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <numeric>
+#include <stdexcept>
+#include <fmt/format.h>
 #include "Ravl2/LeastSquares/SparseLM.hh"
 
 namespace Ravl2
@@ -456,6 +458,10 @@ namespace Ravl2
     }
     const ClockT::time_point eliminated = ClockT::now();
     m_timings.eliminate += std::chrono::duration<double>(eliminated - started).count();
+    if(!m_held.empty()) {
+      // The diagonal left is the one the pivot shares below measure against, so a held unknown reads as 1.
+      holdInReduced([&](Eigen::Index k) { return m_diag[k] > 0 ? m_diag[k] + dampingOf(m_diag[k]) : 1.0; });
+    }
 
     if(m_n > 0) {
       if(!m_dense && m_patternChanged)
@@ -1106,9 +1112,139 @@ namespace Ravl2
     }
   }
 
-  double SparseLM::gradientMax() const
+  void SparseLM::setBounds(Block block, const Eigen::VectorXd &lower, const Eigen::VectorXd &upper)
   {
-    double largest = m_n > 0 ? m_g.lpNorm<Eigen::Infinity>() : 0.0;
+    const BlockInfo &info = m_blocks.at(block.index);
+    if(info.removed)
+      throw std::invalid_argument("SparseLM::setBounds: the block was removed.");
+    if(!info.additive || info.eliminated || info.interior)
+      throw std::invalid_argument("SparseLM::setBounds: only kept blocks of doubles (a double, Vector<double, N>, Eigen::VectorXd) can have bounds.");
+    if(lower.size() != info.size || upper.size() != info.size)
+      throw std::invalid_argument(fmt::format("SparseLM::setBounds: the block has {} elements; the bounds have {} and {}.", info.size, lower.size(), upper.size()));
+    for(Eigen::Index i = 0; i < lower.size(); i++) {
+      if(!(lower[i] <= upper[i]))
+        throw std::invalid_argument(fmt::format("SparseLM::setBounds: element {} has lower bound {} above upper bound {}.", i, lower[i], upper[i]));
+    }
+    for(Bounds &bounds : m_bounds) {
+      if(bounds.block == block.index) {
+        bounds.lower = lower;
+        bounds.upper = upper;
+        return;
+      }
+    }
+    m_bounds.push_back(Bounds {block.index, lower, upper});
+  }
+
+  void SparseLM::clearBounds(Block block)
+  {
+    std::erase_if(m_bounds, [&](const Bounds &bounds) { return bounds.block == block.index; });
+    m_held.clear();
+  }
+
+  bool SparseLM::isHeldAtBound(Block block, int index) const
+  {
+    const BlockInfo &info = m_blocks.at(block.index);
+    if(!m_layoutValid || info.fixed || info.removed || info.eliminated || info.interior || index < 0 || index >= info.size)
+      return false;
+    const auto k = static_cast<Eigen::Index>(info.offset) + index;
+    return std::find(m_held.begin(), m_held.end(), k) != m_held.end();
+  }
+
+  void SparseLM::clampToBounds(bool step)
+  {
+    for(const Bounds &bounds : m_bounds) {
+      const BlockInfo &info = m_blocks[bounds.block];
+      if(info.fixed)
+        continue;
+      auto *values = static_cast<double *>(info.state);
+      for(Eigen::Index i = 0; i < info.size; i++) {
+        const double was = values[i];
+        const double clamped = std::clamp(was, bounds.lower[i], bounds.upper[i]);
+        if(clamped == was)
+          continue;
+        values[i] = clamped;
+        // The step taken is shorter by as much: it counts as that for the step tolerance.
+        if(step)
+          m_delta[static_cast<Eigen::Index>(info.offset) + i] -= was - clamped;
+      }
+    }
+  }
+
+  void SparseLM::findHeld()
+  {
+    m_held.clear();
+    for(const Bounds &bounds : m_bounds) {
+      const BlockInfo &info = m_blocks[bounds.block];
+      if(info.fixed)
+        continue;
+      const auto *values = static_cast<const double *>(info.state);
+      for(Eigen::Index i = 0; i < info.size; i++) {
+        const auto k = static_cast<Eigen::Index>(info.offset) + i;
+        // The cost falls along -g: held if that leads out through the bound it is at.
+        const bool low = values[i] <= bounds.lower[i] && m_g[k] > 0;
+        const bool high = values[i] >= bounds.upper[i] && m_g[k] < 0;
+        const bool pinned = bounds.lower[i] == bounds.upper[i];
+        if(low || high || pinned)
+          m_held.push_back(k);
+      }
+    }
+    std::sort(m_held.begin(), m_held.end());
+  }
+
+  template <typename DiagonalT>
+  void SparseLM::holdInReduced(const DiagonalT &diagonal)
+  {
+    // delta_k = 0 for each held k: its row and column are cleared, so the other unknowns are solved for as
+    // though it were fixed (the Schur complement of the full system without it), and its right hand side is 0.
+    if(m_dense) {
+      const auto n = static_cast<Eigen::Index>(m_n);
+      Eigen::Map<Eigen::MatrixXd> S(m_reduced.data(), n, n);
+      for(const Eigen::Index k : m_held) {
+        S.row(k).setZero();
+        S.col(k).setZero();
+        S(k, k) = diagonal(k);
+        m_rhs[k] = 0;
+      }
+      return;
+    }
+    for(const Slot &slot : m_slots) {
+      double *values = m_reduced.data() + slot.values;
+      const auto rows = static_cast<Eigen::Index>(slot.rows);
+      const auto cols = static_cast<Eigen::Index>(slot.cols);
+      Eigen::Map<Eigen::MatrixXd> P(values, rows, cols);
+      const auto rowEnd = static_cast<Eigen::Index>(slot.row) + rows;
+      const auto colEnd = static_cast<Eigen::Index>(slot.col) + cols;
+      for(const Eigen::Index k : m_held) {
+        if(k >= slot.row && k < rowEnd)
+          P.row(k - slot.row).setZero();
+        if(k >= slot.col && k < colEnd)
+          P.col(k - slot.col).setZero();
+        if(slot.row == slot.col && k >= slot.row && k < rowEnd)
+          P(k - slot.row, k - slot.col) = diagonal(k);
+      }
+    }
+    for(const Eigen::Index k : m_held)
+      m_rhs[k] = 0;
+  }
+
+  double SparseLM::gradientMax(bool free) const
+  {
+    double largest = 0.0;
+    if(m_n > 0) {
+      if(free && !m_held.empty()) {
+        // Over the unknowns free to move: one held at a bound can't follow its gradient.
+        size_t h = 0;
+        for(Eigen::Index k = 0; k < m_g.size(); k++) {
+          if(h < m_held.size() && m_held[h] == k) {
+            h++;
+            continue;
+          }
+          largest = std::max(largest, std::abs(m_g[k]));
+        }
+      } else {
+        largest = m_g.lpNorm<Eigen::Infinity>();
+      }
+    }
     for(const Vector3T &g : m_elimG)
       largest = std::max(largest, g.lpNorm<Eigen::Infinity>());
     if(m_ni > 0)

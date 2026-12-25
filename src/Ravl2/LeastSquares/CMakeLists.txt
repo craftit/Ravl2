@@ -8,6 +8,7 @@ add_library (Ravl2LeastSquares
   LevenbergMarquardt.hh
   Residuals.hh
   CheckJacobian.hh
+  NumericJacobian.hh
   Ransac.hh
   FundamentalMatrix.hh
   EssentialMatrix.cc EssentialMatrix.hh

@@ -164,6 +164,11 @@ namespace Ravl2
       }
       info.size = static_cast<uint8_t>(n);
       info.bytes = static_cast<uint32_t>(sizeof(StateT));
+      if constexpr(std::is_same_v<StateT, double>) {
+        info.additive = true;
+      } else if constexpr(requires { StateT::RowsAtCompileTime; }) {
+        info.additive = std::is_same_v<StateT, Eigen::Matrix<double, StateT::RowsAtCompileTime, 1>>;
+      }
       info.eliminated = eliminate == Eliminate::Schur;
       info.interior = eliminate == Eliminate::Sparse;
       return insertBlock(info);
@@ -193,6 +198,7 @@ namespace Ravl2
       };
       info.size = static_cast<uint8_t>(x.size());
       info.bytes = static_cast<uint32_t>(static_cast<size_t>(x.size()) * sizeof(double));
+      info.additive = true;
       info.interior = eliminate == Eliminate::Sparse;
       return insertBlock(info);
     }
@@ -208,6 +214,7 @@ namespace Ravl2
       BlockInfo &info = m_blocks.at(block.index);
       RavlAssertMsg(!info.removed, "SparseLM::removeBlock: block {} was already removed.", block.index);
       removeFromPriors(block.index);
+      clearBounds(block);
       info = BlockInfo();
       info.removed = true;
       info.fixed = true;
@@ -232,6 +239,52 @@ namespace Ravl2
       return m_blocks.at(block.index).fixed;
     }
 
+    //! @brief Keep a block within bounds: lower <= x <= upper, element by element.
+    //! For unknowns that have a meaning only in a range (a lag or a friction that can't be negative, a length
+    //! within a few percent of its nominal value). A block that starts outside its bounds is moved to the
+    //! nearest point inside them when a solve starts.
+    //!
+    //! Method (projected Levenberg-Marquardt): an element at one of its bounds, with the cost falling outwards,
+    //! is held there for the next step, which is solved for the other unknowns; it is freed again when the cost
+    //! falls inwards. A step that would cross a bound stops at it. A minimum on a bound is found as surely as one
+    //! inside; the solve converges when the gradient is small in the directions it is free to move.
+    //! covariance() takes no account of the bounds: an element at its bound gets the covariance the terms give
+    //! it, as though it were free.
+    //!
+    //! @code
+    //! Eigen::VectorXd servo(4);                     // lag, delay, offset, friction
+    //! const auto id = problem.addBlock(servo);
+    //! Eigen::VectorXd lower = Eigen::VectorXd::Constant(4, -std::numeric_limits<double>::infinity());
+    //! Eigen::VectorXd upper = Eigen::VectorXd::Constant(4, std::numeric_limits<double>::infinity());
+    //! lower[0] = lower[1] = lower[3] = 0;           // lag, delay and friction aren't negative
+    //! problem.setBounds(id, lower, upper);
+    //! @endcode
+    //! @param block A block of plain doubles moved by adding its step: a double, a Vector<double, N>, or an
+    //!        Eigen::VectorXd; kept (Eliminate::No), not eliminated.
+    //! @param lower,upper One value for each element of the block; -infinity or +infinity for no bound.
+    //!        lower <= upper; equal bounds hold an element (setFixed() holds a whole block more cheaply).
+    //! @throws std::invalid_argument if the block can't be bounded or the bounds are the wrong size or order.
+    void setBounds(Block block, const Eigen::VectorXd &lower, const Eigen::VectorXd &upper);
+
+    //! Bounds for a block of one number. As setBounds() above.
+    void setBounds(Block block, double lower, double upper)
+    {
+      setBounds(block, Eigen::VectorXd::Constant(1, lower), Eigen::VectorXd::Constant(1, upper));
+    }
+
+    //! Remove a block's bounds, if it has any.
+    void clearBounds(Block block);
+
+    //! @brief How many elements were held at a bound at the final state of the last solve: at it, with the
+    //! cost falling outwards. Zero when no bound is in the way of the minimum.
+    [[nodiscard]] size_t heldAtBounds() const
+    {
+      return m_held.size();
+    }
+
+    //! Was element 'index' of a block held at one of its bounds at the final state of the last solve?
+    [[nodiscard]] bool isHeldAtBound(Block block, int index) const;
+
     //! The number of blocks registered (not counting any removed).
     [[nodiscard]] size_t blockCount() const
     {
@@ -244,6 +297,8 @@ namespace Ravl2
       m_blocks.clear();
       m_freeBlocks.clear();
       m_priors.clear();
+      m_bounds.clear();
+      m_held.clear();
       invalidateLayout();
     }
 
@@ -463,6 +518,14 @@ namespace Ravl2
       bool interior = false;//!< Eliminate::Sparse
       bool fixed = false;
       bool removed = false;//!< Its handle is free for reuse; treated as fixed.
+      bool additive = false;//!< Its state is 'size' doubles, moved by adding the step: it can have bounds.
+    };
+
+    //! Bounds on a block's elements (setBounds()).
+    struct Bounds {
+      uint32_t block = 0;
+      Eigen::VectorXd lower;
+      Eigen::VectorXd upper;
     };
 
     //! A block of the reduced system's matrix: rows of block 'row', columns of block 'col', row >= col.
@@ -608,7 +671,16 @@ namespace Ravl2
     void applyStep();
     void saveStates();
     void restoreStates();
-    [[nodiscard]] double gradientMax() const;
+    //! The largest element of the gradient; with 'free', leaving out the unknowns held at a bound.
+    [[nodiscard]] double gradientMax(bool free = true) const;
+    //! Move bounded blocks into their bounds. With 'step', the step just applied is shortened to match.
+    void clampToBounds(bool step);
+    //! Find the unknowns to hold at a bound for the next step (m_held), from the state and the gradient.
+    void findHeld();
+    //! Clear the held unknowns' rows and columns from the reduced system and its right hand side, leaving
+    //! 'diagonal(k)' on the diagonal.
+    template <typename DiagonalT>
+    void holdInReduced(const DiagonalT &diagonal);
     [[nodiscard]] double stepNorm() const;
 
     //! Where a block of the reduced matrix is stored (in m_base, and the same place in m_reduced).
@@ -659,6 +731,9 @@ namespace Ravl2
 
     std::vector<BlockInfo> m_blocks;
     std::vector<uint32_t> m_freeBlocks;//!< Handles of removed blocks.
+    std::vector<Bounds> m_bounds;//!< In the order set.
+    //! Unknowns held at a bound for the next step (offsets in the reduced system), from findHeld().
+    std::vector<Eigen::Index> m_held;
     std::vector<double> m_scratch;//!< For the products of run-time blocks.
     std::vector<TermGroup> m_groups;
     Sums m_current;
@@ -879,8 +954,29 @@ namespace Ravl2
       addWithInformation(group, r, W, blocks...);
     }
 
+    //! @brief Add each element of a residual vector as a term of its own, all depending on one block.
+    //! For residuals worked out all at once, with a Jacobian from numericJacobian() (NumericJacobian.hh): a
+    //! simulation's errors against a log. Each element gets the group's kernel on its own, as add() would.
+    //! @param r The residuals, any number.
+    //! @param sigma The standard deviation of each (divide r and J by their own beforehand if they differ).
+    //! @param id The block they depend on.
+    //! @param J A row for each element of r and a column for each degree of freedom of the block; not read
+    //!        when wantsJacobian() is false, so it may then be empty.
+    template <typename ResidualT, typename JacobianT>
+    void addElements(size_t group, const Eigen::MatrixBase<ResidualT> &r, double sigma, Block id, const Eigen::MatrixBase<JacobianT> &J)
+    {
+      RavlAssertMsg(!m_jacobian || J.rows() == r.size(), "addElements: the Jacobian has {} rows for {} residuals.", J.rows(), r.size());
+      for(Eigen::Index i = 0; i < r.size(); i++) {
+        if(m_jacobian)
+          m_row = J.row(i);
+        add(group, static_cast<double>(r[i]), sigma, block(id, m_row));
+      }
+    }
+
   private:
     friend class SparseLM;
+
+    Eigen::Matrix<double, 1, Eigen::Dynamic> m_row;//!< addElements(): the row being added.
 
     //! marginalise(): keep the term if it is on a block being removed.
     template <int M, typename... JacobianTs>
@@ -1063,8 +1159,10 @@ namespace Ravl2
       double pivot = lm.m_weakestPivot;
       double eliminatedPivot = lm.m_weakestEliminatedPivot;
       uint32_t eliminated = lm.m_weakestEliminated;
+      std::vector<Eigen::Index> held = std::move(lm.m_held);// Bounds don't hold anything here.
       ~KeepWeakest()
       {
+        lm.m_held = std::move(held);
         lm.m_weakestPivot = pivot;
         lm.m_weakestEliminatedPivot = eliminatedPivot;
         lm.m_weakestEliminated = eliminated;
@@ -1114,6 +1212,8 @@ namespace Ravl2
     const ClockT::time_point deadline = options.timeBudget ? started + *options.timeBudget : ClockT::time_point();
     if(!m_layoutValid)
       layout();
+    m_held.clear();
+    clampToBounds(false);
 
     auto linearise = [&]() {
       const ClockT::time_point from = ClockT::now();
@@ -1123,6 +1223,7 @@ namespace Ravl2
       terms(acc);
       addPriorTerms(acc);
       finishLinearise();
+      findHeld();
       m_timings.linearise += seconds(from);
     };
     auto finish = [&]() {
@@ -1154,7 +1255,7 @@ namespace Ravl2
       const double gradient = gradientMax();
       if(gradient <= options.gradientTolerance) {
         // Terms with a cost and nothing pulling on any block: each has zero weight.
-        report.reason = (report.iterations == 0 && m_current.cost > 0 && gradient == 0) ? StopReason::AllOutliers
+        report.reason = (report.iterations == 0 && m_current.cost > 0 && gradientMax(false) == 0) ? StopReason::AllOutliers
                                                                                          : StopReason::GradientTolerance;
         break;
       }
@@ -1184,6 +1285,7 @@ namespace Ravl2
 
       saveStates();
       applyStep();
+      clampToBounds(true);
       const ClockT::time_point costFrom = ClockT::now();
       m_trial.clear(m_groups.size());
       {

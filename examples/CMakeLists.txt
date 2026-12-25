@@ -39,6 +39,9 @@ target_link_libraries(exTwoView PRIVATE Ravl2LeastSquares Ravl2x3D fmt::fmt)
 add_executable(exCalibrate exCalibrate.cc)
 target_link_libraries(exCalibrate PRIVATE Ravl2LeastSquares Ravl2x3D fmt::fmt)
 
+add_executable(exFitServo exFitServo.cc)
+target_link_libraries(exFitServo PRIVATE Ravl2LeastSquares fmt::fmt)
+
 add_executable(exMeshOffsets exMeshOffsets.cc)
 target_link_libraries(exMeshOffsets PRIVATE Ravl2LeastSquares CLI11::CLI11 fmt::fmt)
 

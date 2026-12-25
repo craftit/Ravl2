@@ -179,10 +179,11 @@ would use them; 1 and 2 soon, nothing blocked yet. Already there: rotation vecto
 `rotationVector()`, the `Manifold` retract and local maps), and least squares with manifolds, robust kernels and
 covariance (`solveLM`, `SparseLM`). Out of scope: robot dynamics (MuJoCo has them) and reinforcement learning.
 
-1. Least squares for fitting a robot from its logs (servo lag, link lengths, joint offsets; camera calibration
-   could use it too): simple bounds on unknowns, and Jacobians by numerical differences for residuals without
-   analytic ones. New, in `LeastSquares`. EnkiKinematics' sizes (estimates, no robot logs yet): small and dense,
-   3-5 unknowns per joint or 40-70 for a whole robot, unknown count known at run time; 1e3-1e5 residuals. Box
+1. Done (2026-12-25): least squares for fitting a robot from its logs (servo lag, link lengths, joint offsets;
+   camera calibration could use it too): bounds on `SparseLM`'s unknowns (`setBounds()`), and Jacobians by
+   numerical differences (`NumericJacobian.hh`), shown in `examples/exFitServo.cc`. Left: bounds in `solveLM()`,
+   if a fixed-size fit wants them. Requirements as given (EnkiKinematics' estimates, no robot logs yet): small
+   and dense, 3-5 unknowns per joint or 40-70 for a whole robot, unknown count known at run time; 1e3-1e5 residuals. Box
    bounds on some unknowns (>= 0; within a few percent of nominal). Numeric Jacobians are the main need (residuals
    from simulation rollouts), with a step size per unknown (contacts and 0.24-0.6 degree encoder steps defeat tiny
    steps). Offline: speed and allocation don't matter; covariance wanted. Test on synthetic data with known values.

@@ -589,6 +589,12 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Bounds on unknowns in `SparseLM` (`setBounds()`: lower <= x <= upper on kept blocks of doubles; an element at a
+  bound with the cost falling outwards is held for the step, steps stop at bounds; `heldAtBounds()`,
+  `isHeldAtBound()`), and Jacobians by numerical differences (`LeastSquares/NumericJacobian.hh`:
+  `numericJacobian()`, central or forward, a step per unknown, through the state's `Manifold`, staying inside
+  bounds), with `Accumulator::addElements()` to add a residual vector element by element. For fitting models
+  known only by simulation, as EnkiKinematics' servos and robots; `examples/exFitServo.cc`.
 - Display draws 3D: `ioSave("display://name:Name=surface:Color=#RRGGBBAA", mesh)` with a `TriMesh<float>` shows it
   lit, with depth, under the orbit camera (drag to orbit; right, middle or Shift drag to pan, for trackpads; scroll to zoom by a tenth), beside
   other items by name; `PointSet<float, 3>` points are drawn too, a pixel each (they were only stored). An image
