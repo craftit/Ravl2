@@ -20,6 +20,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -186,9 +187,11 @@ namespace Ravl2
   //! even as numpy's round(); depth is along the camera's optical axis. This is the one projection used by depth
   //! fusion and the view counts, so they agree on which pixel a voxel sees.
   //! @param threads Threads to share the voxels between, in slabs along the first axis: 0 for defaultThreads()
-  //!        (Threads.hh: one per CPU this thread may use, unless set process-wide), 1 for the calling thread only. fn is then called from several threads at once, each voxel once, so it may
-  //!        change what belongs to its own voxel but nothing shared. Volumes under about a million voxels stay on
-  //!        the calling thread.
+  //!        (Threads.hh: one per CPU this thread may use, unless set process-wide), 1 for the calling thread only.
+  //!        fn is then called from several threads at once, each voxel once, so it may change what belongs to its
+  //!        own voxel but nothing shared, and it must not throw (on another thread that ends the program). Each
+  //!        thread gets at least 2^20 voxels, so volumes under about two million stay on the calling thread. A
+  //!        thread that can't be started leaves its slab to the calling thread.
   template <typename FuncT>
   void projectVoxels(const VoxelFrame &frame, const IndexRange<3> &range, const PinholeCamera0<float> &camera, const IndexRange<2> &image, float minDepth,
                      FuncT &&fn, unsigned threads = 1)
@@ -208,9 +211,16 @@ namespace Ravl2
         IndexRange<3> slab = range;
         slab[0] = IndexRange<1>(first, first + count - 1);
         first += count;
-        if(t + 1 < threads)
-          workers.emplace_back([&, slab]() { projectVoxels(frame, slab, camera, image, minDepth, fn, 1); });
-        else
+        bool started = false;
+        if(t + 1 < threads) {
+          try {
+            workers.emplace_back([&, slab]() { projectVoxels(frame, slab, camera, image, minDepth, fn, 1); });
+            started = true;
+          } catch(const std::system_error &) {
+            // Out of threads: this slab is done here, so the view is still whole.
+          }
+        }
+        if(!started)
           projectVoxels(frame, slab, camera, image, minDepth, fn, 1);
       }
       return;// the workers join as they go

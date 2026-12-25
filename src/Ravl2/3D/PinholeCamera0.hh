@@ -164,8 +164,8 @@ namespace Ravl2
     explicit PinholeCamera0(const IndexRange<2> &frame, float f, const Isometry3<RealT> &pose = Isometry3<RealT>())
       : m_cx(RealT(frame.range(0).min())+RealT(frame.range(0).size()-1)/RealT(2.0)),
         m_cy(RealT(frame.range(1).min())+RealT(frame.range(1).size()-1)/RealT(2.0)),
-        m_fx(f),
-        m_fy(f),
+        m_fx(RealT(f)),
+        m_fy(RealT(f)),
         m_R(swapMatrix() * pose.rotation().toMatrix()),
         m_t(swapMatrix() * pose.translation()),
         m_frame(frame),

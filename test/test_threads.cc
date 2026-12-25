@@ -5,6 +5,9 @@
 #include <catch2/catch_test_macros.hpp>
 #ifdef __linux__
 #include <sched.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 #include "Ravl2/Threads.hh"
 #include "Ravl2/3D/VoxelGrid.hh"
@@ -82,5 +85,45 @@ TEST_CASE("availableCpus is the CPUs the calling thread may run on")
   }).join();
   REQUIRE(pinned);
   CHECK(seen == 1);
+}
+#endif
+
+#ifdef __linux__
+TEST_CASE("projectVoxels does a slab itself when its thread can't be started")
+{
+  // In a child process that may start no threads (RLIMIT_NPROC below the processes its user has), every voxel must
+  // still be visited, once. Skipped where the limit doesn't hold (root).
+  const pid_t child = fork();
+  REQUIRE(child >= 0);
+  if(child == 0) {
+    const rlimit none {0, 0};
+    if(setrlimit(RLIMIT_NPROC, &none) != 0)
+      _exit(2);
+    try {
+      std::thread([]() {}).join();
+      _exit(2);// threads still start: nothing to test
+    } catch(const std::system_error &) {
+    }
+    auto [frame, range] = VoxelFrame::covering(toPoint<float>(-1.0f, -1.0f, -1.0f), toPoint<float>(1.0f, 1.0f, 1.0f), 0.0125f);// 161^3
+    const PinholeCamera0<float> camera = PinholeCamera0<float>::fromParameters<CameraCoordinateSystemT::OpenCV>(
+      500.0f, 500.0f, 100.0f, 100.0f, Matrix<float, 3, 3>::Identity(), toVector<float>(0.0f, 0.0f, 5.0f), IndexRange<2>({{0, 999}, {0, 999}}));
+    Array<uint8_t, 3> seen(range);
+    try {
+      projectVoxels(frame, range, camera, IndexRange<2>({{0, 999}, {0, 999}}), 0.05f,
+                    [&](const Index<3> &voxel, const Index<2> &, float) { seen[voxel]++; }, 2);
+    } catch(...) {
+      _exit(3);
+    }
+    for(const auto v : seen)
+      if(v != 1)
+        _exit(4);
+    _exit(0);
+  }
+  int status = 0;
+  REQUIRE(waitpid(child, &status, 0) == child);
+  REQUIRE(WIFEXITED(status));
+  if(WEXITSTATUS(status) == 2)
+    SKIP("Threads can still be started under RLIMIT_NPROC 0 here");
+  CHECK(WEXITSTATUS(status) == 0);
 }
 #endif

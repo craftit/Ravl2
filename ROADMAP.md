@@ -54,7 +54,7 @@ test that would have caught it.
   it matters before adding an option.
 
 **Threads and voxels (04362ae, 5bc51d8, 6a6c52e)**
-- [ ] A thread that fails to start leaves a view half fused (finish on the calling thread); `fn` must not throw
+- [x] A thread that fails to start leaves a view half fused (finish on the calling thread); `fn` must not throw
   (say so); `setDefaultThreads()` doesn't cover the optimisers (fix CLAUDE.md and CHANGELOG, or make it);
   container CPU quotas aren't counted (say so); "a million" is two million; `doVolume --threads` help.
 

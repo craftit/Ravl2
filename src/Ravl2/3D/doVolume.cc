@@ -200,7 +200,7 @@ namespace
 
     void add(CLI::App *app)
     {
-      app->add_option("--threads", mThreads, "Threads to share each view's voxels between (0: one per core)")->capture_default_str();
+      app->add_option("--threads", mThreads, "Threads to share each view's voxels between (0: one per CPU this process may use)")->capture_default_str();
       app->add_option("--depth-scale", mScale, "Metres per depth reading")->capture_default_str();
       app->add_option("--depth-offset", mOffset, "Subtracted from every reading, metres (the sensor reads long)")->capture_default_str();
       app->add_option("--min-depth", mMinDepth, "Skip voxels nearer the camera, metres")->capture_default_str();

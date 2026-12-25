@@ -1,4 +1,5 @@
 #include "Ravl2/Optimise/BayesianOptimise.hh"
+#include "Ravl2/Threads.hh"
 #include <spdlog/spdlog.h>
 #include <thread>
 #include <future>
@@ -318,7 +319,7 @@ namespace Ravl2
         }
       } else {
         // Parallel evaluation without broad mutex lock
-        const size_t numThreads = std::min(mMaxThreads, uncachedPoints.size());
+        const size_t numThreads = std::min({mMaxThreads, uncachedPoints.size(), static_cast<size_t>(availableCpus())});
         std::vector<std::future<void>> futures;
         futures.reserve(numThreads);
 
@@ -377,7 +378,7 @@ namespace Ravl2
       }
     } else {
       // Parallel evaluation with caching
-      const size_t numThreads = std::min(mMaxThreads, batch.size());
+      const size_t numThreads = std::min({mMaxThreads, batch.size(), static_cast<size_t>(availableCpus())});
       std::vector<std::future<void>> futures;
       futures.reserve(numThreads);
 
