@@ -52,7 +52,8 @@ namespace Ravl2::Video
     //! Options for openFile().
     struct FileOptions
     {
-      //! Try NVIDIA hardware decoding (NVDEC) for H.264 and HEVC, falling back to software if it can't open.
+      //! Try NVIDIA hardware decoding (NVDEC) for H.264 and HEVC, falling back to software if it can't open, or
+      //! if it fails part way through (decoding again from the keyframe before; no frame is lost or repeated).
       //! Off gives software decoding only, e.g. to keep GPU decode sessions free or avoid the CUDA driver.
       bool hardwareDecode = true;
       //! Deliver video as Array<PixelRGB8, 2>, converted by swscale in the file's own matrix and range (one
@@ -198,6 +199,11 @@ namespace Ravl2::Video
     bool m_deliverRgb = false;    //!< FileOptions::deliverRgb
     std::size_t m_stepBackFrames = 32; //!< FileOptions::stepBackFrames
     bool m_jpegToRgb = false;     //!< Live devices: MJPEG decoded straight to RGB with libjpeg (DeviceParameters::preferRgb)
+    int m_decodeThreads = 0;      //!< FileOptions::decodeThreads
+    //! Decoders replaced by softwareDecoderFor(), freed on close(): other iterators may still hold them.
+    std::vector<AVCodecContext *> m_retiredCodecContexts;
+    //! simulateDecoderFailure(): video packets left before a decode fails (-1: none will).
+    std::atomic<long> m_simulatedFailureAfter {-1};
     bool m_preferRgb = false;     //!< Live devices: DeviceParameters::preferRgb
     float m_readTimeout = 5.0f;   //!< Live devices: seconds without a frame before a read fails
     float m_deliverFrameRate = 0; //!< Live devices: frames are dropped to this rate (0: all are delivered)
@@ -218,6 +224,11 @@ namespace Ravl2::Video
     std::shared_ptr<FrameIndex> m_frameIndex;
 
   public:
+    //! @brief For testing the fallback from a hardware decoder: the decode of the video packet after 'packets'
+    //! more fails once, as a hardware decoder that has lost its GPU does, and the stream goes on with a software
+    //! decoder even if it already had one.
+    void simulateDecoderFailure(long packets) { m_simulatedFailureAfter = packets; }
+
     //! The times of video stream 'streamIndex''s frames in presentation order (the times its frames are delivered
     //! with), from the frame index, waiting for it if it's still being built. Null if no index was asked for
     //! (FileOptions::frameIndex), it couldn't be built (e.g. frames without timestamps), or the stream isn't video.
@@ -243,6 +254,11 @@ namespace Ravl2::Video
     [[nodiscard]] float deliverFrameRate() const { return m_deliverFrameRate; }
 
   private:
+    //! @brief The decoder stream 'streamIndex' should use after 'failed' gave an error: a software decoder in place
+    //! of a hardware one (or of any, when the failure was simulated), opened here, or the one another iterator
+    //! has already put in its place. Null when there's nothing to change to: 'failed' was a software decoder.
+    [[nodiscard]] AVCodecContext *softwareDecoderFor(std::size_t streamIndex, AVCodecContext *failed, bool simulated);
+
     //! Decoders for each stream of a live source; 'lowDelay' sets AV_CODEC_FLAG_LOW_DELAY (no B-frames).
     void openLiveDecoders(bool lowDelay);
 

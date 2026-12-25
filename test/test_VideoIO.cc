@@ -2,6 +2,7 @@
 // Created by charles galambos on 12/09/2025.
 //
 
+#include <limits>
 #include <set>
 #include <vector>
 
@@ -479,5 +480,77 @@ namespace Ravl2::Video
     //! Average delta should correspond to a frame rate between ~2 fps (500000 us) and 200 fps (5000 us)
     CHECK(avg >= 5000);
     CHECK(avg <= 500000);
+  }
+
+  namespace
+  {
+    //! What an iterator delivers: each frame's type and time, and a sum over each video frame's pixels.
+    struct Delivered {
+      std::vector<std::pair<std::size_t, int64_t>> frames;
+      std::vector<uint64_t> videoSums;
+      bool operator==(const Delivered &) const = default;
+    };
+
+    Delivered readAll(StreamIterator &it, std::size_t limit = std::numeric_limits<std::size_t>::max())
+    {
+      Delivered out;
+      while(it.currentFrame() && out.frames.size() < limit) {
+        out.frames.emplace_back(std::size_t(it.currentFrame()->streamType()), it.currentFrame()->timestamp().count());
+        if(auto rgb = std::dynamic_pointer_cast<FrameData<Array<PixelRGB8, 2>>>(it.currentFrame())) {
+          // Every 8th pixel of every 8th row (a sanitizer build is slow over all of them).
+          uint64_t sum = 0;
+          const auto &image = rgb->data();
+          for(int r = image.range(0).min(); r <= image.range(0).max(); r += 8)
+            for(int c = image.range(1).min(); c <= image.range(1).max(); c += 8) {
+              const PixelRGB8 p = image[Index<2>(r, c)];
+              sum += uint64_t(p.get<ImageChannel::Red>()) + 3u * uint64_t(p.get<ImageChannel::Green>()) + 7u * uint64_t(p.get<ImageChannel::Blue>());
+            }
+          out.videoSums.push_back(sum);
+        }
+        (void)it.next();
+      }
+      return out;
+    }
+  }// namespace
+
+  TEST_CASE("A decoder that fails mid-stream is replaced and no frame is lost or repeated", "[Video]")
+  {
+    // The sample has one keyframe and B-frames: going on means decoding again from the start, and the frames the
+    // failed decoder held back for reordering must come out of the new one.
+    const std::string fn = RAVL_SOURCE_DIR "/../data/sample-5s.mp4";
+    const FfmpegMediaContainer::FileOptions options {.deliverRgb = true};
+    auto open = [&]() { return std::dynamic_pointer_cast<FfmpegMediaContainer>(FfmpegMediaContainer::openFile(fn, options).value()); };
+
+    SECTION("Video alone")
+    {
+      auto expected = readAll(*open()->createIterator(std::size_t(0)).value());
+      REQUIRE(expected.frames.size() == 171);
+      for(long after : {0L, 60L, 170L}) {
+        INFO("fails after " << after << " packets");
+        auto container = open();
+        container->simulateDecoderFailure(after);
+        CHECK(readAll(*container->createIterator(std::size_t(0)).value()) == expected);
+      }
+    }
+    SECTION("Video and audio")
+    {
+      auto container = open();
+      FfmpegMultiStreamIterator all(container);
+      const auto expected = readAll(all);
+      auto failing = open();
+      failing->simulateDecoderFailure(80);
+      FfmpegMultiStreamIterator it(failing);
+      CHECK(readAll(it) == expected);
+    }
+    SECTION("After a seek")
+    {
+      auto container = open();
+      auto it = container->createIterator(std::size_t(0)).value();
+      REQUIRE(it->seek(MediaTime(2000000), SeekFlags::Precise).isSuccess());
+      const auto expected = readAll(*it, 30);
+      REQUIRE(it->seek(MediaTime(2000000), SeekFlags::Precise).isSuccess());
+      container->simulateDecoderFailure(5);
+      CHECK(readAll(*it, 30) == expected);
+    }
   }
 }

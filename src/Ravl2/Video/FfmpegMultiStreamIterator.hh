@@ -455,6 +455,18 @@ namespace Ravl2::Video
     //! The latest time (us) queued from each stream since the queue was last cleared.
     std::vector<int64_t> m_streamReached;
 
+    //! After a decoder was replaced and decoding went back to an earlier keyframe: each stream's frames up to this
+    //! time (us) were queued already, and aren't queued again. Cleared with the queue.
+    std::vector<int64_t> m_dropUpTo;
+
+    //! The last decode failed because FfmpegMediaContainer::simulateDecoderFailure() asked it to.
+    bool m_simulatedFailure = false;
+
+    //! @brief Stream 'localIndex''s decoder failed on 'packet': if it was a hardware decoder, go on with a software
+    //! one. A file is decoded again from the keyframe before the failure, so no frame is lost or repeated.
+    //! @return True if a decoder was replaced (the packet has been dealt with); false to skip the packet.
+    bool recoverDecoder(std::size_t localIndex, const AVPacket &packet);
+
     //! The minimum buffer size for presentation ordering
     //! Must be large enough to contain all frames needed for temporal reordering (including B-frames)
     //! This is calculated based on B-frame reordering distance (max_b_frames), not GOP size,

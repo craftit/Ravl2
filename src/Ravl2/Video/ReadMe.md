@@ -51,6 +51,10 @@
       converted) but delivers a frame as soon as every other stream has reached its time; video is converted when
       a frame becomes current
     - Files decode with FFmpeg's threads, one per core (`FileOptions::decodeThreads`, load hint `"decodeThreads"`)
+    - H.264 and HEVC files decode on an NVIDIA GPU (NVDEC) when one is free (`FileOptions::hardwareDecode`, load
+      hint `"hwDecode"`). If the hardware decoder fails part way through (the GPU busy or lost), the stream goes on
+      with the software decoder: the file is decoded again from the keyframe before the failure, and frames
+      already delivered are not delivered again, so none is lost or repeated. (`simulateDecoderFailure()` tests it.)
     - Seeks by time go through the demuxer's own index, decoding forward from the keyframe before the target
       (further back in open-GOP video, where frames shown before a keyframe are stored after it)
     - Decoding ahead on a background thread: `ReadAheadIterator` (`ReadAheadIterator.hh`, RavlIO load hint

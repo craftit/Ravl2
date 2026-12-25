@@ -5,6 +5,8 @@
 
 #include "Ravl2/Video/FfmpegMultiStreamIterator.hh"
 #include "Ravl2/Video/JpegFrameDecoder.hh"
+#include <limits>
+#include <utility>
 #include <cstring>
 #include "Ravl2/Pixel/PixelPlane.hh"
 #include "Ravl2/Pixel/Pixel.hh"
@@ -1458,6 +1460,14 @@ namespace Ravl2::Video
       return VideoResult<std::vector<std::shared_ptr<Frame>>>(VideoErrorCode::InvalidOperation);
     }
 
+    // FfmpegMediaContainer::simulateDecoderFailure(): this video packet's decode fails.
+    if (codecContext->codec_type == AVMEDIA_TYPE_VIDEO && ffmpegContainer().m_simulatedFailureAfter.load() >= 0
+        && ffmpegContainer().m_simulatedFailureAfter.fetch_sub(1) == 0)
+    {
+      m_simulatedFailure = true;
+      return VideoResult<std::vector<std::shared_ptr<Frame>>>(VideoErrorCode::DecodingError);
+    }
+
     std::vector<std::shared_ptr<Frame>> decodedFrames;
     auto receiveAvailableFrames = [&]()
     {
@@ -2259,6 +2269,8 @@ namespace Ravl2::Video
 
   void FfmpegMultiStreamIterator::queueFrame(const PacketInfo &info)
   {
+    if (info.streamIndex < m_dropUpTo.size() && info.pts <= m_dropUpTo[info.streamIndex])
+      return;// queued before the decoder was replaced
     if (m_streamReached.size() <= info.streamIndex)
       m_streamReached.resize(info.streamIndex + 1, std::numeric_limits<int64_t>::min());
     m_streamReached[info.streamIndex] = std::max(m_streamReached[info.streamIndex], info.pts);
@@ -2270,7 +2282,44 @@ namespace Ravl2::Video
     std::priority_queue<PacketInfo, std::vector<PacketInfo>, PacketInfoComparator> empty;
     m_packetQueue.swap(empty);
     m_streamReached.clear();
+    m_dropUpTo.clear();
     clearKept();// the kept frames were before a current frame that is going
+  }
+
+  bool FfmpegMultiStreamIterator::recoverDecoder(std::size_t localIndex, const AVPacket &packet)
+  {
+    const bool simulated = std::exchange(m_simulatedFailure, false);
+    auto &container = ffmpegContainer();
+    AVCodecContext *failed = m_codecContexts[localIndex];
+    AVCodecContext *replacement = container.softwareDecoderFor(m_streamIndices[localIndex], failed, simulated);
+    if (replacement == nullptr || replacement == failed)
+      return false;
+    m_codecContexts[localIndex] = replacement;
+    if (container.isLiveDevice() || !canSeek())
+      return true;// goes on from the next keyframe
+
+    // Decode again from the keyframe at or before the last frame queued from this stream (or, if none has been
+    // since the queue was cleared, before the failed packet). Frames already queued aren't queued again.
+    AVStream *stream = m_streams[localIndex];
+    int64_t target = AV_NOPTS_VALUE;
+    if (localIndex < m_streamReached.size() && m_streamReached[localIndex] != std::numeric_limits<int64_t>::min())
+      target = av_rescale_q(m_streamReached[localIndex], AVRational {1, AV_TIME_BASE}, stream->time_base);
+    else if (packet.pts != AV_NOPTS_VALUE)
+      target = packet.pts;
+    else if (packet.dts != AV_NOPTS_VALUE)
+      target = packet.dts;
+    if (target == AV_NOPTS_VALUE)
+      return true;
+    const int result = avformat_seek_file(container.m_formatContext, static_cast<int>(m_streamIndices[localIndex]), INT64_MIN, target, target, 0);
+    if (result < 0)
+    {
+      SPDLOG_WARN("Couldn't go back to decode stream {} again after its decoder failed: {}; frames up to its next keyframe are lost",
+                  m_streamIndices[localIndex], toString(FfmpegMediaContainer::convertFfmpegError(result)));
+      return true;
+    }
+    flushAllCodecs();
+    m_dropUpTo = m_streamReached;
+    return true;
   }
 
   VideoResult<void> FfmpegMultiStreamIterator::fillPacketQueue(bool topUp)
@@ -2437,6 +2486,10 @@ namespace Ravl2::Video
         else if (frameResult.error() == VideoErrorCode::NeedMoreData)
         {
           // If we need more data, continue reading packets
+          continue;
+        }
+        else if (recoverDecoder(localIndex, *m_packet))
+        {
           continue;
         }
         else

@@ -368,6 +368,10 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- Video: a hardware decoder (NVDEC) that failed part way through a file lost the rest of the stream: each later
+  packet failed and was skipped. Now the stream goes on with the software decoder, decoding again from the
+  keyframe before the failure, without losing or repeating a frame. `FfmpegMediaContainer::simulateDecoderFailure()`
+  tests this without a GPU.
 - `LeastSquares/FitRobust.hh` includes `Geometry/FitProjection.hh`, which its homography fit needs; it compiled
   only after something else had included it.
 

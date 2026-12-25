@@ -33,6 +33,28 @@ extern "C" {
 
 namespace Ravl2::Video
 {
+  namespace
+  {
+    //! A software decoder for 'stream', open, with 'threads' threads (0: FFmpeg chooses). Null if there is none.
+    AVCodecContext *openSoftwareDecoder(const AVStream *stream, int threads)
+    {
+      const AVCodec *codec = avcodec_find_decoder(stream->codecpar->codec_id);
+      if (!codec || (codec->capabilities & AV_CODEC_CAP_HARDWARE) != 0)
+        return nullptr;
+      AVCodecContext *codecContext = avcodec_alloc_context3(codec);
+      if (!codecContext)
+        return nullptr;
+      codecContext->thread_count = std::max(0, threads);
+      if (avcodec_parameters_to_context(codecContext, stream->codecpar) < 0 || avcodec_open2(codecContext, codec, nullptr) < 0)
+      {
+        avcodec_free_context(&codecContext);
+        return nullptr;
+      }
+      codecContext->pkt_timebase = stream->time_base;
+      return codecContext;
+    }
+  }// namespace
+
 #ifdef __linux__
   namespace
   {
@@ -193,6 +215,7 @@ namespace Ravl2::Video
     // Create a new instance of FfmpegMediaContainer
     auto container = std::make_shared<FfmpegMediaContainer>();
     container->m_deliverRgb = options.deliverRgb;
+    container->m_decodeThreads = options.decodeThreads;
     container->m_stepBackFrames = options.stepBackFrames;
 
     // Open the input file
@@ -269,13 +292,7 @@ namespace Ravl2::Video
         const AVCodec* swCodec = avcodec_find_decoder(stream->codecpar->codec_id);
         if (swCodec && swCodec != codec) {
           SPDLOG_WARN("FfmpegMediaContainer: hw decoder failed, falling back to {}", swCodec->name);
-          codecContext = avcodec_alloc_context3(swCodec);
-          if (codecContext) {
-            avcodec_parameters_to_context(codecContext, stream->codecpar);
-            codecContext->thread_count = std::max(0, options.decodeThreads);
-            if (avcodec_open2(codecContext, swCodec, nullptr) < 0)
-              avcodec_free_context(&codecContext);
-          }
+          codecContext = openSoftwareDecoder(stream, options.decodeThreads);
         }
         if (!codecContext) continue;
       }
@@ -494,6 +511,30 @@ namespace Ravl2::Video
   {
     if (m_interrupt)
       m_interrupt->cancelled = true;
+  }
+
+  AVCodecContext *FfmpegMediaContainer::softwareDecoderFor(std::size_t streamIndex, AVCodecContext *failed, bool simulated)
+  {
+    std::unique_lock lock(m_mutex);
+    if (!m_formatContext || streamIndex >= m_codecContexts.size())
+      return nullptr;
+    AVCodecContext *current = m_codecContexts[streamIndex];
+    if (current != failed)
+      return current;// another iterator has replaced it
+    const bool hardware = failed != nullptr && failed->codec != nullptr && (failed->codec->capabilities & AV_CODEC_CAP_HARDWARE) != 0;
+    if (!hardware && !simulated)
+      return nullptr;
+    const char *failedName = failed != nullptr && failed->codec != nullptr ? failed->codec->name : "?";
+    AVCodecContext *replacement = openSoftwareDecoder(m_formatContext->streams[streamIndex], m_decodeThreads);
+    if (!replacement)
+    {
+      SPDLOG_WARN("FfmpegMediaContainer: no software decoder to take over stream {} from {}", streamIndex, failedName);
+      return nullptr;
+    }
+    SPDLOG_WARN("FfmpegMediaContainer: decoder {} failed on stream {}; going on with {}", failedName, streamIndex, replacement->codec->name);
+    m_retiredCodecContexts.push_back(failed);
+    m_codecContexts[streamIndex] = replacement;
+    return replacement;
   }
 
   void FfmpegMediaContainer::openLiveDecoders(bool lowDelay)
@@ -964,6 +1005,9 @@ namespace Ravl2::Video
       }
     }
     m_codecContexts.clear();
+    for (auto codecContext : m_retiredCodecContexts)
+      avcodec_free_context(&codecContext);
+    m_retiredCodecContexts.clear();
 
     // Close the format context
     if (m_formatContext)
