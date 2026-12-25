@@ -584,6 +584,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `Ravl2/Threads.hh`: `setDefaultThreads()`, a process-wide thread count for Ravl2's loops whose count is 0 (depth
+  fusion and view counts; 1 keeps them on the calling thread), for applications that budget threads at
+  start-up. `availableCpus()` counts the CPUs the calling thread may use (its affinity on Linux), which is now the
+  default there, and the limit `RandomSearchOptimise` and `ParticleSwarmOptimise` put on their `maxThreads`, in
+  place of `hardware_concurrency()`.
 - Depth fusion and view counts share each view's voxels between threads: `DepthFusionOptions::mThreads` (default
   0, one per core), `ViewCounts::addMask(..., threads)`, `doVolume fuse/count --threads`. 17 million voxels: 82 ms
   a view on one thread, 7 ms on all of 32. The result is the same, byte for byte, on any number; volumes under

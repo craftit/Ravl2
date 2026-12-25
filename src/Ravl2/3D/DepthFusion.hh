@@ -48,8 +48,9 @@ namespace Ravl2
     bool mWeightByViewAngle = false;
     //! Weight each reading by 1 / depth^2 (depth noise of structured light and stereo grows with depth^2).
     bool mWeightByDepthNoise = false;
-    //! Threads each view's voxels are shared between: 0 for one per core, 1 for the calling thread. The result is
-    //! the same, byte for byte, whatever the number.
+    //! Threads each view's voxels are shared between: 0 for defaultThreads() (Ravl2/Threads.hh: one per CPU the
+    //! calling thread may use, unless set process-wide with setDefaultThreads()), 1 for the calling thread only.
+    //! The result is the same, byte for byte, whatever the number.
     unsigned mThreads = 0;
 
     //! The scale for a depth image type.
@@ -131,7 +132,7 @@ namespace Ravl2
 
     //! Add a silhouette: each voxel whose centre projects into the image (at least minDepth in front) counts a
     //! mask view, and an in-mask one if its nearest pixel is non-zero.
-    //! threads as DepthFusionOptions::mThreads.
+    //! threads as DepthFusionOptions::mThreads (0: defaultThreads()).
     void addMask(const PinholeCamera0<float> &camera, const Array<uint8_t, 2> &mask, float minDepth = 0.05f, unsigned threads = 0);
 
     //! Add a depth map: each voxel with a reading at its pixel counts a depth view, and a seen-past one if the

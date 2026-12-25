@@ -25,6 +25,7 @@
 #include <vector>
 #include <cereal/cereal.hpp>
 #include "Ravl2/Array.hh"
+#include "Ravl2/Threads.hh"
 #include "Ravl2/Types.hh"
 #include "Ravl2/DistanceTransform.hh"
 #include "Ravl2/3D/PinholeCamera0.hh"
@@ -184,8 +185,8 @@ namespace Ravl2
   //! camera and projects into image (a range of (row, col) pixels). pixel is the nearest pixel, halves rounding to
   //! even as numpy's round(); depth is along the camera's optical axis. This is the one projection used by depth
   //! fusion and the view counts, so they agree on which pixel a voxel sees.
-  //! @param threads Threads to share the voxels between, in slabs along the first axis: 0 for one per core, 1 for
-  //!        the calling thread only. fn is then called from several threads at once, each voxel once, so it may
+  //! @param threads Threads to share the voxels between, in slabs along the first axis: 0 for defaultThreads()
+  //!        (Threads.hh: one per CPU this thread may use, unless set process-wide), 1 for the calling thread only. fn is then called from several threads at once, each voxel once, so it may
   //!        change what belongs to its own voxel but nothing shared. Volumes under about a million voxels stay on
   //!        the calling thread.
   template <typename FuncT>
@@ -194,8 +195,7 @@ namespace Ravl2
   {
     if(range.empty() || image.empty())
       return;
-    if(threads == 0)
-      threads = std::max(1u, std::thread::hardware_concurrency());
+    threads = threadsFor(threads);
     threads = unsigned(std::min<size_t>(threads, std::max<size_t>(1, range.elements() / (1u << 20))));
     threads = std::min(threads, unsigned(range.size(0)));
     if(threads > 1) {

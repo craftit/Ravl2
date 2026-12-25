@@ -91,6 +91,8 @@ Core utilities at `src/Ravl2/`:
 - `IO/Attributes.hh`: live, named settings and metadata of streams and devices (json values, JSON Schema
   descriptions); separate from Configuration, see "Attributes" in `IO/ReadMe.md`
 - `Types.hh`: Common type definitions and utilities
+- `Threads.hh`: the process-wide thread count of Ravl2's own parallel loops (`setDefaultThreads()`; a count of 0
+  means that default, 1 the calling thread only), and `availableCpus()` (the calling thread's affinity)
 
 ## Array Architecture
 

@@ -1,3 +1,4 @@
+#include "Ravl2/Threads.hh"
 #include "Ravl2/Optimise/RandomSearchOptimise.hh"
 #include <random>
 #include <spdlog/spdlog.h>
@@ -234,8 +235,8 @@ namespace Ravl2
       }
     } else {
       // Multithreaded evaluation
-      size_t hwThreads = std::thread::hardware_concurrency();
-      if (hwThreads == 0) hwThreads = 1; // Fallback if hardware_concurrency returns 0
+      // The CPUs this thread may use (its affinity), at least 1.
+      const size_t hwThreads = availableCpus();
       size_t numThreads = std::min(mMaxThreads, hwThreads);
       numThreads = std::min(numThreads, batch.size());
 

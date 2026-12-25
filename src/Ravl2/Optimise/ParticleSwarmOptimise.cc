@@ -1,3 +1,4 @@
+#include "Ravl2/Threads.hh"
 #include "Ravl2/Optimise/ParticleSwarmOptimise.hh"
 #include <random>
 #include <spdlog/spdlog.h>
@@ -159,9 +160,8 @@ namespace Ravl2
     // Multi-threaded evaluation
     else {
       // Limit threads to number of particles and available hardware
-      // hardware_concurrency() may return 0 (unknown), which left no threads and nothing evaluated.
-      size_t numThreads = std::min({maxThreads, numParticles,
-                                   std::max(size_t(1), static_cast<size_t>(std::thread::hardware_concurrency()))});
+      // At most one per CPU this thread may use (its affinity; at least 1).
+      size_t numThreads = std::min({maxThreads, numParticles, static_cast<size_t>(availableCpus())});
 
       // Create futures for parallel evaluation
       std::vector<std::future<void>> futures;
