@@ -447,7 +447,9 @@ namespace Ravl2::Video
     [[nodiscard]] bool deliversFrames(std::size_t localIndex) const;
 
     //! Queue a frame, noting how far its stream has reached.
-    void queueFrame(const PacketInfo &info);
+    //! @return False if the frame showed a decoder's recovery went back too little, and decoding has gone further
+    //! back: drop the rest of the packet's frames.
+    bool queueFrame(const PacketInfo &info);
 
     //! Empty the queue (after a seek or reset).
     void clearPacketQueue();
@@ -455,15 +457,38 @@ namespace Ravl2::Video
     //! The latest time (us) queued from each stream since the queue was last cleared.
     std::vector<int64_t> m_streamReached;
 
+    //! The latest time (us) delivered from each stream since the queue was last cleared.
+    std::vector<int64_t> m_streamDelivered;
+
+    //! The earliest packet time (us) sent to each stream's decoder since the decoders were last flushed.
+    std::vector<int64_t> m_sentFrom;
+
     //! After a decoder was replaced and decoding went back to an earlier keyframe: each stream's frames up to this
     //! time (us) were queued already, and aren't queued again. Cleared with the queue.
     std::vector<int64_t> m_dropUpTo;
+
+    //! A replaced decoder's stream is decoded again from a keyframe at or before its last delivered frame: until
+    //! its first frame shows where decoding started, going further back if that was later.
+    struct Recovery
+    {
+      std::size_t localIndex = 0;
+      int64_t from = 0;      //!< Decoding must start at or before this time (us): the last frame delivered, or queued
+      int64_t seekPoint = 0; //!< Where the last seek asked for, in the stream's time base
+      int64_t back = 0;      //!< How much further back the next try goes, in the stream's time base
+    };
+    std::optional<Recovery> m_recovery;
+
+    //! Seek stream 'localIndex' to the keyframe at or before 'target' (its time base) and flush the decoders.
+    bool seekForRecovery(std::size_t localIndex, int64_t target);
 
     //! The last decode failed because FfmpegMediaContainer::simulateDecoderFailure() asked it to.
     bool m_simulatedFailure = false;
 
     //! @brief Stream 'localIndex''s decoder failed on 'packet': if it was a hardware decoder, go on with a software
-    //! one. A file is decoded again from the keyframe before the failure, so no frame is lost or repeated.
+    //! one. A file that can seek is decoded again from a keyframe at or before the stream's last frame delivered
+    //! (further back if the first frame decoded again shows it must be), so no frame is lost or repeated; a live
+    //! stream, or one that can't seek, goes on from its next keyframe. A failure while draining the decoders at
+    //! the end of the file isn't recovered.
     //! @return True if a decoder was replaced (the packet has been dealt with); false to skip the packet.
     bool recoverDecoder(std::size_t localIndex, const AVPacket &packet);
 

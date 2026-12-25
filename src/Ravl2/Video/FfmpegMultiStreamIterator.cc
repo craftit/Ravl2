@@ -702,6 +702,9 @@ namespace Ravl2::Video
       // Pop the next frame in temporal (PTS) order from the priority queue
       PacketInfo nextPacket = m_packetQueue.top();
       m_packetQueue.pop();
+      if (m_streamDelivered.size() <= nextPacket.streamIndex)
+        m_streamDelivered.resize(nextPacket.streamIndex + 1, std::numeric_limits<int64_t>::min());
+      m_streamDelivered[nextPacket.streamIndex] = std::max(m_streamDelivered[nextPacket.streamIndex], nextPacket.pts);
 
       SPDLOG_TRACE("Popped frame from queue: PTS={} us, streamIndex={}, queue size now={}",
                    nextPacket.pts, nextPacket.streamIndex, m_packetQueue.size());
@@ -1460,6 +1463,14 @@ namespace Ravl2::Video
       return VideoResult<std::vector<std::shared_ptr<Frame>>>(VideoErrorCode::InvalidOperation);
     }
 
+    // The earliest packet this decoder has had since it was flushed: if it fails, what it held is decoded again.
+    if (const int64_t sent = packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts; sent != AV_NOPTS_VALUE)
+    {
+      if (m_sentFrom.size() <= localIndex)
+        m_sentFrom.resize(localIndex + 1, std::numeric_limits<int64_t>::max());
+      m_sentFrom[localIndex] = std::min(m_sentFrom[localIndex], av_rescale_q(sent, m_streams[localIndex]->time_base, AVRational {1, AV_TIME_BASE}));
+    }
+
     // FfmpegMediaContainer::simulateDecoderFailure(): this video packet's decode fails.
     if (codecContext->codec_type == AVMEDIA_TYPE_VIDEO && ffmpegContainer().m_simulatedFailureAfter.load() >= 0
         && ffmpegContainer().m_simulatedFailureAfter.fetch_sub(1) == 0)
@@ -2133,6 +2144,7 @@ namespace Ravl2::Video
         avcodec_flush_buffers(codecContext);
       }
     }
+    m_sentFrom.clear();
   }
 
   bool FfmpegMultiStreamIterator::canDeferDecode() const
@@ -2267,14 +2279,32 @@ namespace Ravl2::Video
     return false;
   }
 
-  void FfmpegMultiStreamIterator::queueFrame(const PacketInfo &info)
+  bool FfmpegMultiStreamIterator::queueFrame(const PacketInfo &info)
   {
+    if (m_recovery && m_recovery->localIndex == info.streamIndex)
+    {
+      // The first frame decoded again: if it is after the one it must start from, the frames between were lost with
+      // the old decoder and the new one started too late (in a file's index keyframes go by decoding time, and an
+      // open GOP's leading frames can't be decoded from its own keyframe). Go further back, as seek() does.
+      Recovery &recovery = *m_recovery;
+      const AVStream *stream = m_streams[recovery.localIndex];
+      const int64_t start = stream->start_time != AV_NOPTS_VALUE ? stream->start_time : 0;
+      if (info.pts > recovery.from && recovery.seekPoint > start)
+      {
+        recovery.seekPoint = std::max(start, recovery.seekPoint - recovery.back);
+        recovery.back *= 4;
+        if (seekForRecovery(recovery.localIndex, recovery.seekPoint))
+          return false;
+      }
+      m_recovery.reset();
+    }
     if (info.streamIndex < m_dropUpTo.size() && info.pts <= m_dropUpTo[info.streamIndex])
-      return;// queued before the decoder was replaced
+      return true;// queued before the decoder was replaced
     if (m_streamReached.size() <= info.streamIndex)
       m_streamReached.resize(info.streamIndex + 1, std::numeric_limits<int64_t>::min());
     m_streamReached[info.streamIndex] = std::max(m_streamReached[info.streamIndex], info.pts);
     m_packetQueue.push(info);
+    return true;
   }
 
   void FfmpegMultiStreamIterator::clearPacketQueue()
@@ -2282,7 +2312,9 @@ namespace Ravl2::Video
     std::priority_queue<PacketInfo, std::vector<PacketInfo>, PacketInfoComparator> empty;
     m_packetQueue.swap(empty);
     m_streamReached.clear();
+    m_streamDelivered.clear();
     m_dropUpTo.clear();
+    m_recovery.reset();
     clearKept();// the kept frames were before a current frame that is going
   }
 
@@ -2298,27 +2330,71 @@ namespace Ravl2::Video
     if (container.isLiveDevice() || !canSeek())
       return true;// goes on from the next keyframe
 
-    // Decode again from the keyframe at or before the last frame queued from this stream (or, if none has been
-    // since the queue was cleared, before the failed packet). Frames already queued aren't queued again.
+    // Decode this stream again from a keyframe at or before the last frame delivered from it, or if none has been
+    // since the queue was cleared, its earliest frame queued or sent to the decoder (or failing that the failed
+    // packet). Its frames
+    // queued but not delivered are dropped and decoded again: frames come out of one decoder in order, which the
+    // queue relies on, and a B-frame due before a queued frame may not have been decoded yet. Other streams'
+    // frames already queued aren't queued again.
     AVStream *stream = m_streams[localIndex];
+    const auto none = std::numeric_limits<int64_t>::min();
+    const int64_t delivered = localIndex < m_streamDelivered.size() ? m_streamDelivered[localIndex] : none;
+    // The earliest frame the failed decoder could still have given: queued, or held as a packet it was sent.
+    int64_t earliestQueued = localIndex < m_sentFrom.size() ? m_sentFrom[localIndex] : std::numeric_limits<int64_t>::max();
+    std::priority_queue<PacketInfo, std::vector<PacketInfo>, PacketInfoComparator> kept;
+    for (auto queue = m_packetQueue; !queue.empty(); queue.pop())
+    {
+      if (queue.top().streamIndex != localIndex)
+        kept.push(queue.top());
+      else
+        earliestQueued = std::min(earliestQueued, queue.top().pts);
+    }
+    // The first frame decoded again must be at or before 'from' (us); frames up to 'dropUpTo' aren't queued again.
+    int64_t from = none;
+    int64_t dropUpTo = none;
+    if (delivered != none)
+      from = dropUpTo = delivered;
+    else if (earliestQueued != std::numeric_limits<int64_t>::max())
+      from = earliestQueued;
     int64_t target = AV_NOPTS_VALUE;
-    if (localIndex < m_streamReached.size() && m_streamReached[localIndex] != std::numeric_limits<int64_t>::min())
-      target = av_rescale_q(m_streamReached[localIndex], AVRational {1, AV_TIME_BASE}, stream->time_base);
+    if (from != none)
+      target = av_rescale_q(from, AVRational {1, AV_TIME_BASE}, stream->time_base);
     else if (packet.pts != AV_NOPTS_VALUE)
       target = packet.pts;
     else if (packet.dts != AV_NOPTS_VALUE)
       target = packet.dts;
-    if (target == AV_NOPTS_VALUE)
+    if (target == AV_NOPTS_VALUE || !seekForRecovery(localIndex, target))
       return true;
+    m_packetQueue.swap(kept);
+    m_dropUpTo = m_streamReached;
+    if (m_dropUpTo.size() <= localIndex)
+      m_dropUpTo.resize(localIndex + 1, none);
+    m_dropUpTo[localIndex] = dropUpTo;
+    if (localIndex < m_streamReached.size())
+      m_streamReached[localIndex] = dropUpTo;
+    m_recovery.reset();
+    if (from != none)
+    {
+      const int64_t second = av_rescale_q(AV_TIME_BASE, AVRational {1, AV_TIME_BASE}, stream->time_base);
+      m_recovery = Recovery {localIndex, from, target, std::max<int64_t>(second / 10, 1)};
+    }
+    return true;
+  }
+
+  bool FfmpegMultiStreamIterator::seekForRecovery(std::size_t localIndex, int64_t target)
+  {
+    auto &container = ffmpegContainer();
     const int result = avformat_seek_file(container.m_formatContext, static_cast<int>(m_streamIndices[localIndex]), INT64_MIN, target, target, 0);
     if (result < 0)
     {
       SPDLOG_WARN("Couldn't go back to decode stream {} again after its decoder failed: {}; frames up to its next keyframe are lost",
                   m_streamIndices[localIndex], toString(FfmpegMediaContainer::convertFfmpegError(result)));
-      return true;
+      return false;
     }
     flushAllCodecs();
-    m_dropUpTo = m_streamReached;
+    // Frames without a timestamp follow on from where decoding starts again.
+    if (localIndex < m_nextFrameTime.size())
+      m_nextFrameTime[localIndex] = target;
     return true;
   }
 
@@ -2358,7 +2434,8 @@ namespace Ravl2::Video
         if (result == AVERROR_EOF)
         {
           // Drain delayed decoder output (e.g. H.264 B-frames) before declaring end-of-stream.
-          for (std::size_t localIndex = 0; localIndex < m_codecContexts.size(); ++localIndex)
+          bool wentBack = false;// a replaced decoder's frames showed it must decode again from further back
+          for (std::size_t localIndex = 0; localIndex < m_codecContexts.size() && !wentBack; ++localIndex)
           {
             auto *codecContext = m_codecContexts[localIndex];
             if (!codecContext || localIndex >= m_frames.size())
@@ -2382,12 +2459,11 @@ namespace Ravl2::Video
                 auto decodedFrame = decodedFrameFor(m_frames[localIndex].get(), localIndex, id);
                 if (decodedFrame)
                 {
-                  queueFrame(PacketInfo {
-                    decodedFrame,
-                    localIndex,
-                    decodedFrame->timestamp().count(),
-                    m_queueSequence++
-                  });
+                  if (!queueFrame(PacketInfo {decodedFrame, localIndex, decodedFrame->timestamp().count(), m_queueSequence++}))
+                  {
+                    wentBack = true;
+                    return;
+                  }
                 }
                 else
                 {
@@ -2401,6 +2477,8 @@ namespace Ravl2::Video
             if (sendResult == AVERROR(EAGAIN))
             {
               drainFrames();
+              if (wentBack)
+                break;
               sendResult = avcodec_send_packet(codecContext, nullptr);
             }
             if (sendResult < 0 && sendResult != AVERROR_EOF)
@@ -2411,6 +2489,8 @@ namespace Ravl2::Video
             }
             drainFrames();
           }
+          if (wentBack)
+            continue;
 
           m_isAtEnd = true;
 
@@ -2480,7 +2560,9 @@ namespace Ravl2::Video
               pts, // Presentation timestamp
               m_queueSequence++ // Arrival order, which breaks ties between equal timestamps
             };
-            queueFrame(packetInfo);
+            if (!queueFrame(packetInfo))
+              break;// decoding went further back
+
           }
         }
         else if (frameResult.error() == VideoErrorCode::NeedMoreData)

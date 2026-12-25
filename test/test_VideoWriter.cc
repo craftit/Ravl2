@@ -887,6 +887,62 @@ namespace Ravl2::Video
       std::filesystem::remove(path);
     }
   }
+  TEST_CASE("A decoder that fails part way through open-GOP video is replaced without losing a frame", "[Video][IO]")
+  {
+    // Frame n is a flat grey of 20 + 6n. Keyframes every 12 frames, B-frames, open GOPs: the decode is made to
+    // fail after each number of packets in turn, so the failure falls at every place in a GOP, and every frame
+    // must still come out once, in order, with its time.
+    const std::string codec = GENERATE(as<std::string> {}, "libx264", "libx265");
+    INFO(codec);
+    const auto path = temporaryVideoPath(".mp4");
+    const int count = 40;
+    {
+      nlohmann::json options {{"codec", codec}, {"fps", 30}, {"gop", 12}, {"crf", 5}};
+      if(codec == "libx264")
+        options["encoderOptions"] = {{"bf", 3}, {"x264-params", "open-gop=1:scenecut=0"}};
+      else
+        options["encoderOptions"] = {{"x265-params", "open-gop=1:scenecut=0:log-level=error"}};
+      auto writer = FfmpegMediaWriter::open(path.string(), options);
+      if(!writer.isSuccess())
+        SKIP("No " << codec << " encoder");
+      for(int n = 0; n < count; ++n) {
+        Array<PixelRGB8, 2> image({48, 64});
+        const auto grey = static_cast<uint8_t>(20 + 6 * n);
+        fill(image, PixelRGB8(grey, grey, grey));
+        REQUIRE(writer.value()->writeVideo(image));
+      }
+      REQUIRE(writer.value()->close());
+    }
+    auto open = [&]() {
+      FfmpegMediaContainer::FileOptions options;
+      options.hardwareDecode = false;
+      options.deliverRgb = true;
+      auto container = FfmpegMediaContainer::openFile(path.string(), options);
+      REQUIRE(container.isSuccess());
+      return std::dynamic_pointer_cast<FfmpegMediaContainer>(container.value());
+    };
+    // Each frame's number (from its picture) and time (us).
+    auto readAll = [](StreamIterator &it) {
+      std::vector<std::pair<int, int64_t>> frames;
+      while(it.currentFrame()) {
+        auto *rgb = dynamic_cast<FrameData<Array<PixelRGB8, 2>> *>(it.currentFrame().get());
+        REQUIRE(rgb);
+        frames.emplace_back(int(std::lround((double(rgb->data()[24][32].get<ImageChannel::Green>()) - 20.0) / 6.0)), it.currentFrame()->timestamp().count());
+        (void)it.next();
+      }
+      return frames;
+    };
+    const auto expected = readAll(*open()->createIterator(std::size_t(0)).value());
+    REQUIRE(expected.size() == std::size_t(count));
+    for(long after = 0; after < count; ++after) {
+      INFO("fails after " << after << " packets");
+      auto container = open();
+      container->simulateDecoderFailure(after);
+      CHECK(readAll(*container->createIterator(std::size_t(0)).value()) == expected);
+    }
+    std::filesystem::remove(path);
+  }
+
   TEST_CASE("Seeks land on the frame asked for in open-GOP video", "[Video][IO]")
   {
     // Frame n is a flat grey of 20 + 6n, so the picture says which frame it is. Open GOPs (x264's open-gop with

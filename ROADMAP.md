@@ -32,7 +32,7 @@ test that would have caught it.
 - [x] Smaller: dense and sparse kept pivots disagree on an unknown no term depends on; docs on damping and order.
 
 **Video decoder fallback (4f75c0b)**
-- [ ] The recovery seek can land after frames not yet delivered (B-frames, open GOP; the test clip has one
+- [x] The recovery seek can land after frames not yet delivered (B-frames, open GOP; the test clip has one
   keyframe): back off like `seek()` until the first frame decoded again is at or before the last delivered.
   Frame times without timestamps are rewound too. Test: a short-GOP clip with B-frames, failing across a GOP.
 - [ ] Smaller: the failed decoder keeps its GPU session until `close()`; a failure while draining at the end isn't
