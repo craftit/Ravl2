@@ -1,16 +1,34 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <optional>
+#include <string>
+#include <vector>
+#include "Ravl2/Geometry/Range.hh"
 #include "Ravl2/Display/ISceneNode.hh"
 #include "Ravl2/Display/OrbitCamera.hh"
 
 namespace Ravl2::DebugDisplay
 {
+  //! @brief One thing in a 3D view: a triangle mesh, a set of points or a set of line segments.
+  //! Colours are packed as IM_COL32 (0xAABBGGRR).
+  struct Scene3DItem {
+    enum class Kind { Triangles, Points, Lines };
+    Kind kind = Kind::Triangles;
+    std::vector<Eigen::Vector3f> positions;
+    std::vector<Eigen::Vector3f> normals;   //!< Per vertex, for triangles; zero where unknown (drawn unlit).
+    std::vector<uint32_t> indices;          //!< Three to a triangle, two to a line; none for points.
+    std::vector<uint32_t> colours;          //!< Per vertex; empty for 'colour' everywhere.
+    uint32_t colour = 0xffd0d0d0u;          //!< Light grey.
 
-  //! Viewport3D node that manages a 3D camera and view/rect per channel.
-  //! @warning Experimental: 3D rendering is not yet implemented. Only viewport management,
-  //!   camera state (orbit/pan/dolly), and grid overlay are functional. See Phase 6 in IMPLEMENTATION_CHECKLIST.md.
+    //! The smallest box holding every position; none when empty.
+    [[nodiscard]] std::optional<Range<float, 3>> bounds() const;
+  };
+
+  //! @brief A 3D view: named items drawn with depth under an orbit camera, into a texture shown in the channel's
+  //! window. Without the 3D shaders (no shaderc at build time, or a renderer with none) only the grid is drawn.
   //! @threadsafe No. GUI thread only.
   struct Viewport3DNode final : public ISceneNode {
     // View rectangle in framebuffer coordinates
@@ -18,7 +36,12 @@ namespace Ravl2::DebugDisplay
       int x = 0, y = 0, w = 0, h = 0;
     };
 
-    // Assigned bgfx view ID (optional until rendering is wired)
+    Viewport3DNode();
+    ~Viewport3DNode() override;
+    Viewport3DNode(const Viewport3DNode &) = delete;
+    Viewport3DNode &operator=(const Viewport3DNode &) = delete;
+
+    // Assigned bgfx view ID (on first render)
     std::optional<uint16_t> viewId;
 
     // Orbit camera state
@@ -27,19 +50,52 @@ namespace Ravl2::DebugDisplay
     // Current viewport rect
     Rect rect = {};
 
-    // Grid settings (XZ plane), used by grid renderer in 6a later step
+    // Grid settings (XZ plane)
     float gridCellSize = 0.5f;// world units
     int gridHalfCells = 20;   // extent in cells from origin
 
     // Test scaffolding: last applied point cloud size (CPU-side only)
     std::optional<size_t> lastPointCount;
 
+    //! Add or replace an item. The first item in an empty view fits the camera to it.
+    void setItem(const std::string &name, Scene3DItem item);
+
+    //! Remove an item; false if there was none of that name.
+    bool removeItem(const std::string &name);
+
+    //! The items, by name.
+    [[nodiscard]] const std::map<std::string, Scene3DItem> &items() const { return mItems; }
+
+    //! The smallest box holding every item; none when there are none.
+    [[nodiscard]] std::optional<Range<float, 3>> bounds() const;
+
+    //! Point the camera at the middle of the items from far enough to see them all, keeping its direction, and
+    //! size the grid to them. Does nothing without items.
+    void fitCamera();
+
+    //! Set the camera's near and far planes just around the items and the grid, from where the camera is.
+    void setDepthRange();
+
     // Update viewport; also updates camera aspect if size is positive
     void setViewportRect(int x, int y, int w, int h) noexcept;
+
+    //! @brief Draw the items into this node's texture, 'width' by 'height' pixels, for the frame being built.
+    //! @return The texture's bgfx handle index, or none when nothing can be drawn (no renderer or no shaders).
+    //! 'flipY' is set when the texture's first row is its bottom (OpenGL).
+    std::optional<uint16_t> renderToTexture(int width, int height, bool &flipY);
 
     // ISceneNode
     void prepare(RenderContext &) override;
     void render(RenderContext &) override;
+
+  private:
+    std::map<std::string, Scene3DItem> mItems;
+    unsigned mItemsChanged = 0;//!< Bumped on every change, so the GPU copies are remade.
+    struct Gpu;
+    std::unique_ptr<Gpu> mGpu;
   };
+
+  //! Release what every 3D view shares on the GPU (the shader program). Called before the renderer shuts down.
+  void shutdownRender3D();
 
 }// namespace Ravl2::DebugDisplay

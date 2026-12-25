@@ -584,6 +584,14 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Display draws 3D: `ioSave("display://name:Name=surface:Color=#RRGGBBAA", mesh)` with a `TriMesh<float>` shows it
+  lit, with depth, under the orbit camera (drag to orbit, middle drag to pan, wheel to zoom by a tenth), beside
+  other items by name; `PointSet<float, 3>` points are drawn too (they were only stored). The first item fits the
+  camera and sizes the grid to it (the Fit button again); vertex normals are computed for meshes without them,
+  and both sides of each face are lit. The shaders are compiled into the library for OpenGL, OpenGL ES, Vulkan
+  and Metal (no files to find at run time); on Direct3D only the grid shows. The view is Y up (the grid is the
+  x-z plane), so scenes in camera coordinates (y down) show upside down. `examples/exVolumeView` shows a
+  volume's surface beside its slices.
 - Display shows volumes a slice at a time: `ioSave("display://name:Axis=2:Slice=10", volume)` with an
   `Array<float, 3>` or `VoxelVolume<float>` (copied when sent). The Controls panel picks the axis and slice; the
   rows and columns are the other two axes in order, in the volume's own indices, and hovering gives the voxel's

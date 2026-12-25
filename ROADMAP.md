@@ -79,8 +79,9 @@ Left in the library, none blocking, roughly by use:
 - Smoothing that skips NaN voxels: done (2026-12-25).
 - Threads for fusion and view counts (`DepthFusionOptions::mThreads`, `doVolume --threads`): done (2026-12-25).
 - Volumes in Display, a slice at a time (`display://`, `SetVolume3D.hh`, `examples/exVolumeView`): done (2026-12-25).
-  Next: a mesh renderer in Display's 3D view (Phase 6 of `src/Ravl2/Display/IMPLEMENTATION_CHECKLIST.md`), to
-  show marching cubes surfaces.
+- Meshes and points in Display's 3D view (`display://` with a `TriMesh<float>`, `SetMesh3D.hh`), e.g. marching
+  cubes surfaces: done (2026-12-25). What's left of Display's 3D is in Phase 6 of
+  `src/Ravl2/Display/IMPLEMENTATION_CHECKLIST.md`.
 - Left: voxel sets and octrees (sparse storage; `3D/Voxels`). RAVL's voxel skeleton and surface code is not planned.
 
 ## 4. Later, as needed

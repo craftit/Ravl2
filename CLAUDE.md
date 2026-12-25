@@ -56,7 +56,7 @@ The library is organized into modules under `src/Ravl2/`:
   `MarchingCubes.hh`; the `doVolume` tool), rays through voxels (`VoxelRayIter.hh`), meshes into voxels
   (`VoxeliseMesh.hh`), triangulating points from views (`Triangulate.hh`), drawing meshes into a view (depth, face, barycentrics; `Rasterise.hh`)
 - **Display**: Debug visualization system with multiple backends (SDL2+bgfx+ImGui); volumes shown a slice at a
-  time (`SetVolume3D.hh`)
+  time (`SetVolume3D.hh`), meshes and points in 3D views (`SetMesh3D.hh`, `Viewport3DNode.hh`; shaders compiled in)
   - `Backends/`: Rendering backend implementations
   - `Commands/`: Display command handling
   - `Ui/`: User interface components

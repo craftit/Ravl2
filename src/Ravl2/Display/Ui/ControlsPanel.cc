@@ -15,6 +15,8 @@
 #include "Ravl2/Display/Normalization.hh"
 #include "Ravl2/Display/SetNormalization2D.hh"
 #include "Ravl2/Display/SetVolume3D.hh"
+#include "Ravl2/Display/SetMesh3D.hh"
+#include "Ravl2/Display/Viewport3DNode.hh"
 #include "Ravl2/Display/Image2DNode.hh"
 
 namespace Ravl2::DebugDisplay::Ui
@@ -58,6 +60,29 @@ namespace Ravl2::DebugDisplay::Ui
     if(!chNames.empty()) {
       const std::string &selName = chNames[static_cast<size_t>(selectedChannel)];
       auto &ch = channels.getOrCreateChannel(selName);
+
+      if(ch.viewMode == ViewMode::View3D) {
+        // A 3D view: what it shows, and fitting the camera to it. The 2D controls below don't apply.
+        ImGui::SeparatorText("3D view");
+        if(auto *vp3d = dynamic_cast<Viewport3DNode *>(ch.sceneContent.get())) {
+          for(const auto &[name, item] : vp3d->items()) {
+            const char *kind = item.kind == Scene3DItem::Kind::Triangles ? "triangles" : (item.kind == Scene3DItem::Kind::Points ? "points" : "lines");
+            const size_t count = item.kind == Scene3DItem::Kind::Triangles ? item.indices.size() / 3 : (item.kind == Scene3DItem::Kind::Lines ? item.indices.size() / 2 : item.positions.size());
+            ImGui::Text("%s: %zu %s, %zu vertices", name.c_str(), count, kind, item.positions.size());
+          }
+          if(const auto box = vp3d->bounds()) {
+            ImGui::Text("x %.4g to %.4g", double(box->min(0)), double(box->max(0)));
+            ImGui::Text("y %.4g to %.4g", double(box->min(1)), double(box->max(1)));
+            ImGui::Text("z %.4g to %.4g", double(box->min(2)), double(box->max(2)));
+          }
+          ImGui::Text("Grid: cells of %.4g", double(vp3d->gridCellSize));
+          if(ImGui::Button("Fit view")) {
+            enqueueCmd(std::make_shared<FitView3D>(selName));
+            invalidated.store(true, std::memory_order_release);
+          }
+        }
+        return;
+      }
 
       ImGui::SeparatorText("View");
       // Uniform scale control mapped to both axes

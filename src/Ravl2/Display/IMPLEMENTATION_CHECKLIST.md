@@ -43,11 +43,14 @@ Use the preconfigured Ninja build directory at the project root: `cmake-build-de
 - `SetVolume3D` / `SetVolumeSlice`: an `Array<float, 3>` or `VoxelVolume<float>` shown a slice at a time as the
   channel's base image, with axis and slice controls in the Controls panel (`examples/exVolumeView`)
 
-### 3D Scaffolding (Phase 6a -- experimental, no rendering)
-- `Viewport3DNode`: viewport rect and camera state management
-- `OrbitCamera`: orbit/pan/dolly with view/projection matrix math
-- `Grid3DOverlay`: CPU-projected XZ grid (always visible)
-- `SetPointCloud3D`: command pipeline (stores data, does not render to screen)
+### 3D (Phase 6a, 6c, part of 6b and 6e)
+- `Viewport3DNode`: named items (triangles, points, lines) drawn by bgfx into an offscreen target with depth,
+  shown as an ImGui image; the grid drawn with depth; fit to bounds (camera and grid size); near and far planes
+  from the scene each frame
+- `OrbitCamera`: orbit/pan/dolly with view/projection matrix math (depth converted for OpenGL's clip space)
+- Shaders `shaders/mesh3d/` compiled by shaderc into C arrays (GLSL, ESSL, SPIR-V, Metal) at build time
+- `SetMesh3D` (`TriMesh<float>`, `display://...:Name=..:Color=..`), `SetPointCloud3D` (drawn), `FitView3D`
+- `Grid3DOverlay`: the CPU-projected grid, now only where there are no 3D shaders
 
 ## Remaining Work
 
@@ -61,11 +64,10 @@ Use the preconfigured Ninja build directory at the project root: `cmake-build-de
 - [ ] Fallback: automatic switch if bgfx shader load fails
 
 ### Phase 6 -- 3D Rendering
-- [ ] 6b: Depth test, axes triad, per-vertex color, point size
-- [ ] 6c: Mesh renderer (PN) with MeshShapes smoke tests
-- [ ] 6d: TypeConverter adapters for Ravl2/Eigen geometry types
-- [ ] 6e: PinholeCamera interop, fit-to-bounds (AABB)
-- [ ] 6f: 3D shaders (`vs_point3d`, `fs_point3d`, `vs_mesh3d`, `fs_mesh3d`)
+- [ ] 6b: Axes triad, point size (depth test and per-vertex colour are done)
+- [ ] 6d: TypeConverter adapters for more Ravl2/Eigen geometry types (TriMesh and PointSet are done)
+- [ ] 6e: PinholeCamera interop: draw cameras, view from one (fit-to-bounds is done)
+- [ ] An up axis choice (y down for camera coordinates), picking a point, Direct3D shaders (need Windows' shaderc)
 - [ ] 6g: Unit tests for camera math, AABB, adapter validation
 
 ## Deferred / Stretch

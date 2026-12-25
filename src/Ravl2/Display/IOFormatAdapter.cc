@@ -24,6 +24,7 @@
 #include "Ravl2/Types.hh"
 #include "Ravl2/Display/SetPointCloud3D.hh"
 #include "Ravl2/Display/SetVolume3D.hh"
+#include "Ravl2/Display/SetMesh3D.hh"
 #include "Ravl2/3D/VoxelGrid.hh"
 #include "Ravl2/Display/AddSeriesData.hh"
 #include "Ravl2/Display/ClearPlot.hh"
@@ -225,11 +226,18 @@ namespace Ravl2::DebugDisplay
       return std::make_shared<SetVolume3D>(std::string {}, clone(volume.voxels()));
     }
 
+    // Converter: a mesh -> SetMesh3D (copied).
+    std::shared_ptr<IRenderCommand> makeCmdFromTriMesh(const TriMesh<float> &mesh)
+    {
+      return std::make_shared<SetMesh3D>(std::string {}, mesh);
+    }
+
     // Register type conversions when this TU is loaded.
     [[maybe_unused]] bool g_registerConverters = []() {
       SPDLOG_DEBUG("Registering TypeConverter: Array<u8,2>/Array<f32,2>/Array<RGB8,2>/Array<i16,2>/Array<i32,2>/PolyLine2f/PointSet3f/Array<f32,1>/vector<float>/map<string,float>/map<string,vector<float>> -> shared_ptr<IRenderCommand>");
       [[maybe_unused]] bool okVolume = registerConversion(makeCmdFromF32Volume, 1.0f);
       [[maybe_unused]] bool okVoxels = registerConversion(makeCmdFromVoxelVolume, 1.0f);
+      [[maybe_unused]] bool okMesh = registerConversion(makeCmdFromTriMesh, 1.0f);
       [[maybe_unused]] bool ok1 = registerConversion(makeCmdFromU8Array, 1.0f);
       [[maybe_unused]] bool ok2 = registerConversion(makeCmdFromF32Array, 0.95f);
       [[maybe_unused]] bool ok3 = registerConversion(makeCmdFromRGB8Array, 1.0f);
@@ -413,6 +421,20 @@ namespace Ravl2::DebugDisplay
                   volume->index = std::stoi(*sv);
               } catch(...) {
                 SPDLOG_WARN("DebugDisplay: invalid :Axis or :Slice in '{}', ignored", url);
+              }
+              DebugDisplay::enqueue(cmd);
+            } else if(auto *mesh = dynamic_cast<SetMesh3D *>(cmd.get())) {
+              // A mesh in the channel's 3D view. :Name=n replaces the mesh of that name (default "mesh");
+              // :Color=#RRGGBBAA or r,g,b,a colours it.
+              mesh->channel = parsed2->channel;
+              if(auto nv = getControlValue(parsed2->controls, ":Name="))
+                mesh->name = *nv;
+              if(auto colv = getControlValue(parsed2->controls, ":Color=")) {
+                uint32_t rgba {};
+                if(parseColorRgba(*colv, rgba))
+                  mesh->colour = rgba;
+                else
+                  SPDLOG_WARN("DebugDisplay: invalid :Color spec '{}', keeping default", *colv);
               }
               DebugDisplay::enqueue(cmd);
             } else if(auto *pc3d = dynamic_cast<SetPointCloud3D *>(cmd.get())) {

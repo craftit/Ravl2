@@ -338,23 +338,50 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
         vp3d->setViewportRect(static_cast<int>(childPos.x), static_cast<int>(childPos.y),
                               static_cast<int>(childSize.x), static_cast<int>(childSize.y));
 
-        // 3D rendering is scaffolding only — camera and grid work, but no point/mesh rendering yet.
-        ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.0f, 1.0f), "3D viewport: scaffolding only (no point/mesh rendering yet)");
+        // The scene, drawn by bgfx into a texture at the display's own resolution, shown as an image.
+        ImGuiIO &io = ImGui::GetIO();
+        bool imageHovered = false;
+        bool drawn = false;
+#if defined(RAVL2_WITH_BGFX)
+        {
+          bool flipY = false;
+          const int texW = static_cast<int>(childSize.x * io.DisplayFramebufferScale.x);
+          const int texH = static_cast<int>(childSize.y * io.DisplayFramebufferScale.y);
+          if(auto tex = vp3d->renderToTexture(texW, texH, flipY)) {
+            ImGui::SetCursorScreenPos(childPos);
+            ImGui::Image(bgfx::TextureHandle {*tex}, childSize, ImVec2(0.0f, flipY ? 1.0f : 0.0f), ImVec2(1.0f, flipY ? 0.0f : 1.0f));
+            imageHovered = ImGui::IsItemHovered();
+            drawn = true;
+          }
+        }
+#endif
+        if(!drawn) {
+          // No 3D shaders: the grid alone, projected on the CPU.
+          ImDrawList *dl = ImGui::GetWindowDrawList();
+          if(dl) {
+            Render3D::drawGridImGui(vp3d->camera, vp3d->rect, dl, vp3d->gridCellSize, vp3d->gridHalfCells);
+          }
+          ImGui::SetCursorScreenPos(ImVec2(childPos.x + 8.0f, childPos.y + 60.0f));
+          ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.0f, 1.0f), "No 3D shaders for this renderer: grid only");
+          imageHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem | ImGuiHoveredFlags_NoPopupHierarchy);
+        }
 
         // Small toolbar row inside the 3D view (top-left)
-        ImGui::SetCursorScreenPos(ImVec2(childPos.x + 8.0f, childPos.y + 28.0f));
+        ImGui::SetCursorScreenPos(ImVec2(childPos.x + 8.0f, childPos.y + 8.0f));
         if(ImGui::Button("Reset")) {
           vp3d->camera.reset();
           invalidated.store(true, std::memory_order_release);
         }
         ImGui::SameLine();
-        bool doFit3D = ImGui::Button("Fit");
-        (void)doFit3D; // Fit-to-bounds requires AABB computation from point cloud/mesh data (Phase 6e)
+        if(ImGui::Button("Fit")) {
+          vp3d->fitCamera();
+          invalidated.store(true, std::memory_order_release);
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("drag: orbit, middle drag: pan, wheel: zoom");
 
-        // Input mapping: no Alt required inside the 3D child
-        ImGuiIO &io = ImGui::GetIO();
-        const bool hovered3D = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem | ImGuiHoveredFlags_NoPopupHierarchy);
-        if(hovered3D) {
+        // Input mapping: no Alt required inside the 3D view; not while using its buttons.
+        if(imageHovered && !ImGui::IsAnyItemHovered() && !ImGui::IsAnyItemActive()) {
           bool changed = false;
           // Orbit: LMB drag
           if(io.MouseDown[0]) {
@@ -372,30 +399,15 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
             vp3d->camera.pan(dx, dy);
             changed = true;
           }
-          // Dolly: mouse wheel
+          // Dolly: mouse wheel, a tenth of the way to the target a step (any scale of scene); up moves in.
           if(io.MouseWheel != 0.0f) {
-            const float dollyScale = 0.1f;
-            vp3d->camera.dolly(-io.MouseWheel * dollyScale);
+            vp3d->camera.dolly(io.MouseWheel * 0.1f * vp3d->camera.distance);
             changed = true;
           }
           if(changed) {
             invalidated.store(true, std::memory_order_release);
           }
         }
-
-        // Draw 3D grid overlay using CPU projection (always visible)
-        {
-          ImDrawList *dl = ImGui::GetWindowDrawList();
-          if(dl) {
-            Render3D::drawGridImGui(vp3d->camera, vp3d->rect, dl, vp3d->gridCellSize, vp3d->gridHalfCells);
-          }
-        }
-
-        // Minimal HUD to visualize current camera values (temporary)
-        ImGui::SetCursorScreenPos(ImVec2(childPos.x + 8.0f, childPos.y + 36.0f));
-        ImGui::Text("Cam: yaw=%.2f pitch=%.2f dist=%.2f fovY=%.1fdeg aspect=%.2f",
-                    static_cast<double>(vp3d->camera.yaw), static_cast<double>(vp3d->camera.pitch),
-                    static_cast<double>(vp3d->camera.distance), static_cast<double>(vp3d->camera.fovY * 180.0f / 3.14159265f), static_cast<double>(vp3d->camera.aspect));
 
         ImGui::EndChild();
       }

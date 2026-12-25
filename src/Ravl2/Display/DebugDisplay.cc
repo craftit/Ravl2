@@ -16,6 +16,7 @@
 #include "Ravl2/Display/DebugDisplay.hh"
 #include "Ravl2/Display/IRenderCommand.hh"
 #include "Ravl2/Display/Channel.hh"
+#include "Ravl2/Display/Viewport3DNode.hh"
 #include "Ravl2/Display/Image2DNode.hh"
 #include "Ravl2/Display/Normalization.hh"
 #include "Ravl2/ThreadedQueue.hh"
@@ -1113,6 +1114,7 @@ namespace Ravl2::DebugDisplay
         g_imguiInitialized = false;
       }
 #endif
+      shutdownRender3D();
       // Shutdown bgfx before SDL teardown
       g_bgfx.shutdown();
 

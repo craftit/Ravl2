@@ -11,8 +11,8 @@
 namespace Ravl2::DebugDisplay
 {
 
-  //! Command to set/replace a 3D point cloud for a channel.
-  //! @warning Experimental: stores CPU-side data only; no GPU rendering yet (Phase 6b-6f).
+  //! Command to set/replace a channel's 3D point cloud: the view's item "points", one pixel each, white unless
+  //! coloured.
   struct SetPointCloud3D : public IRenderCommand {
     std::string channel;                            //!< Target channel name (filled by sink)
     std::vector<Eigen::Vector3f> positions;         //!< Points in world space
@@ -21,7 +21,7 @@ namespace Ravl2::DebugDisplay
     SetPointCloud3D() = default;
     explicit SetPointCloud3D(std::string ch) : channel(std::move(ch)) {}
 
-    //! Apply to channel registry: ensure 3D viewport exists and record point count.
+    //! Apply to channel registry: ensure 3D viewport exists and set its points.
     void apply(ChannelRegistry &channels) override;
   };
 

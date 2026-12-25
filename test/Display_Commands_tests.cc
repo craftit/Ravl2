@@ -17,6 +17,10 @@
 #include "Ravl2/Display/SetBaseImage2D.hh"
 #include "Ravl2/Display/SetNormalization2D.hh"
 #include "Ravl2/Display/SetVolume3D.hh"
+#include "Ravl2/Display/SetMesh3D.hh"
+#include "Ravl2/Display/SetPointCloud3D.hh"
+#include "Ravl2/Display/Viewport3DNode.hh"
+#include "Ravl2/3D/MeshShapes.hh"
 #include "Ravl2/3D/VoxelGrid.hh"
 #include "Ravl2/IO/Save.hh"
 #include "Ravl2/Display/UrlControls.hh"
@@ -306,5 +310,92 @@ namespace Ravl2::DebugDisplay
     CHECK(ioSave("display://volumeTest:Axis=2:Slice=1", labelledVolume(range)));
     const VoxelFrame frame;
     CHECK(ioSave("display://voxelTest", VoxelVolume<float>(frame, range, 1.0f)));
+  }
+
+  namespace
+  {
+    //! Where a point lands in the camera's clip space, divided out: x and y in [-1, 1] and z in [0, 1] when seen.
+    Eigen::Vector3f toNdc(const OrbitCamera &camera, const Eigen::Vector3f &p)
+    {
+      const Eigen::Vector4f clip = camera.buildProjMatrix() * camera.buildViewMatrix() * Eigen::Vector4f(p.x(), p.y(), p.z(), 1.0f);
+      return clip.head<3>() / clip.w();
+    }
+  }// namespace
+
+  TEST_CASE("A mesh shown in 3D gets vertex normals and the camera fits it")
+  {
+    ChannelRegistry channels;
+    // A cube with no normals, away from the origin and not of unit size, and a face that refers to no vertex.
+    TriMesh<float> cube = createTriMeshCube(40.0f, toPoint<float>(100, -20, 300));
+    for(auto &v : cube.vertices())
+      v.normal() = Vector<float, 3>::Zero();
+    cube.faces().emplace_back(0u, 1u, 999u);
+    SetVolume3D("view", Array<float, 3>(IndexRange<3>({{0, 1}, {0, 1}, {0, 1}}), 0.0f)).apply(channels);
+    SetMesh3D cmd("view", cube);
+    cmd.colour = 0xff0000ffu;
+    cmd.apply(channels);
+
+    auto &ch = channels.getOrCreateChannel("view");
+    CHECK(ch.viewMode == ViewMode::View3D);
+    CHECK_FALSE(ch.volume.has_value());// a 3D view replaces a volume's slices
+    auto *vp = dynamic_cast<Viewport3DNode *>(ch.sceneContent.get());
+    REQUIRE(vp != nullptr);
+    REQUIRE(vp->items().size() == 1);
+    const Scene3DItem &item = vp->items().at("mesh");
+    CHECK(item.colour == 0xff0000ffu);
+    CHECK(item.indices.size() == (cube.faces().size() - 1) * 3);// the bad face left out
+    REQUIRE(item.normals.size() == item.positions.size());
+    for(const auto &n : item.normals)
+      CHECK(std::abs(n.norm() - 1.0f) < 1e-4f);
+
+    // The first item fits the camera: every corner of the box in view, and the box not lost in the middle.
+    vp->setDepthRange();
+    const auto box = vp->bounds();
+    REQUIRE(box.has_value());
+    float widest = 0;
+    for(int corner = 0; corner < 8; ++corner) {
+      const Eigen::Vector3f p((corner & 1) ? box->max(0) : box->min(0), (corner & 2) ? box->max(1) : box->min(1), (corner & 4) ? box->max(2) : box->min(2));
+      const Eigen::Vector3f ndc = toNdc(vp->camera, p);
+      CHECK(std::abs(ndc.x()) <= 1.0f);
+      CHECK(std::abs(ndc.y()) <= 1.0f);
+      CHECK(ndc.z() > 0.0f);
+      CHECK(ndc.z() < 1.0f);
+      widest = std::max({widest, std::abs(ndc.x()), std::abs(ndc.y())});
+    }
+    CHECK(widest > 0.4f);
+    CHECK(vp->gridCellSize == 10.0f);// a power of ten, tens of cells across the cube
+
+    // Another mesh under another name adds to the view without moving the camera; the same name replaces.
+    const Eigen::Vector3f target = vp->camera.target;
+    SetMesh3D("view", createTriMeshCube(1.0f)).apply(channels);
+    SetMesh3D second("view", createTriMeshSphere(4, 8, 2.0f));
+    second.name = "ball";
+    second.apply(channels);
+    CHECK(vp->items().size() == 2);
+    CHECK(vp->items().at("mesh").positions.size() == createTriMeshCube(1.0f).vertices().size());
+    CHECK(vp->camera.target == target);
+    FitView3D("view").apply(channels);
+    CHECK((vp->camera.target - box->center()).norm() > 1.0f);// now around both
+  }
+
+  TEST_CASE("Point clouds are an item of a 3D view")
+  {
+    ChannelRegistry channels;
+    SetPointCloud3D points("cloud");
+    points.positions = {Eigen::Vector3f(0, 0, 0), Eigen::Vector3f(1, 2, 3)};
+    points.apply(channels);
+    auto *vp = dynamic_cast<Viewport3DNode *>(channels.getOrCreateChannel("cloud").sceneContent.get());
+    REQUIRE(vp != nullptr);
+    CHECK(vp->items().at("points").kind == Scene3DItem::Kind::Points);
+    CHECK(vp->items().at("points").positions.size() == 2);
+    CHECK(vp->lastPointCount == 2u);
+    CHECK(vp->bounds()->max(2) == 3.0f);
+  }
+
+  TEST_CASE("Meshes are taken by display:// URLs")
+  {
+    setHeadless(true);
+    setWindowClosedForTests(false);
+    CHECK(ioSave("display://meshTest:Name=box:Color=#ff8000ff", createTriMeshCube(1.0f)));
   }
 }
