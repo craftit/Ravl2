@@ -2,6 +2,7 @@
 // Created by charles galambos on 22/10/2023.
 //
 
+#include <numbers>
 #include <random>
 #include "Ravl2/Catch2checks.hh"
 #include "Ravl2/Geometry/Quaternion.hh"
@@ -213,6 +214,29 @@ namespace Ravl2
 
     }
 
+  }
+
+  TEST_CASE("ApplyAngularVelocity turns about the angular velocity's axis, in the body frame")
+  {
+    const Quaternion<double> start = Quaternion<double>::fromAngleAxis(0.4, Vector<double, 3>(0.3, -1.0, 0.2).normalized());
+    const Vector<double, 3> axis = Vector<double, 3>(1.0, 1.0, 1.0).normalized();
+    // 90 degrees about (1,1,1) in half a second: one turn about that axis, on the right (the body's frame).
+    const Vector<double, 3> omega = axis * (std::numbers::pi / 2) / 0.5;
+    const Quaternion<double> end = ApplyAngularVelocity(start, omega, 0.5);
+    const Quaternion<double> expected = start * Quaternion<double>::fromAngleAxis(std::numbers::pi / 2, axis);
+    CHECK((end.toMatrix() - expected.toMatrix()).norm() < 1e-12);
+    // Constant velocity: two halves make the whole.
+    const Quaternion<double> halves = ApplyAngularVelocity(ApplyAngularVelocity(start, omega, 0.25), omega, 0.25);
+    CHECK((halves.toMatrix() - end.toMatrix()).norm() < 1e-12);
+    // The body's axis stays put: it's the same in the start and end frames.
+    CHECK((end.toMatrix() * axis - start.toMatrix() * axis).norm() < 1e-12);
+    // No turn, and a tiny one.
+    CHECK((ApplyAngularVelocity(start, Vector<double, 3>::Zero().eval(), 1.0).toMatrix() - start.toMatrix()).norm() < 1e-15);
+    const Quaternion<double> tiny = ApplyAngularVelocity(start, Vector<double, 3>(1e-9, -2e-9, 3e-9), 1.0);
+    CHECK((tiny.toMatrix() - start.toMatrix()).norm() < 1e-8);
+    // Float orientation, double velocity.
+    const Quaternion<float> f = ApplyAngularVelocity(Quaternion<float>::identity(), omega, 0.5);
+    CHECK((f.toMatrix().cast<double>() - Quaternion<double>::fromAngleAxis(std::numbers::pi / 2, axis).toMatrix()).norm() < 1e-6);
   }
 
   TEST_CASE("Isometry3")

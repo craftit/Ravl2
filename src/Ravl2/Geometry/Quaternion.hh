@@ -394,12 +394,16 @@ namespace Ravl2
     return strm;
   }
 
-  // Apply an angular velocity to an orientation
+  //! @brief The orientation after turning at a constant angular velocity for a time.
+  //! @param angularVelocity Radians per unit of time, in the body's frame: the rotation vector of the turn, applied on
+  //!        the right (orientation * exp(angularVelocity * duration)), exact for any size of turn.
+  //!        (It used to be taken as Euler angles, right only for a turn about one axis, or a small one: about (1,1,1)
+  //!        a 90 degree turn came out 33 degrees wrong.)
   template <typename RealT, typename Real2T>
-  [[nodiscard]] constexpr Quaternion<RealT> ApplyAngularVelocity(const Quaternion<RealT> &orientation, const Vector<Real2T, 3> &angularVelocity, Real2T duration)
+  [[nodiscard]] Quaternion<RealT> ApplyAngularVelocity(const Quaternion<RealT> &orientation, const Vector<Real2T, 3> &angularVelocity, Real2T duration)
   {
-    auto rot = Quaternion<RealT>::fromEulerAnglesXYZ((angularVelocity * duration).eval());
-    return orientation * rot;//add to the starting rotation
+    const Vector<RealT, 3> turn = (angularVelocity * duration).template cast<RealT>();
+    return orientation * Quaternion<RealT>::fromRotationVector(turn);
   }
 
   template <typename RealT>

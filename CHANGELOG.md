@@ -26,6 +26,10 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- `ApplyAngularVelocity()` (`Geometry/Quaternion.hh`) turns by the rotation vector angularVelocity * duration,
+  exactly, applied on the right as before (body frame). It took that vector as Euler angles, right only for a turn
+  about one axis or a small one: about (1,1,1), 10 degrees came out 0.5 degrees wrong and 90 degrees 33. Results
+  change for turns about more than one axis. It is no longer `constexpr`. Reported by EnkiKinematics.
 - `gaussianFilter()` on voxels skips NaN (unobserved) voxels: each known voxel becomes the weighted mean of the
   known voxels around it, and NaN voxels stay NaN. Before, NaN spread 4 sigma into the known voxels around it.
   Volumes without NaN give the same bytes as before.
