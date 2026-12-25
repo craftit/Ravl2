@@ -375,36 +375,36 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
           invalidated.store(true, std::memory_order_release);
         }
         ImGui::SameLine();
-        ImGui::TextDisabled("drag: orbit, middle drag: pan, wheel: zoom");
+        ImGui::TextDisabled("drag: orbit   right, middle or shift drag: pan   scroll: zoom");
 
-        // Input mapping: no Alt required inside the 3D view; not while using its buttons.
-        if(imageHovered && !ImGui::IsAnyItemHovered() && !ImGui::IsAnyItemActive()) {
-          bool changed = false;
-          // Orbit: LMB drag
-          if(io.MouseDown[0]) {
-            const float sensitivity = 0.005f;// radians per pixel
-            float dyaw = -io.MouseDelta.x * sensitivity;
-            float dpitch = -io.MouseDelta.y * sensitivity;
-            vp3d->camera.orbit(dyaw, dpitch);
-            changed = true;
-          }
-          // Pan: MMB drag
-          if(io.MouseDown[2]) {
+        // The view takes the mouse with an invisible button under the toolbar: a drag that starts on it belongs to it,
+        // and keeps going outside the view. (A click on a window's background makes the window's move the active
+        // item, even with windows moved from their title bars only, so a drag on the image alone was never seen.)
+        (void)imageHovered;
+        const float toolbarHeight = ImGui::GetFrameHeightWithSpacing() + 8.0f;
+        ImGui::SetCursorScreenPos(ImVec2(childPos.x, childPos.y + toolbarHeight));
+        ImGui::SetNextItemAllowOverlap();
+        ImGui::InvisibleButton("##3d_input", ImVec2(childSize.x, std::max(1.0f, childSize.y - toolbarHeight)),
+                               ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+        bool changed = false;
+        if(ImGui::IsItemActive() && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
+          const bool pan = io.MouseDown[ImGuiMouseButton_Right] || io.MouseDown[ImGuiMouseButton_Middle] || io.KeyShift;
+          if(pan) {
             const float panScale = 0.002f * vp3d->camera.distance;
-            float dx = -io.MouseDelta.x * panScale;
-            float dy = io.MouseDelta.y * panScale;
-            vp3d->camera.pan(dx, dy);
-            changed = true;
+            vp3d->camera.pan(-io.MouseDelta.x * panScale, io.MouseDelta.y * panScale);
+          } else if(io.MouseDown[ImGuiMouseButton_Left]) {
+            const float sensitivity = 0.005f;// radians per pixel
+            vp3d->camera.orbit(-io.MouseDelta.x * sensitivity, -io.MouseDelta.y * sensitivity);
           }
-          // Dolly: mouse wheel, a tenth of the way to the target a step (any scale of scene); up moves in.
-          if(io.MouseWheel != 0.0f) {
-            vp3d->camera.dolly(io.MouseWheel * 0.1f * vp3d->camera.distance);
-            changed = true;
-          }
-          if(changed) {
-            invalidated.store(true, std::memory_order_release);
-          }
+          changed = true;
         }
+        // Dolly: scroll (a wheel, or two fingers on a trackpad), a tenth of the way to the target a step; up moves in.
+        if(ImGui::IsItemHovered() && io.MouseWheel != 0.0f) {
+          vp3d->camera.dolly(io.MouseWheel * 0.1f * vp3d->camera.distance);
+          changed = true;
+        }
+        if(changed)
+          invalidated.store(true, std::memory_order_release);
 
         ImGui::EndChild();
       }

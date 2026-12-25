@@ -586,7 +586,7 @@ may have relied on or worked around: check code that uses them.
 
 ### Added
 - Display draws 3D: `ioSave("display://name:Name=surface:Color=#RRGGBBAA", mesh)` with a `TriMesh<float>` shows it
-  lit, with depth, under the orbit camera (drag to orbit, middle drag to pan, wheel to zoom by a tenth), beside
+  lit, with depth, under the orbit camera (drag to orbit; right, middle or Shift drag to pan, for trackpads; scroll to zoom by a tenth), beside
   other items by name; `PointSet<float, 3>` points are drawn too, a pixel each (they were only stored). An image
   sent to a channel showing 3D replaces the view; a 2D overlay sent to one is dropped with a warning. The first item fits the
   camera and sizes the grid to it (the Fit button again); vertex normals are computed for meshes without them,

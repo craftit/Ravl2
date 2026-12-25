@@ -135,6 +135,12 @@ target_link_libraries(
 if(TARGET ravl2::Ravl2Display)
   target_sources(tests PRIVATE Display_Normalization_tests.cc Display_3D_E2E_tests.cc Display_Commands_tests.cc)
   target_link_libraries(tests PRIVATE ravl2::Ravl2Display)
+  # The 3D view's input through the real channel windows, under a bare ImGui context and bgfx's Noop renderer. The
+  # libraries are static, so the tests share Ravl2Display's ImGui and bgfx.
+  if(TARGET imgui AND TARGET bgfx)
+    target_sources(tests PRIVATE Display_Input3D_tests.cc)
+    target_link_libraries(tests PRIVATE imgui bgfx)
+  endif()
 endif()
 # Only test_segmentation's DODEBUG path uses the OpenCV bridge.
 if(TARGET ravl2::Ravl2Qt)

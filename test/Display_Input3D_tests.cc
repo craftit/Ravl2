@@ -1,0 +1,100 @@
+// The 3D view's mouse input, through the real channel windows: a bare Dear ImGui context, bgfx's Noop renderer (so the
+// view draws only its grid) and simulated mouse events. Built when the tests can link ImGui and bgfx.
+#include <string>
+#include <unordered_map>
+#include <catch2/catch_test_macros.hpp>
+#include <bgfx/bgfx.h>
+#include <imgui.h>
+#include "Ravl2/3D/MeshShapes.hh"
+#include "Ravl2/Display/DebugDisplay.hh"
+#include "Ravl2/Display/SetMesh3D.hh"
+#include "Ravl2/Display/Viewport3DNode.hh"
+#include "Ravl2/Display/Ui/ChannelWindows.hh"
+
+namespace Ravl2::DebugDisplay
+{
+  TEST_CASE("Dragging in a 3D view orbits and pans its camera, and scrolling zooms")
+  {
+    // The windows are built only when the display isn't headless, which an earlier test may have made it.
+    const bool wasHeadless = isHeadless();
+    setHeadless(false);
+    bgfx::Init init;
+    init.type = bgfx::RendererType::Noop;
+    init.resolution.width = 1280;
+    init.resolution.height = 720;
+    REQUIRE(bgfx::init(init));
+    ImGui::CreateContext();
+    ImGuiIO &io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280, 720);
+    io.IniFilename = nullptr;
+    io.ConfigWindowsMoveFromTitleBarOnly = true;// as the display sets it
+    unsigned char *pixels = nullptr;
+    int width = 0;
+    int height = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    {
+      ChannelRegistry channels;
+      SetMesh3D("scene", createTriMeshCube(1.0f)).apply(channels);
+      Viewport3DNode &view = viewport3D(channels.getOrCreateChannel("scene"));
+      std::unordered_map<std::string, SDL_FRect> lastRects;
+      std::unordered_map<std::string, SDL_FPoint> origins;
+      std::unordered_map<std::string, SDL_FRect> contentRects;
+      std::atomic_bool invalidated {false};
+      std::string hovered;
+      std::string hoveredImage;
+      auto frame = [&]() {
+        io.DeltaTime = 1.0f / 60.0f;
+        ImGui::NewFrame();
+        Ui::ChannelWindows::build(1280, 720, channels, lastRects, origins, contentRects, invalidated, hovered, hoveredImage);
+        ImGui::Render();
+      };
+      frame();
+      frame();
+      REQUIRE(contentRects.contains("scene"));
+      const SDL_FRect r = contentRects["scene"];
+      const ImVec2 centre(r.x + r.w / 2, r.y + r.h / 2);
+      auto drag = [&](ImGuiMouseButton button, bool shift, ImVec2 by) {
+        io.AddMousePosEvent(centre.x, centre.y);
+        frame();
+        if(shift)
+          io.AddKeyEvent(ImGuiMod_Shift, true);
+        io.AddMouseButtonEvent(button, true);
+        frame();
+        for(int i = 1; i <= 4; i++) {
+          io.AddMousePosEvent(centre.x + by.x * float(i) / 4, centre.y + by.y * float(i) / 4);
+          frame();
+        }
+        io.AddMouseButtonEvent(button, false);
+        if(shift)
+          io.AddKeyEvent(ImGuiMod_Shift, false);
+        frame();
+      };
+
+      const OrbitCamera start = view.camera;
+      drag(ImGuiMouseButton_Left, false, ImVec2(80, 40));
+      CHECK(view.camera.yaw != start.yaw);
+      CHECK(view.camera.pitch != start.pitch);
+      CHECK(view.camera.target == start.target);
+
+      for(const auto &[button, shift] : {std::pair {ImGuiMouseButton_Right, false}, std::pair {ImGuiMouseButton_Middle, false}, std::pair {ImGuiMouseButton_Left, true}}) {
+        CAPTURE(int(button), shift);
+        const OrbitCamera before = view.camera;
+        drag(button, shift, ImVec2(60, -30));
+        CHECK(view.camera.yaw == before.yaw);
+        CHECK(view.camera.target != before.target);
+      }
+
+      const float distance = view.camera.distance;
+      io.AddMousePosEvent(centre.x, centre.y);
+      frame();
+      io.AddMouseWheelEvent(0.0f, 1.0f);
+      frame();// ImGui may hand the event on a frame later
+      frame();
+      CHECK(view.camera.distance < distance);
+    }
+    ImGui::DestroyContext();
+    shutdownRender3D();
+    bgfx::shutdown();
+    setHeadless(wasHeadless);
+  }
+}// namespace Ravl2::DebugDisplay

@@ -17,6 +17,10 @@ test that would have caught it.
   back to 2D; a 3D view made anywhere drops the channel's volume. Test: mesh, then image.
 - [x] 3D view ids (bgfx views 10-249) are never given back: after ~240 new views only the grid is drawn, under a
   wrong "no shaders" message. Free list; the message says why.
+- [x] Found by Charles on the Mac: dragging in a 3D view did nothing on any platform (a click on a window's
+  background makes ImGui's window move the active item, which blocked the view's input). The view now takes the
+  mouse with an invisible button; right, middle or Shift drag pans (trackpads have no middle button). Test: the
+  real channel windows under a bare ImGui context and bgfx's Noop renderer, with simulated drags and scrolling.
 - [x] Non-finite vertices or a scene of one point break the camera (NaN target, UB in the grid size): bounds skip
   them, the fit has a relative floor.
 - [x] Points may not show on Vulkan/Metal (no point size written): bgfx can't write one for SPIR-V or Metal and
