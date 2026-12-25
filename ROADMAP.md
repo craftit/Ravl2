@@ -7,6 +7,50 @@ RAVL2's types and conventions, "new" means it has no RAVL code to start from.
 Priorities come from EnkiVision (2026-12-20), which is starting to build object models by one robust bundle
 adjustment and does much of this today in Python or with OpenCV.
 
+## 0. Fixes from the review of 2026-12-25
+
+A review of the work of 2026-12-24/25 (a5381e7 to ce78aa4), worked through in this order. Each fix comes with a
+test that would have caught it.
+
+**Display (bbb0725, ce78aa4)**
+- [x] An image or overlay sent to a channel showing 3D is lost and empties the view: 2D commands set `viewMode`
+  back to 2D; a 3D view made anywhere drops the channel's volume. Test: mesh, then image.
+- [x] 3D view ids (bgfx views 10-249) are never given back: after ~240 new views only the grid is drawn, under a
+  wrong "no shaders" message. Free list; the message says why.
+- [x] Non-finite vertices or a scene of one point break the camera (NaN target, UB in the grid size): bounds skip
+  them, the fit has a relative floor.
+- [x] Points may not show on Vulkan/Metal (no point size written): bgfx can't write one for SPIR-V or Metal and
+  relies on drivers drawing a pixel; checked on screen with Vulkan and OpenGL, Metal asked of the Mac.
+- [x] Smaller: a mesh with no faces left draws as a triangle soup; alpha below 255 makes holes (draw the view
+  opaque); any change re-uploads every item; inf now shows white/black (CHANGELOG); URL tests check only that
+  `ioSave` succeeds.
+
+**SparseLM (5c05de0, bbe83f4)**
+- [x] The weakest eliminated pivot misses weak points seen along an axis (it reads 0.5 for a point as weak as one
+  at 1e-4 seen diagonally): use the undamped block's smallest over largest eigenvalue. A block that fails to
+  factorise is recorded; `computeCovariance()` doesn't overwrite the solve's figure, or says so. Test: rays along z.
+- [x] Smaller: dense and sparse kept pivots disagree on an unknown no term depends on; docs on damping and order.
+
+**Video decoder fallback (4f75c0b)**
+- [ ] The recovery seek can land after frames not yet delivered (B-frames, open GOP; the test clip has one
+  keyframe): back off like `seek()` until the first frame decoded again is at or before the last delivered.
+  Frame times without timestamps are rewound too. Test: a short-GOP clip with B-frames, failing across a GOP.
+- [ ] Smaller: the failed decoder keeps its GPU session until `close()`; a failure while draining at the end isn't
+  recovered; comments promise no loss without conditions.
+
+**Two-view start (a5381e7)**
+- [ ] A camera moving straight at a plane is always "ambiguous" with itself as the alternative: merge candidates
+  that are the same motion. A camera that only turned gives TooLittleParallax, not NoMotion (docs), and NoMotion
+  doesn't fall back to the essential matrix. Tests: forward motion, rotation only (exact status), a short
+  baseline at a plane, the normal's sign.
+- [ ] Smaller: cameras with a pose give wrong rays unchecked; no minimum share of inliers for the chosen motion;
+  the comment on backward rays.
+
+**Threads and voxels (04362ae, 5bc51d8, 6a6c52e)**
+- [ ] A thread that fails to start leaves a view half fused (finish on the calling thread); `fn` must not throw
+  (say so); `setDefaultThreads()` doesn't cover the optimisers (fix CLAUDE.md and CHANGELOG, or make it);
+  container CPU quotas aren't counted (say so); "a million" is two million; `doVolume --threads` help.
+
 ## 1. Mesh IO
 
 - **Done (2026-12-21):** OBJ (with MTL) and PLY (ASCII and binary) read and write for `TriMesh`/`TexTriMesh`,

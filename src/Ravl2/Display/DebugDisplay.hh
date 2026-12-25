@@ -47,6 +47,11 @@ namespace Ravl2::DebugDisplay
   //! For tests: mark the window as closed (or not) without one.
   void setWindowClosedForTests(bool closed) noexcept;
 
+  struct ChannelRegistry;
+  //! For tests, headless: apply the commands waiting in the queue (as ioSave("display://...") made them) to
+  //! 'channels' instead of the display's own. Returns how many were applied.
+  size_t applyQueuedForTests(ChannelRegistry &channels);
+
   struct IRenderCommand;// fwd decl
 
   //! Initialisation options for the debug display subsystem.

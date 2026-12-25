@@ -34,6 +34,8 @@ namespace Ravl2::DebugDisplay
     void apply(ChannelRegistry &channels) override
     {
       auto &ch = channels.getOrCreateChannel(channel);
+      // An image replaces whatever the channel showed, a 3D view included.
+      ch.viewMode = ViewMode::View2D;
 
       // Get or create Image2DNode<PixelT>. Overlays wrap the image in a CompositeNode; replace only the base image
       // so they survive image updates.

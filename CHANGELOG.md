@@ -586,7 +586,8 @@ may have relied on or worked around: check code that uses them.
 ### Added
 - Display draws 3D: `ioSave("display://name:Name=surface:Color=#RRGGBBAA", mesh)` with a `TriMesh<float>` shows it
   lit, with depth, under the orbit camera (drag to orbit, middle drag to pan, wheel to zoom by a tenth), beside
-  other items by name; `PointSet<float, 3>` points are drawn too (they were only stored). The first item fits the
+  other items by name; `PointSet<float, 3>` points are drawn too, a pixel each (they were only stored). An image
+  sent to a channel showing 3D replaces the view; a 2D overlay sent to one is dropped with a warning. The first item fits the
   camera and sizes the grid to it (the Fit button again); vertex normals are computed for meshes without them,
   and both sides of each face are lit. The shaders are compiled into the library for OpenGL, OpenGL ES, Vulkan
   and Metal (no files to find at run time); on Direct3D only the grid shows. The view is Y up (the grid is the
@@ -596,7 +597,8 @@ may have relied on or worked around: check code that uses them.
   `Array<float, 3>` or `VoxelVolume<float>` (copied when sent). The Controls panel picks the axis and slice; the
   rows and columns are the other two axes in order, in the volume's own indices, and hovering gives the voxel's
   (i, j, k) and value. Every slice is shown with the whole volume's finite range unless the channel's normalization
-  is set, so slices compare. NaN (unobserved) pixels are drawn magenta in every float image, not black. A volume of
+  is set, so slices compare. NaN (unobserved) pixels are drawn magenta in every float image, not black, and
+  infinities at the ends of the range (+inf white; both were black). A volume of
   the same size sent again keeps the slice. `examples/exVolumeView` shows a volume file or a test sphere.
 - `Ravl2/Threads.hh`: `setDefaultThreads()`, a process-wide thread count for Ravl2's loops whose count is 0 (depth
   fusion and view counts; 1 keeps them on the calling thread), for applications that budget threads at
@@ -609,8 +611,10 @@ may have relied on or worked around: check code that uses them.
   about a million voxels stay on the calling thread.
 - `SparseLM`'s report gives `weakestPivot` when the kept system is factorised sparsely (it was NaN; still NaN
   with CHOLMOD), and the new `SolveReport::weakestEliminatedPivot` for eliminated blocks, with
-  `SparseLM::weakestEliminatedBlock()` naming the block: for a point, about the square of its parallax.
-  `weaklyConstrained()` does not count it.
+  `SparseLM::weakestEliminatedBlock()` naming the block: for a point, the smallest eigenvalue of its undamped 3x3
+  over the largest, about a quarter of the square of its parallax whichever way it is seen (a block that couldn't
+  be factorised counts as 0; `computeCovariance()` leaves it as the solve left it). `weaklyConstrained()` does
+  not count it.
 - `SparseLM::covariance(a, b)` between any two blocks, eliminated ones included (a point and a pose that sees it,
   two points, two mesh heights); before, both had to be kept.
 - `startTwoViews()` (`LeastSquares/TwoViewStart.hh`): the motion between two views of calibrated cameras and the

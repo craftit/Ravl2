@@ -25,6 +25,11 @@ namespace Ravl2::DebugDisplay
   void AddPolylineOverlay2D::apply(ChannelRegistry &channels)
   {
     auto &ch = channels.getOrCreateChannel(channel);
+    if(ch.viewMode == ViewMode::View3D) {
+      // Overlays are drawn on an image; a 3D view has none, so keep the view and say so.
+      SPDLOG_WARN("DebugDisplay: channel '{}' shows a 3D view; a 2D overlay isn't drawn on it", channel);
+      return;
+    }
 
     // Create polyline node
     auto polyNode = std::make_unique<Polyline2DNode>();

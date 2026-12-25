@@ -1,6 +1,7 @@
 #include "Ravl2/Display/Viewport3DNode.hh"
 
 #include <algorithm>
+#include <map>
 #include <cmath>
 #include <numbers>
 #include <tuple>
@@ -27,15 +28,24 @@ namespace Ravl2::DebugDisplay
 {
   std::optional<Range<float, 3>> Scene3DItem::bounds() const
   {
-    if(positions.empty())
-      return std::nullopt;
-    Eigen::Vector3f lo = positions.front();
-    Eigen::Vector3f hi = lo;
+    // Positions that aren't finite are drawn as they fall, but don't stretch the bounds (and so the camera).
+    std::optional<Range<float, 3>> box;
+    Eigen::Vector3f lo;
+    Eigen::Vector3f hi;
     for(const auto &p : positions) {
+      if(!p.allFinite())
+        continue;
+      if(!box) {
+        lo = p;
+        hi = p;
+        box.emplace();
+      }
       lo = lo.cwiseMin(p);
       hi = hi.cwiseMax(p);
     }
-    return Range<float, 3>(Point<float, 3>(lo), Point<float, 3>(hi));
+    if(box)
+      box = Range<float, 3>(Point<float, 3>(lo), Point<float, 3>(hi));
+    return box;
   }
 
 #if defined(RAVL2_WITH_BGFX)
@@ -47,7 +57,7 @@ namespace Ravl2::DebugDisplay
       bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
       bgfx::UniformHandle params = BGFX_INVALID_HANDLE;
       bgfx::VertexLayout layout;
-      uint16_t nextViewId = 10;//!< Views below ImGui's (255), so their textures are drawn before it reads them.
+      ViewIdPool viewIds;
 
       //! The program, made on first use; invalid when this renderer has no 3D shaders.
       bgfx::ProgramHandle get()
@@ -185,8 +195,7 @@ namespace Ravl2::DebugDisplay
     bgfx::TextureHandle colour = BGFX_INVALID_HANDLE;
     int width = 0;
     int height = 0;
-    std::vector<GpuItem> items;
-    std::optional<unsigned> itemsFor;//!< The mItemsChanged count 'items' were made for.
+    std::map<std::string, std::pair<unsigned, GpuItem>> items;//!< By name: the version each was made from.
     GpuItem grid;
     float gridCellSize = 0;
     int gridHalfCells = -1;
@@ -199,14 +208,43 @@ namespace Ravl2::DebugDisplay
 #endif
   };
 
+  std::optional<uint16_t> ViewIdPool::acquire()
+  {
+    if(!mFree.empty()) {
+      const uint16_t id = mFree.back();
+      mFree.pop_back();
+      return id;
+    }
+    if(mNext < end)
+      return mNext++;
+    return std::nullopt;
+  }
+
+  void ViewIdPool::release(uint16_t id)
+  {
+    mFree.push_back(id);
+  }
+
   Viewport3DNode::Viewport3DNode() = default;
-  Viewport3DNode::~Viewport3DNode() = default;
+
+  Viewport3DNode::~Viewport3DNode()
+  {
+    mGpu.reset();// its frame buffer and buffers first
+#if defined(RAVL2_WITH_BGFX)
+    if(viewId) {
+      // Give the view back, unbound, for the next 3D view to use.
+      bgfx::setViewFrameBuffer(*viewId, BGFX_INVALID_HANDLE);
+      bgfx::setViewClear(*viewId, BGFX_CLEAR_NONE);
+      shared().viewIds.release(*viewId);
+    }
+#endif
+  }
 
   void Viewport3DNode::setItem(const std::string &name, Scene3DItem item)
   {
     const bool wasEmpty = !bounds().has_value();
     mItems[name] = std::move(item);
-    mItemsChanged++;
+    mVersions[name] = ++mLastVersion;
     if(wasEmpty)
       fitCamera();
   }
@@ -215,7 +253,7 @@ namespace Ravl2::DebugDisplay
   {
     if(mItems.erase(name) == 0)
       return false;
-    mItemsChanged++;
+    mVersions.erase(name);
     return true;
   }
 
@@ -243,8 +281,12 @@ namespace Ravl2::DebugDisplay
     if(!box)
       return;
     const Eigen::Vector3f size = box->size();
-    const float radius = std::max(0.5f * size.norm(), 1e-6f);
     camera.target = box->center();
+    // A scene of one point has no size: show a little around it (a thousandth of its distance from the origin,
+    // or a unit at the origin) rather than a view too small for floats to tell the camera from its target.
+    const float extent = 0.5f * size.norm();
+    const float scale = std::max(extent, camera.target.norm());
+    const float radius = std::max(extent, scale > 0 ? 1e-3f * scale : 1.0f);
     // Far enough for the bounding sphere to fit the narrower of the two fields of view.
     const float halfFov = 0.5f * std::min(camera.fovY, 2.0f * std::atan(std::tan(0.5f * camera.fovY) * std::min(camera.aspect, 1.0f)));
     camera.distance = radius / std::sin(halfFov) * 1.05f;
@@ -252,7 +294,7 @@ namespace Ravl2::DebugDisplay
     camera.maxDistance = std::max(camera.maxDistance, camera.distance * 100.0f);
     // A grid of tens of cells across the items: a power of ten a cell.
     gridCellSize = std::pow(10.0f, std::round(std::log10(radius / 5.0f)));
-    gridHalfCells = int(std::ceil(2.0f * radius / gridCellSize));
+    gridHalfCells = std::clamp(int(std::ceil(2.0f * radius / gridCellSize)), 1, 200);
   }
 
   void Viewport3DNode::setDepthRange()
@@ -278,20 +320,23 @@ namespace Ravl2::DebugDisplay
   {
 #if defined(RAVL2_WITH_BGFX)
     flipY = false;
+    mNotDrawn.clear();
     if(width < 1 || height < 1)
       return std::nullopt;
     const bgfx::ProgramHandle program = shared().get();
-    if(!bgfx::isValid(program))
+    if(!bgfx::isValid(program)) {
+      mNotDrawn = "No 3D shaders for this renderer: grid only";
       return std::nullopt;
+    }
     if(!mGpu)
       mGpu = std::make_unique<Gpu>();
     Gpu &gpu = *mGpu;
     if(!viewId) {
-      if(shared().nextViewId >= 250) {
-        SPDLOG_WARN("DebugDisplay: too many 3D views; this one isn't drawn");
+      viewId = shared().viewIds.acquire();
+      if(!viewId) {
+        mNotDrawn = "Too many 3D views at once (240): grid only";
         return std::nullopt;
       }
-      viewId = shared().nextViewId++;
     }
 
     // The target, remade when the view changes size.
@@ -315,11 +360,13 @@ namespace Ravl2::DebugDisplay
     }
 
     // Buffers, remade when the items change.
-    if(gpu.itemsFor != mItemsChanged) {
-      gpu.items.clear();
-      for(const auto &[name, item] : mItems)
-        gpu.items.emplace_back(item);
-      gpu.itemsFor = mItemsChanged;
+    // Buffers for the items that are new or changed; those of items that have gone are freed.
+    std::erase_if(gpu.items, [&](const auto &entry) { return !mItems.contains(entry.first); });
+    for(const auto &[name, item] : mItems) {
+      const unsigned version = mVersions.at(name);
+      auto at = gpu.items.find(name);
+      if(at == gpu.items.end() || at->second.first != version)
+        gpu.items.insert_or_assign(name, std::pair<unsigned, GpuItem>(version, GpuItem(item)));
     }
     if(gpu.gridCellSize != gridCellSize || gpu.gridHalfCells != gridHalfCells) {
       Scene3DItem lines;
@@ -362,6 +409,9 @@ namespace Ravl2::DebugDisplay
     auto submit = [&](const GpuItem &item) {
       if(!bgfx::isValid(item.vertices))
         return;
+      // Triangles and lines are drawn by their indices: none (every face left out) draws nothing.
+      if(item.kind != Scene3DItem::Kind::Points && !bgfx::isValid(item.indices))
+        return;
       uint64_t state = common;
       float lit = 0.0f;
       switch(item.kind) {
@@ -378,14 +428,15 @@ namespace Ravl2::DebugDisplay
       bgfx::submit(view, program);
     };
     submit(gpu.grid);
-    for(const auto &item : gpu.items)
-      submit(item);
+    for(const auto &[name, entry] : gpu.items)
+      submit(entry.second);
     flipY = bgfx::getCaps()->originBottomLeft;
     return gpu.colour.idx;
 #else
     (void)width;
     (void)height;
     flipY = false;
+    mNotDrawn = "Built without bgfx: grid only";
     return std::nullopt;
 #endif
   }

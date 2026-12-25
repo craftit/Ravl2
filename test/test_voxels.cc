@@ -70,7 +70,7 @@ namespace
       for(int j : range[1])
         for(int k : range[2]) {
           const Index<3> voxel(i, j, k);
-          const double inside = overlap(frame, voxel, origin, direction, tMin, tMax);
+          const double inside = overlap(frame, voxel, origin, direction, double(tMin), double(tMax));
           expected += inside;
           const auto found = visited.find({i, j, k});
           if(inside > 1e-4 * scale) {

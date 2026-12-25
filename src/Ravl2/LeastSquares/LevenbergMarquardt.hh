@@ -160,12 +160,18 @@ namespace Ravl2
     //! A cheap estimate (the order of the unknowns affects it, and it cannot see an unknown that is weak on
     //! its own: diagonalRatio does): for the true figure and the direction use LMOptions::reportConditioning.
     //! solveLM(): always found, at the final state, undamped. SparseLM: of the kept system as last factorised,
-    //! damping included, so it does not fall much below the damping; NaN when that system was factorised
-    //! sparsely by CHOLMOD.
+    //! damping included, so it does not fall much below the damping (after many rejected steps, with a large
+    //! damping, it reads near 1); in the natural order when factorised densely and the fill-reducing order when
+    //! sparsely, so the same problem can read differently either side of the dense limit; NaN when that system
+    //! was factorised sparsely by CHOLMOD.
     double weakestPivot = std::numeric_limits<double>::quiet_NaN();
-    //! SparseLM: the same figure for the eliminated blocks (points, mesh heights), each fixed by its own terms with
-    //! the kept blocks held, as last factorised (damping included). A point seen from nearly one direction (far
-    //! away, or a short baseline) is weak in depth: about the square of its parallax in radians.
+    //! SparseLM: how well each eliminated block (a point, a mesh height) is fixed by its own terms with the kept
+    //! blocks held, the weakest. For blocks eliminated by the Schur complement (points), the smallest eigenvalue
+    //! of the block's undamped matrix over its largest: it doesn't depend on damping or on which way the weak
+    //! direction lies, but it is in the block's own units (for a point, all the same). A point seen from two
+    //! directions an angle a apart (far away, or a short baseline) gives about a^2 / 4; 0 for a block that
+    //! couldn't be factorised. Blocks eliminated sparsely (Eliminate::Sparse) give the pivot share above, as
+    //! factorised with damping (so it doesn't fall much below the damping, and it depends on their order).
     //! SparseLM::weakestEliminatedBlock() says which. Not counted by weaklyConstrained(): far points are common
     //! in a healthy reconstruction. NaN for solveLM(), or with no eliminated blocks.
     double weakestEliminatedPivot = std::numeric_limits<double>::quiet_NaN();

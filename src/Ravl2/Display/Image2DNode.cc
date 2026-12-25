@@ -185,31 +185,31 @@ namespace Ravl2::DebugDisplay
 
     const size_t sz = static_cast<size_t>(width) * static_cast<size_t>(height);
     std::vector<uint8_t> rgba(sz * 4);
-    const float scale = 255.0f / (mx - mn);
-
     for(size_t i = 0; i < sz; ++i) {
-      if(std::isnan(pixelData[i])) {
-        // No value (unobserved): its own colour, not black, which is a value.
-        rgba[i * 4 + 0] = nanColour[0];
-        rgba[i * 4 + 1] = nanColour[1];
-        rgba[i * 4 + 2] = nanColour[2];
-        rgba[i * 4 + 3] = 255;
-        continue;
-      }
-      float v = (pixelData[i] - mn) * scale;// infinities go to the ends of the range
-      if(std::isnan(v)) v = 0.0f;
-      if(v < 0.0f) v = 0.0f;
-      if(v > 255.0f) v = 255.0f;
-      uint8_t u8v = static_cast<uint8_t>(v + 0.5f);
-      rgba[i * 4 + 0] = u8v;// R
-      rgba[i * 4 + 1] = u8v;// G
-      rgba[i * 4 + 2] = u8v;// B
-      rgba[i * 4 + 3] = 255;// A
+      const auto rgb = displayColour(pixelData[i], mn, mx);
+      rgba[i * 4 + 0] = rgb[0];
+      rgba[i * 4 + 1] = rgb[1];
+      rgba[i * 4 + 2] = rgb[2];
+      rgba[i * 4 + 3] = 255;
     }
 
     const bgfx::Memory *mem = bgfx::copy(rgba.data(), static_cast<uint32_t>(rgba.size()));
     bgfx::updateTexture2D(thdl, 0, 0, 0, 0, texWidth, texHeight, mem);
 #endif
+  }
+
+  std::array<uint8_t, 3> Image2DNode<float>::displayColour(float value, float low, float high) noexcept
+  {
+    if(std::isnan(value)) {
+      // No value (unobserved): its own colour, not black, which is a value.
+      return {nanColour[0], nanColour[1], nanColour[2]};
+    }
+    float v = (value - low) * (255.0f / (high - low));// infinities go to the ends of the range
+    if(std::isnan(v)) v = 0.0f;
+    if(v < 0.0f) v = 0.0f;
+    if(v > 255.0f) v = 255.0f;
+    const auto grey = static_cast<uint8_t>(v + 0.5f);
+    return {grey, grey, grey};
   }
 
   std::pair<float, float> Image2DNode<float>::sample(int x, int y) const noexcept

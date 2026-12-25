@@ -426,8 +426,9 @@ namespace Ravl2
     //!         is held fixed.
     [[nodiscard]] Eigen::MatrixXd covariance(Block a, Block b) const;
 
-    //! @brief The eliminated block with the report's weakestEliminatedPivot, as last factorised: for a
-    //! reconstruction, the point whose depth is least well fixed. None if no step was tried or nothing is
+    //! @brief The eliminated block with the report's weakestEliminatedPivot, at the last step solve() tried: for a
+    //! reconstruction, the point whose depth is least well fixed; a block whose own system couldn't be
+    //! factorised counts as 0. computeCovariance() leaves it as it was. None if no step was tried or nothing is
     //! eliminated.
     [[nodiscard]] std::optional<Block> weakestEliminatedBlock() const
     {
@@ -1056,6 +1057,19 @@ namespace Ravl2
     m_covarianceValid = false;
     if(!m_layoutValid)
       layout();
+    // The figures for the weakest blocks stay those of the last solve(), which its report gave.
+    struct KeepWeakest {
+      SparseLM &lm;
+      double pivot = lm.m_weakestPivot;
+      double eliminatedPivot = lm.m_weakestEliminatedPivot;
+      uint32_t eliminated = lm.m_weakestEliminated;
+      ~KeepWeakest()
+      {
+        lm.m_weakestPivot = pivot;
+        lm.m_weakestEliminatedPivot = eliminatedPivot;
+        lm.m_weakestEliminated = eliminated;
+      }
+    } keep {*this};
     // Twice at most: the first pass of a solver that has not solved yet may find the system should be sparse.
     for(int pass = 0; pass < 2; pass++) {
       startLinearise();

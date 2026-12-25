@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <format>
 #include <memory>
@@ -164,6 +165,10 @@ namespace Ravl2::DebugDisplay
 
     //! What NaN pixels are drawn as (RGB): dark magenta, apart from any grey.
     static constexpr uint8_t nanColour[3] = {128, 0, 128};
+
+    //! The RGB a value is drawn as, shown from 'low' (black) to 'high' (white): NaN (no value) in nanColour, values
+    //! outside the range (infinities included) at its ends.
+    [[nodiscard]] static std::array<uint8_t, 3> displayColour(float value, float low, float high) noexcept;
 
     PixelQueryResult queryPixelInfo(int x, int y) const override;
     void uploadToGPU() override;

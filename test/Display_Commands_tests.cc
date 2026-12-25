@@ -299,17 +299,36 @@ namespace Ravl2::DebugDisplay
     // Nothing known: a range that can still be shown.
     SetVolume3D("empty", Array<float, 3>(range, std::numeric_limits<float>::quiet_NaN())).apply(channels);
     CHECK(channels.getOrCreateChannel("empty").volume->minValue < channels.getOrCreateChannel("empty").volume->maxValue);
-    CHECK(Image2DNode<float>::nanColour[0] != Image2DNode<float>::nanColour[1]);// not a grey
+    // What's drawn: NaN in its own colour (not a grey), infinities at the ends, values across the range.
+    using Node = Image2DNode<float>;
+    const auto nan = Node::displayColour(std::numeric_limits<float>::quiet_NaN(), 0.0f, 1.0f);
+    CHECK(nan[0] == Node::nanColour[0]);
+    CHECK(nan[1] == Node::nanColour[1]);
+    CHECK(nan[0] != nan[1]);
+    CHECK(Node::displayColour(std::numeric_limits<float>::infinity(), 0.0f, 1.0f)[0] == 255);
+    CHECK(Node::displayColour(-std::numeric_limits<float>::infinity(), 0.0f, 1.0f)[0] == 0);
+    CHECK(Node::displayColour(0.5f, 0.0f, 1.0f)[1] == 128);
   }
 
   TEST_CASE("Volumes are taken by display:// URLs")
   {
     setHeadless(true);
     setWindowClosedForTests(false);
+    ChannelRegistry earlier;
+    applyQueuedForTests(earlier);// whatever other tests left
     const IndexRange<3> range({{0, 3}, {0, 3}, {0, 3}});
     CHECK(ioSave("display://volumeTest:Axis=2:Slice=1", labelledVolume(range)));
     const VoxelFrame frame;
     CHECK(ioSave("display://voxelTest", VoxelVolume<float>(frame, range, 1.0f)));
+    ChannelRegistry channels;
+    CHECK(applyQueuedForTests(channels) == 2);
+    const auto &volume = channels.getOrCreateChannel("volumeTest").volume;
+    REQUIRE(volume.has_value());
+    CHECK(volume->axis == 2);
+    CHECK(volume->index == 1);
+    CHECK(volume->voxels[1][2][3] == 123.0f);
+    REQUIRE(channels.getOrCreateChannel("voxelTest").volume.has_value());
+    CHECK(channels.getOrCreateChannel("voxelTest").volume->axis == 0);
   }
 
   namespace
@@ -396,6 +415,86 @@ namespace Ravl2::DebugDisplay
   {
     setHeadless(true);
     setWindowClosedForTests(false);
+    ChannelRegistry earlier;
+    applyQueuedForTests(earlier);
     CHECK(ioSave("display://meshTest:Name=box:Color=#ff8000ff", createTriMeshCube(1.0f)));
+    ChannelRegistry channels;
+    CHECK(applyQueuedForTests(channels) == 1);
+    auto *vp = dynamic_cast<Viewport3DNode *>(channels.getOrCreateChannel("meshTest").sceneContent.get());
+    REQUIRE(vp != nullptr);
+    REQUIRE(vp->items().contains("box"));
+    CHECK(vp->items().at("box").colour == 0xff0080ffu);// IM_COL32: alpha, blue, green, red
+  }
+
+  TEST_CASE("An image or an overlay sent to a channel showing 3D")
+  {
+    ChannelRegistry channels;
+    SetMesh3D("scene", createTriMeshCube(1.0f)).apply(channels);
+    auto &ch = channels.getOrCreateChannel("scene");
+    // An overlay has no image to go on: the 3D view stays.
+    AddPolylineOverlay2D overlay(PolyLine<float, 2>({toPoint<float>(0, 0), toPoint<float>(1, 1)}));
+    overlay.channel = "scene";
+    overlay.apply(channels);
+    CHECK(ch.viewMode == ViewMode::View3D);
+    REQUIRE(dynamic_cast<Viewport3DNode *>(ch.sceneContent.get()) != nullptr);
+    // An image replaces the view, and the channel shows it in 2D.
+    SetBaseImage2D<float> image("scene");
+    image.width = 2;
+    image.height = 2;
+    image.data.assign(4, 1.0f);
+    image.apply(channels);
+    CHECK(ch.viewMode == ViewMode::View2D);
+    CHECK(dynamic_cast<Image2DNode<float> *>(ch.sceneContent.get()) != nullptr);
+    // And a mesh after that makes a 3D view again.
+    SetMesh3D("scene", createTriMeshCube(1.0f)).apply(channels);
+    CHECK(ch.viewMode == ViewMode::View3D);
+    CHECK(dynamic_cast<Viewport3DNode *>(ch.sceneContent.get()) != nullptr);
+  }
+
+  TEST_CASE("3D views give their bgfx view back")
+  {
+    ViewIdPool pool;
+    std::vector<uint16_t> taken;
+    while(auto id = pool.acquire())
+      taken.push_back(*id);
+    CHECK(taken.size() == size_t(ViewIdPool::end - ViewIdPool::first));
+    CHECK(taken.front() == ViewIdPool::first);
+    CHECK_FALSE(pool.acquire().has_value());
+    pool.release(taken[7]);
+    CHECK(pool.acquire() == taken[7]);
+    CHECK_FALSE(pool.acquire().has_value());
+  }
+
+  TEST_CASE("Points that aren't finite, or one point, don't break the 3D camera")
+  {
+    Viewport3DNode vp;
+    Scene3DItem item;
+    item.kind = Scene3DItem::Kind::Points;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    item.positions = {Eigen::Vector3f(nan, 0, 0), Eigen::Vector3f(1, 2, 3), Eigen::Vector3f(inf, 0, 0), Eigen::Vector3f(2, 2, 3)};
+    vp.setItem("points", item);
+    REQUIRE(vp.bounds().has_value());
+    CHECK(vp.bounds()->min(0) == 1.0f);
+    CHECK(vp.bounds()->max(0) == 2.0f);
+    CHECK(vp.camera.target.allFinite());
+    CHECK(std::isfinite(vp.camera.distance));
+
+    // One point, far from the origin and at it: a camera that can still be told from its target, and a grid.
+    for(const Eigen::Vector3f &at : {Eigen::Vector3f(100, 100, 100), Eigen::Vector3f(0, 0, 0)}) {
+      Viewport3DNode single;
+      Scene3DItem one;
+      one.kind = Scene3DItem::Kind::Points;
+      one.positions = {at};
+      single.setItem("one", one);
+      single.setDepthRange();
+      const Eigen::Vector3f eye = single.camera.target + single.camera.distance * Eigen::Vector3f::UnitZ();
+      CHECK((eye - single.camera.target).norm() > 1e-4f * std::max(1.0f, at.norm()));
+      CHECK(single.camera.nearZ < single.camera.distance);
+      CHECK(single.camera.nearZ > 0.0f);
+      CHECK(single.gridHalfCells >= 1);
+      CHECK(single.gridHalfCells <= 200);
+      CHECK(toNdc(single.camera, at).allFinite());
+    }
   }
 }

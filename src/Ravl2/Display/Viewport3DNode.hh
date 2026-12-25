@@ -27,6 +27,24 @@ namespace Ravl2::DebugDisplay
     [[nodiscard]] std::optional<Range<float, 3>> bounds() const;
   };
 
+  //! @brief The bgfx views the 3D views draw in: below ImGui's (255) so their textures are drawn before it reads
+  //! them, and given back when a view goes. GUI thread only.
+  class ViewIdPool
+  {
+  public:
+    static constexpr uint16_t first = 10;
+    static constexpr uint16_t end = 250;//!< One past the last.
+
+    //! A view no other 3D view has; none when all are taken.
+    [[nodiscard]] std::optional<uint16_t> acquire();
+    //! Give a view back.
+    void release(uint16_t id);
+
+  private:
+    uint16_t mNext = first;
+    std::vector<uint16_t> mFree;
+  };
+
   //! @brief A 3D view: named items drawn with depth under an orbit camera, into a texture shown in the channel's
   //! window. Without the 3D shaders (no shaderc at build time, or a renderer with none) only the grid is drawn.
   //! @threadsafe No. GUI thread only.
@@ -84,13 +102,19 @@ namespace Ravl2::DebugDisplay
     //! 'flipY' is set when the texture's first row is its bottom (OpenGL).
     std::optional<uint16_t> renderToTexture(int width, int height, bool &flipY);
 
+    //! Why the last renderToTexture() drew nothing, for the window to say; empty when it drew, or the view had
+    //! no size.
+    [[nodiscard]] const std::string &notDrawnReason() const { return mNotDrawn; }
+
     // ISceneNode
     void prepare(RenderContext &) override;
     void render(RenderContext &) override;
 
   private:
     std::map<std::string, Scene3DItem> mItems;
-    unsigned mItemsChanged = 0;//!< Bumped on every change, so the GPU copies are remade.
+    std::map<std::string, unsigned> mVersions;//!< Each item's version, so only changed items are uploaded again.
+    unsigned mLastVersion = 0;
+    std::string mNotDrawn;
     struct Gpu;
     std::unique_ptr<Gpu> mGpu;
   };

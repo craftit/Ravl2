@@ -1205,11 +1205,16 @@ TEST_CASE("SparseLM reports the eliminated block least fixed by its own terms")
     B.row(1) = d.cross(u).transpose();
     return B;
   };
-  const Vector<double, 3> d1(1.0, 1.0, 1.0);
-  for(const Eliminate kind : {Eliminate::Schur, Eliminate::Sparse}) {
+  // Points seen across the axes, and along them (a camera moving forward sees far points along z): the figure for
+  // points doesn't depend on which. Sparsely eliminated blocks give a pivot share, which does, so only across.
+  for(const Eliminate kind : {Eliminate::Schur, Eliminate::Sparse})
+  for(const Vector<double, 3> &d1 : {Vector<double, 3>(1.0, 1.0, 1.0), Vector<double, 3>(0.0, 0.0, 1.0), Vector<double, 3>(1.0, 0.0, 0.0)}) {
+    if(kind == Eliminate::Sparse && d1.minCoeff() == 0.0)
+      continue;
+    const Vector<double, 3> sideways = d1.cross(Vector<double, 3>(0.3, -0.7, 0.2)).normalized();
     for(const double angle : {std::numbers::pi / 2, 0.01, -1.0}) {
-      CAPTURE(int(kind), angle);
-      const Vector<double, 3> d2 = Eigen::AngleAxisd(angle, Vector<double, 3>(1.0, -1.0, 0.0).normalized()) * d1;
+      CAPTURE(int(kind), d1.transpose(), angle);
+      const Vector<double, 3> d2 = Eigen::AngleAxisd(angle, sideways) * d1;
       Vector<double, 3> origin = Vector<double, 3>::Zero();
       std::vector<Vector<double, 3>> points(6, Vector<double, 3>::Zero());
       SparseLM solver;
@@ -1218,12 +1223,12 @@ TEST_CASE("SparseLM reports the eliminated block least fixed by its own terms")
       for(auto &p : points)
         ids.push_back(solver.addBlock(p, kind));
       const Matrix<double, 3, 3> I = Matrix<double, 3, 3>::Identity();
-      const SolveReport report = solver.solve(LMOptions(), [&](auto &acc) {
+      auto terms = [&](auto &acc) {
         acc.add(0, Vector<double, 3>(origin - Vector<double, 3>(1.0, 2.0, 3.0)), 1.0, acc.block(originId, I));
         for(size_t i = 0; i < points.size(); i++) {
           const Vector<double, 3> r = points[i] - origin - Vector<double, 3>(double(i), 1.0, -double(i));
           const bool weak = i == 3;
-          std::vector<Vector<double, 3>> rays {d1, weak ? d2 : Vector<double, 3>(1.0, -1.0, 0.0)};
+          std::vector<Vector<double, 3>> rays {d1, weak ? d2 : Vector<double, 3>(d1.cross(sideways))};
           if(weak && angle < 0)
             rays.pop_back();
           for(const auto &ray : rays) {
@@ -1231,7 +1236,8 @@ TEST_CASE("SparseLM reports the eliminated block least fixed by its own terms")
             acc.add(0, Vector<double, 2>(B * r), 0.1, acc.block(ids[i], B), acc.block(originId, Matrix<double, 2, 3>(-B)));
           }
         }
-      });
+      };
+      const SolveReport report = solver.solve(LMOptions(), terms);
       INFO(toString(report) << " weakest eliminated pivot " << report.weakestEliminatedPivot);
       REQUIRE(report.usable());
       // The kept origin is healthy whatever the points do.
@@ -1242,12 +1248,21 @@ TEST_CASE("SparseLM reports the eliminated block least fixed by its own terms")
       } else {
         // About the square of the angle between the rays, or held up by the damping for one ray.
         CHECK(report.weakestEliminatedPivot < 1e-3);
-        if(angle > 0) {
+        if(angle > 0 && kind == Eliminate::Schur) {
+          // A quarter of the square of the angle, for any direction.
+          CHECK(report.weakestEliminatedPivot > angle * angle / 4 * 0.8);
+          CHECK(report.weakestEliminatedPivot < angle * angle / 4 * 1.25);
+        } else if(angle > 0) {
           CHECK(report.weakestEliminatedPivot > angle * angle / 3);
           CHECK(report.weakestEliminatedPivot < angle * angle * 3);
         }
         CHECK(solver.weakestEliminatedBlock()->index == ids[3].index);
       }
+      // The covariance's own (undamped) pass doesn't change which block the solve named.
+      const auto named = solver.weakestEliminatedBlock()->index;
+      (void)solver.computeCovariance(terms);
+      REQUIRE(solver.weakestEliminatedBlock().has_value());
+      CHECK(solver.weakestEliminatedBlock()->index == named);
     }
   }
 }

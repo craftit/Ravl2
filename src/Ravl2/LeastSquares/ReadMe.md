@@ -254,14 +254,18 @@ unknowns: no diagonal entry goes small, and only the pivot shows it. Other healt
 in pixels has a pivot of 1e-5, a fundamental matrix 1e-6, calibration 1e-3. No nearly open case (a second
 face seen at a grazing angle) has been measured. For the
 true smallest eigenvalue and the direction itself, set `reportConditioning`. With `SparseLM` the figures are of
-the kept blocks: the pivot is of the system as last factorised with its damping, so it does not fall much below `damping()`, and
-is not found when that system is factorised sparsely; eliminated blocks are not looked at.
+the kept blocks: the pivot is of the system as last factorised with its damping, so it does not fall much below `damping()`.
 
 `SparseLM` gives `weakestPivot` for the kept system whether it is factorised densely or sparsely (not with
-CHOLMOD), and `weakestEliminatedPivot` for the eliminated blocks, each fixed by its own terms with the kept blocks
-held; `weakestEliminatedBlock()` says which. For a point it is about the square of its parallax in radians:
-1.1e-4 for a point seen by two rays 0.01 rad apart, 0.89 for rays at right angles. Far points are normal in a
-reconstruction, so it does not count in `weaklyConstrained()`: use it to find the points to drop or to watch.
+CHOLMOD; the two use different orders, so the figure can change either side of the dense limit), and
+`weakestEliminatedPivot` for the eliminated blocks, each fixed by its own terms with the kept blocks held;
+`weakestEliminatedBlock()` says which. For points (blocks eliminated by the Schur complement) it is the smallest
+eigenvalue of the point's undamped 3x3 over the largest, which doesn't depend on the damping or on which way the
+point is seen: about a quarter of the square of its parallax in radians, 2.5e-5 for a point seen by two rays
+0.01 rad apart whichever way they point, 0.5 for rays at right angles. (A pivot share, as for the kept system,
+read 1e-4 for such a point seen across the axes but 0.5 for one seen along an axis.) Blocks eliminated sparsely
+give their pivot share. Far points are normal in a reconstruction, so it does not count in
+`weaklyConstrained()`: use it to find the points to drop or to watch.
 
 The damping follows the ratio of the actual to the predicted fall in cost (Nielsen's rule). A singular system
 is reported, not thrown.

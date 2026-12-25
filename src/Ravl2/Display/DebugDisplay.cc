@@ -1181,6 +1181,19 @@ namespace Ravl2::DebugDisplay
     g_windowClosed.store(closed, std::memory_order_release);
   }
 
+  size_t applyQueuedForTests(ChannelRegistry &channels)
+  {
+    size_t applied = 0;
+    std::shared_ptr<IRenderCommand> cmd;
+    while(g_queue.tryPop(cmd)) {
+      if(cmd)
+        cmd->apply(channels);
+      cmd.reset();
+      applied++;
+    }
+    return applied;
+  }
+
   std::expected<void, std::string> enqueue(std::shared_ptr<IRenderCommand> command)
   {
     if(!g_started.load(std::memory_order_acquire)) {

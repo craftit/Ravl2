@@ -28,6 +28,7 @@
 #include "Ravl2/Display/Image2DNodeBase.hh"
 #include "Ravl2/Display/CompositeNode.hh"
 #include "Ravl2/Display/Viewport3DNode.hh"
+#include "Ravl2/Display/SetMesh3D.hh"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -319,15 +320,8 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
 
       // --- Phase 6a: 3D Viewport scaffolding with OrbitCamera input mapping ---
       if(enable3D) {
-        if(!ch.sceneContent) {
-          ch.sceneContent = std::make_unique<Viewport3DNode>();
-        }
-        auto *vp3d = dynamic_cast<Viewport3DNode *>(ch.sceneContent.get());
-        if(!vp3d) {
-          // Scene content exists but isn't a Viewport3DNode, replace it
-          ch.sceneContent = std::make_unique<Viewport3DNode>();
-          vp3d = static_cast<Viewport3DNode *>(ch.sceneContent.get());
-        }
+        // The channel's 3D view, made (replacing 2D content and any volume) if it hasn't one.
+        Viewport3DNode *vp3d = &viewport3D(ch);
 
         // Full-window 3D viewport child (fills content region)
         ImGui::BeginChild("##3d_view", ImVec2(0, 0), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -349,7 +343,8 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
           const int texH = static_cast<int>(childSize.y * io.DisplayFramebufferScale.y);
           if(auto tex = vp3d->renderToTexture(texW, texH, flipY)) {
             ImGui::SetCursorScreenPos(childPos);
-            ImGui::Image(bgfx::TextureHandle {*tex}, childSize, ImVec2(0.0f, flipY ? 1.0f : 0.0f), ImVec2(1.0f, flipY ? 0.0f : 1.0f));
+            // Opaque: what the view wrote to alpha (a translucent mesh colour) isn't a hole in the window.
+            ImGui::Image(bgfx::TextureHandle {*tex}, IMGUI_FLAGS_NONE, 0, childSize, ImVec2(0.0f, flipY ? 1.0f : 0.0f), ImVec2(1.0f, flipY ? 0.0f : 1.0f));
             imageHovered = ImGui::IsItemHovered();
             drawn = true;
           }
@@ -361,8 +356,10 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
           if(dl) {
             Render3D::drawGridImGui(vp3d->camera, vp3d->rect, dl, vp3d->gridCellSize, vp3d->gridHalfCells);
           }
-          ImGui::SetCursorScreenPos(ImVec2(childPos.x + 8.0f, childPos.y + 60.0f));
-          ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.0f, 1.0f), "No 3D shaders for this renderer: grid only");
+          if(!vp3d->notDrawnReason().empty()) {
+            ImGui::SetCursorScreenPos(ImVec2(childPos.x + 8.0f, childPos.y + 60.0f));
+            ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.0f, 1.0f), "%s", vp3d->notDrawnReason().c_str());
+          }
           imageHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem | ImGuiHoveredFlags_NoPopupHierarchy);
         }
 

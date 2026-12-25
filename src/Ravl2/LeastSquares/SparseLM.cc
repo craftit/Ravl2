@@ -306,18 +306,28 @@ namespace Ravl2
       Matrix3T H = m_elimH[e];
       for(int k = 0; k < de; k++)
         H(k, k) += dampingOf(m_elimDiag[e][k]);
-      const Eigen::LLT<Matrix3T> llt(H);
-      if(llt.info() != Eigen::Success)
-        return false;
       {
-        double share = 1.0;
-        for(int k = 0; k < de; k++) {
-          // An unknown no term depends on counts as 0 (the damping alone would make it look whole).
-          const double entry = m_elimDiag[e][k] > 0 ? m_elimDiag[e][k] + dampingOf(m_elimDiag[e][k]) : 0.0;
-          const double root = llt.matrixLLT()(k, k);
-          share = std::min(share, entry > 0 ? root * root / entry : 0.0);
+        // How well the block's own terms fix it: the smallest eigenvalue of its undamped matrix over the largest.
+        // Unlike a pivot share it doesn't depend on which way the weak direction lies (a far point seen along
+        // an axis is as weak as one seen across them), nor on the damping. Zero for a block nothing fixes.
+        const auto own = m_elimH[e].topLeftCorner(de, de);
+        double ratio = 0.0;
+        if(de == 3) {
+          Eigen::SelfAdjointEigenSolver<Matrix3T> eig;
+          eig.computeDirect(m_elimH[e], Eigen::EigenvaluesOnly);
+          const auto values = eig.eigenvalues();
+          ratio = values[2] > 0 ? std::max(values[0], 0.0) / values[2] : 0.0;
+        } else {
+          const Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(own, Eigen::EigenvaluesOnly);
+          const auto &values = eig.eigenvalues();
+          ratio = values[de - 1] > 0 ? std::max(values[0], 0.0) / values[de - 1] : 0.0;
         }
-        noteEliminatedPivot(share, m_elimBlocks[e]);
+        noteEliminatedPivot(ratio, m_elimBlocks[e]);
+      }
+      const Eigen::LLT<Matrix3T> llt(H);
+      if(llt.info() != Eigen::Success) {
+        noteEliminatedPivot(0.0, m_elimBlocks[e]);// the block that couldn't be solved is the one to name
+        return false;
       }
       const Matrix3T inv = llt.solve(Matrix3T::Identity());
       if(!inv.allFinite())
@@ -462,7 +472,8 @@ namespace Ravl2
         // Each pivot over the diagonal entry it came from (as damped).
         double weakest = 1.0;
         for(Eigen::Index k = 0; k < n; k++) {
-          const double entry = m_diag[k] + dampingOf(m_diag[k]);
+          // An unknown no term depends on counts as 0, as when factorised sparsely.
+          const double entry = m_diag[k] > 0 ? m_diag[k] + dampingOf(m_diag[k]) : 0.0;
           const double root = S(k, k);
           weakest = std::min(weakest, entry > 0 ? root * root / entry : 0.0);
         }
