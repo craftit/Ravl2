@@ -78,7 +78,10 @@ Left in the library, none blocking, roughly by use:
   turning a closed mesh into voxels (`VoxeliseMesh.hh`), ported from `3D/Voxels` (2026-12-24).
 - Smoothing that skips NaN voxels: done (2026-12-25).
 - Threads for fusion and view counts (`DepthFusionOptions::mThreads`, `doVolume --threads`): done (2026-12-25).
-- Left: voxel sets and octrees (sparse storage; `3D/Voxels`); a 3D view of volumes in Display. RAVL's voxel skeleton and surface code is not planned.
+- Volumes in Display, a slice at a time (`display://`, `SetVolume3D.hh`, `examples/exVolumeView`): done (2026-12-25).
+  Next: a mesh renderer in Display's 3D view (Phase 6 of `src/Ravl2/Display/IMPLEMENTATION_CHECKLIST.md`), to
+  show marching cubes surfaces.
+- Left: voxel sets and octrees (sparse storage; `3D/Voxels`). RAVL's voxel skeleton and surface code is not planned.
 
 ## 4. Later, as needed
 

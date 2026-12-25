@@ -14,6 +14,7 @@
 
 #include "Ravl2/Display/Normalization.hh"
 #include "Ravl2/Display/SetNormalization2D.hh"
+#include "Ravl2/Display/SetVolume3D.hh"
 #include "Ravl2/Display/Image2DNode.hh"
 
 namespace Ravl2::DebugDisplay::Ui
@@ -90,6 +91,42 @@ namespace Ravl2::DebugDisplay::Ui
         invalidated.store(true, std::memory_order_release);
       }
       // Fit-To-Window moved to per-channel window toolbar for correct content-based sizing.
+
+      if(ch.volume && !ch.volume->voxels.range().empty()) {
+        // Which slice of the volume is shown: across an axis, and where along it.
+        ImGui::SeparatorText("Volume");
+        const IndexRange<3> &range = ch.volume->voxels.range();
+        int axis = int(ch.volume->axis);
+        int index = ch.volume->index;
+        const char *axisNames[] = {"Across i (axis 0)", "Across j (axis 1)", "Across k (axis 2)"};
+        bool changed = false;
+        if(ImGui::Combo("Axis", &axis, axisNames, 3)) {
+          index = (range[unsigned(axis)].min() + range[unsigned(axis)].max()) / 2;
+          changed = true;
+        }
+        // Narrower than the other controls, to leave room for the step buttons beside it.
+        const ImGuiStyle &style = ImGui::GetStyle();
+        ImGui::SetNextItemWidth(std::max(40.0f, ImGui::CalcItemWidth() - 2 * (ImGui::GetFrameHeight() + style.ItemInnerSpacing.x)));
+        if(ImGui::SliderInt("##slice", &index, range[unsigned(axis)].min(), range[unsigned(axis)].max()))
+          changed = true;
+        ImGui::SameLine(0, style.ItemInnerSpacing.x);
+        if(ImGui::ArrowButton("##slicedown", ImGuiDir_Left)) {
+          index--;
+          changed = true;
+        }
+        ImGui::SameLine(0, style.ItemInnerSpacing.x);
+        if(ImGui::ArrowButton("##sliceup", ImGuiDir_Right)) {
+          index++;
+          changed = true;
+        }
+        ImGui::SameLine(0, style.ItemInnerSpacing.x);
+        ImGui::TextUnformatted("Slice");
+        ImGui::Text("Values %.4g to %.4g; NaN in magenta", double(ch.volume->minValue), double(ch.volume->maxValue));
+        if(changed) {
+          enqueueCmd(std::make_shared<SetVolumeSlice>(selName, unsigned(axis), index));
+          invalidated.store(true, std::memory_order_release);
+        }
+      }
 
       ImGui::SeparatorText("Normalization");
       NormalizationSettings ns = ch.norm;// edit copy to avoid partial writes

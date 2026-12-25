@@ -2,6 +2,8 @@
 // Display: display:// URL control parsing, and commands applied to a channel registry (headless).
 //
 
+#include <cmath>
+#include <limits>
 #include <catch2/catch_test_macros.hpp>
 
 #include "Ravl2/Array.hh"
@@ -14,6 +16,9 @@
 #include "Ravl2/Display/Polyline2DNode.hh"
 #include "Ravl2/Display/SetBaseImage2D.hh"
 #include "Ravl2/Display/SetNormalization2D.hh"
+#include "Ravl2/Display/SetVolume3D.hh"
+#include "Ravl2/3D/VoxelGrid.hh"
+#include "Ravl2/IO/Save.hh"
 #include "Ravl2/Display/UrlControls.hh"
 
 namespace Ravl2::DebugDisplay
@@ -183,5 +188,123 @@ namespace Ravl2::DebugDisplay
     REQUIRE(plot.series.at("s").y.size() == 25);
     CHECK(plot.series.at("s").x.back() == 29.0f);
     CHECK(plot.series.at("s").x.front() == 5.0f);
+  }
+
+  namespace
+  {
+    //! The float image a channel shows, under any overlays.
+    Image2DNode<float> *floatImage(ChannelRegistry &channels, const std::string &name)
+    {
+      return dynamic_cast<Image2DNode<float> *>(baseContentSlot(channels.getOrCreateChannel(name).sceneContent).get());
+    }
+
+    //! A volume whose value says where it is: 100 i + 10 j + k. Ranges not starting at 0.
+    Array<float, 3> labelledVolume(const IndexRange<3> &range)
+    {
+      Array<float, 3> v(range);
+      for(int i : range[0])
+        for(int j : range[1])
+          for(int k : range[2])
+            v[i][j][k] = float(100 * i + 10 * j + k);
+      return v;
+    }
+  }// namespace
+
+  TEST_CASE("A volume is shown a slice at a time, in its own coordinates")
+  {
+    ChannelRegistry channels;
+    const IndexRange<3> range({{-1, 1}, {2, 5}, {0, 4}});
+    SetVolume3D("vol", labelledVolume(range)).apply(channels);
+    auto *node = floatImage(channels, "vol");
+    REQUIRE(node != nullptr);
+    // The middle slice across axis 0 (i = 0): rows are j, columns k.
+    CHECK(node->height == 4);
+    CHECK(node->width == 5);
+    CHECK(node->originRow == 2);
+    CHECK(node->originCol == 0);
+    CHECK(node->samplePixel(1, 2) == float(100 * 0 + 10 * 4 + 1));
+    CHECK(node->queryPixelInfo(1, 2).coordinateText == "voxel: (0, 4, 1)");
+    // Every slice is shown with the whole volume's range.
+    CHECK(node->getNormalization().policy == NormalizationPolicy::Fixed);
+    CHECK(node->getNormalization().minVal == -100.0f + 20.0f);
+    CHECK(node->getNormalization().maxVal == 100.0f + 50.0f + 4.0f);
+
+    // Across axis 2 at k = 3: rows i, columns j.
+    SetVolumeSlice("vol", 2, 3).apply(channels);
+    node = floatImage(channels, "vol");
+    CHECK(node->height == 3);
+    CHECK(node->width == 4);
+    CHECK(node->originRow == -1);
+    CHECK(node->originCol == 2);
+    CHECK(node->samplePixel(3, 0) == float(100 * -1 + 10 * 5 + 3));
+    CHECK(node->queryPixelInfo(3, 0).coordinateText == "voxel: (-1, 5, 3)");
+    // Across axis 1, out of range: clamped to the last slice.
+    SetVolumeSlice("vol", 1, 99).apply(channels);
+    CHECK(channels.getOrCreateChannel("vol").volume->index == 5);
+    node = floatImage(channels, "vol");
+    CHECK(node->height == 3);// rows i, columns k
+    CHECK(node->width == 5);
+    CHECK(node->samplePixel(3, 2) == float(100 * 1 + 10 * 5 + 3));
+    CHECK(node->queryPixelInfo(3, 2).coordinateText == "voxel: (1, 5, 3)");
+    SetVolumeSlice("vol", 1, -99).apply(channels);
+    CHECK(channels.getOrCreateChannel("vol").volume->index == 2);
+    SetVolumeSlice("vol", 1, 5).apply(channels);
+
+    // A new volume of the same size (one being built) keeps the slice; another size starts again.
+    SetVolume3D("vol", labelledVolume(range)).apply(channels);
+    CHECK(channels.getOrCreateChannel("vol").volume->axis == 1);
+    CHECK(channels.getOrCreateChannel("vol").volume->index == 5);
+    SetVolume3D("vol", labelledVolume(IndexRange<3>({{0, 3}, {0, 3}, {0, 3}}))).apply(channels);
+    CHECK(channels.getOrCreateChannel("vol").volume->axis == 0);
+    CHECK(channels.getOrCreateChannel("vol").volume->index == 1);
+
+    // The channel's own normalization wins over the volume's range, and Auto goes back to it.
+    NormalizationSettings fixed {};
+    fixed.policy = NormalizationPolicy::Fixed;
+    fixed.minVal = -1;
+    fixed.maxVal = 2;
+    SetNormalization2D("vol", fixed).apply(channels);
+    CHECK(floatImage(channels, "vol")->getNormalization().maxVal == 2.0f);
+    SetNormalization2D("vol", NormalizationSettings {}).apply(channels);
+    CHECK(floatImage(channels, "vol")->getNormalization().policy == NormalizationPolicy::Fixed);
+    CHECK(floatImage(channels, "vol")->getNormalization().maxVal == 333.0f);
+
+    // A plain image replaces the volume, and reads as rows and columns again.
+    SetBaseImage2D<float> image("vol");
+    image.width = 2;
+    image.height = 2;
+    image.data.assign(4, 1.0f);
+    image.apply(channels);
+    CHECK_FALSE(channels.getOrCreateChannel("vol").volume.has_value());
+    CHECK(floatImage(channels, "vol")->queryPixelInfo(0, 0).coordinateText == "row: 0, col: 0");
+  }
+
+  TEST_CASE("A volume's range leaves out NaN, which is shown as its own colour")
+  {
+    ChannelRegistry channels;
+    const IndexRange<3> range({{0, 2}, {0, 2}, {0, 2}});
+    Array<float, 3> v(range, std::numeric_limits<float>::quiet_NaN());
+    v[1][1][1] = 2.0f;
+    v[0][1][1] = -3.0f;
+    v[2][2][2] = std::numeric_limits<float>::infinity();// not part of the range either
+    SetVolume3D("vol", v).apply(channels);
+    const auto &state = *channels.getOrCreateChannel("vol").volume;
+    CHECK(state.minValue == -3.0f);
+    CHECK(state.maxValue == 2.0f);
+    CHECK(std::isnan(floatImage(channels, "vol")->samplePixel(0, 0)));
+    // Nothing known: a range that can still be shown.
+    SetVolume3D("empty", Array<float, 3>(range, std::numeric_limits<float>::quiet_NaN())).apply(channels);
+    CHECK(channels.getOrCreateChannel("empty").volume->minValue < channels.getOrCreateChannel("empty").volume->maxValue);
+    CHECK(Image2DNode<float>::nanColour[0] != Image2DNode<float>::nanColour[1]);// not a grey
+  }
+
+  TEST_CASE("Volumes are taken by display:// URLs")
+  {
+    setHeadless(true);
+    setWindowClosedForTests(false);
+    const IndexRange<3> range({{0, 3}, {0, 3}, {0, 3}});
+    CHECK(ioSave("display://volumeTest:Axis=2:Slice=1", labelledVolume(range)));
+    const VoxelFrame frame;
+    CHECK(ioSave("display://voxelTest", VoxelVolume<float>(frame, range, 1.0f)));
   }
 }

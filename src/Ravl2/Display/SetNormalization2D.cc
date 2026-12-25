@@ -11,6 +11,10 @@ namespace Ravl2::DebugDisplay
   {
     auto &ch = channels.getOrCreateChannel(channel);
     ch.norm = settings;
+    if(ch.volume) {
+      showVolumeSlice(ch);// Auto there is the whole volume's range, so slices compare
+      return;
+    }
     // Keep node's local settings in sync for sampling paths that consult the node.
     // Only float images use normalization. The image may sit under overlays in a CompositeNode.
     if(auto *node = dynamic_cast<Image2DNode<float> *>(baseContentSlot(ch.sceneContent).get())) {

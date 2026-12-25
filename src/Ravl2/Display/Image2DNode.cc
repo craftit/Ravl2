@@ -188,8 +188,16 @@ namespace Ravl2::DebugDisplay
     const float scale = 255.0f / (mx - mn);
 
     for(size_t i = 0; i < sz; ++i) {
-      float v = (pixelData[i] - mn) * scale;
-      if(!std::isfinite(v)) v = 0.0f;
+      if(std::isnan(pixelData[i])) {
+        // No value (unobserved): its own colour, not black, which is a value.
+        rgba[i * 4 + 0] = nanColour[0];
+        rgba[i * 4 + 1] = nanColour[1];
+        rgba[i * 4 + 2] = nanColour[2];
+        rgba[i * 4 + 3] = 255;
+        continue;
+      }
+      float v = (pixelData[i] - mn) * scale;// infinities go to the ends of the range
+      if(std::isnan(v)) v = 0.0f;
       if(v < 0.0f) v = 0.0f;
       if(v > 255.0f) v = 255.0f;
       uint8_t u8v = static_cast<uint8_t>(v + 0.5f);

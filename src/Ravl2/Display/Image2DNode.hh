@@ -162,6 +162,9 @@ namespace Ravl2::DebugDisplay
 
     const NormalizationSettings &getNormalization() const { return norm; }
 
+    //! What NaN pixels are drawn as (RGB): dark magenta, apart from any grey.
+    static constexpr uint8_t nanColour[3] = {128, 0, 128};
+
     PixelQueryResult queryPixelInfo(int x, int y) const override;
     void uploadToGPU() override;
 

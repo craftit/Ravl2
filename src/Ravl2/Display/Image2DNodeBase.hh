@@ -1,12 +1,20 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include "Ravl2/Display/ISceneNode.hh"
 #include "Ravl2/Display/RenderContext.hh"
 
 namespace Ravl2::DebugDisplay
 {
+  //! Which slice of a volume an image is: across 'axis' at 'index'; its rows and columns are the other two axes
+  //! in order.
+  struct SliceOfVolume {
+    unsigned axis = 0;
+    int index = 0;
+  };
+
 
   //! Abstract base class for 2D image nodes with common GPU texture management.
   //! Derived classes implement type-specific data storage and GPU upload.
@@ -20,6 +28,8 @@ namespace Ravl2::DebugDisplay
     //! from the first pixel (0 to width - 1, 0 to height - 1); what's shown and overlays use the image's own.
     int originRow = 0;
     int originCol = 0;
+    //! Set when the image is a slice of a volume: pixel queries then give the voxel's (i, j, k).
+    std::optional<SliceOfVolume> slice;
 
     // GPU texture resources (bgfx). Always declared, even without RAVL2_WITH_BGFX,
     // because that define is PRIVATE to Ravl2Display: a conditional layout would make

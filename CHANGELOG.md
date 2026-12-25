@@ -584,6 +584,12 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Display shows volumes a slice at a time: `ioSave("display://name:Axis=2:Slice=10", volume)` with an
+  `Array<float, 3>` or `VoxelVolume<float>` (copied when sent). The Controls panel picks the axis and slice; the
+  rows and columns are the other two axes in order, in the volume's own indices, and hovering gives the voxel's
+  (i, j, k) and value. Every slice is shown with the whole volume's finite range unless the channel's normalization
+  is set, so slices compare. NaN (unobserved) pixels are drawn magenta in every float image, not black. A volume of
+  the same size sent again keeps the slice. `examples/exVolumeView` shows a volume file or a test sphere.
 - `Ravl2/Threads.hh`: `setDefaultThreads()`, a process-wide thread count for Ravl2's loops whose count is 0 (depth
   fusion and view counts; 1 keeps them on the calling thread), for applications that budget threads at
   start-up. `availableCpus()` counts the CPUs the calling thread may use (its affinity on Linux), which is now the

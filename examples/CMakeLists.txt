@@ -63,6 +63,10 @@ if(TARGET Ravl2Display)
     # Create the exWebcamCapture example
     add_executable(exWebcamCapture exWebcamCapture.cc)
     target_link_libraries(exWebcamCapture PRIVATE Ravl2Video Ravl2Display CLI11::CLI11 )
+
+    # Show a volume a slice at a time
+    add_executable(exVolumeView exVolumeView.cc)
+    target_link_libraries(exVolumeView PRIVATE Ravl2x3D Ravl2Display CLI11::CLI11)
 endif()
 
 # List and set a camera's controls (V4L2) without streaming from it

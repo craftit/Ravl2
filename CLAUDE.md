@@ -55,7 +55,8 @@ The library is organized into modules under `src/Ravl2/`:
   signed distance volumes: depth fusion, distance transforms, marching cubes (`DepthFusion.hh`, `VoxelGrid.hh`,
   `MarchingCubes.hh`; the `doVolume` tool), rays through voxels (`VoxelRayIter.hh`), meshes into voxels
   (`VoxeliseMesh.hh`), triangulating points from views (`Triangulate.hh`), drawing meshes into a view (depth, face, barycentrics; `Rasterise.hh`)
-- **Display**: Debug visualization system with multiple backends (SDL2+bgfx+ImGui)
+- **Display**: Debug visualization system with multiple backends (SDL2+bgfx+ImGui); volumes shown a slice at a
+  time (`SetVolume3D.hh`)
   - `Backends/`: Rendering backend implementations
   - `Commands/`: Display command handling
   - `Ui/`: User interface components

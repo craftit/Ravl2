@@ -40,6 +40,7 @@ add_library(Ravl2Display
     # Render commands
     SetBaseImage2D.hh
     SetNormalization2D.hh SetNormalization2D.cc
+    SetVolume3D.hh SetVolume3D.cc
     AddPolylineOverlay2D.cc AddPolylineOverlay2D.hh
     SetPointCloud3D.cc SetPointCloud3D.hh
     AddSeriesData.hh
@@ -76,7 +77,7 @@ include(SetupImGuizmo)
 
 target_link_libraries(Ravl2Display
   PRIVATE RAVL2_options RAVL2_warnings
-  PUBLIC spdlog::spdlog SDL2::SDL2 Ravl2Core Ravl2Geometry Ravl2ImageIO
+  PUBLIC spdlog::spdlog SDL2::SDL2 Ravl2Core Ravl2Geometry Ravl2ImageIO Ravl2x3D
 )
 
 # On macOS, link required frameworks for Metal and Cocoa

@@ -52,6 +52,9 @@ namespace Ravl2::DebugDisplay
       }
 
       if(!data.empty()) {
+        // A plain image replaces a volume's slices.
+        ch.volume.reset();
+        node->slice.reset();
         // Hand the pixels over rather than copy them: a command is applied once.
         node->setData(std::move(data), width, height);
         node->originRow = origin[0];

@@ -39,6 +39,10 @@ Use the preconfigured Ninja build directory at the project root: `cmake-build-de
 - ImGui docking: `Dockspace`, `ChannelWindows`, `ControlsPanel`, `StatusBar`, `Plots`
 - `InputController2D` per-channel state for pan/zoom
 
+### Volumes as slices
+- `SetVolume3D` / `SetVolumeSlice`: an `Array<float, 3>` or `VoxelVolume<float>` shown a slice at a time as the
+  channel's base image, with axis and slice controls in the Controls panel (`examples/exVolumeView`)
+
 ### 3D Scaffolding (Phase 6a -- experimental, no rendering)
 - `Viewport3DNode`: viewport rect and camera state management
 - `OrbitCamera`: orbit/pan/dolly with view/projection matrix math

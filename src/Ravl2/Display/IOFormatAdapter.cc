@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstring>
 #include <type_traits>
 #include <memory>
@@ -22,6 +23,8 @@
 #include "Ravl2/Geometry/PointSet.hh"
 #include "Ravl2/Types.hh"
 #include "Ravl2/Display/SetPointCloud3D.hh"
+#include "Ravl2/Display/SetVolume3D.hh"
+#include "Ravl2/3D/VoxelGrid.hh"
 #include "Ravl2/Display/AddSeriesData.hh"
 #include "Ravl2/Display/ClearPlot.hh"
 #include "Ravl2/Pixel/Pixel.hh"
@@ -211,9 +214,22 @@ namespace Ravl2::DebugDisplay
       return cmd;
     }
 
+    // Converters: a volume -> SetVolume3D (copied, so the caller may go on changing its own).
+    std::shared_ptr<IRenderCommand> makeCmdFromF32Volume(const Array<float, 3> &volume)
+    {
+      return std::make_shared<SetVolume3D>(std::string {}, clone(volume));
+    }
+
+    std::shared_ptr<IRenderCommand> makeCmdFromVoxelVolume(const VoxelVolume<float> &volume)
+    {
+      return std::make_shared<SetVolume3D>(std::string {}, clone(volume.voxels()));
+    }
+
     // Register type conversions when this TU is loaded.
     [[maybe_unused]] bool g_registerConverters = []() {
       SPDLOG_DEBUG("Registering TypeConverter: Array<u8,2>/Array<f32,2>/Array<RGB8,2>/Array<i16,2>/Array<i32,2>/PolyLine2f/PointSet3f/Array<f32,1>/vector<float>/map<string,float>/map<string,vector<float>> -> shared_ptr<IRenderCommand>");
+      [[maybe_unused]] bool okVolume = registerConversion(makeCmdFromF32Volume, 1.0f);
+      [[maybe_unused]] bool okVoxels = registerConversion(makeCmdFromVoxelVolume, 1.0f);
       [[maybe_unused]] bool ok1 = registerConversion(makeCmdFromU8Array, 1.0f);
       [[maybe_unused]] bool ok2 = registerConversion(makeCmdFromF32Array, 0.95f);
       [[maybe_unused]] bool ok3 = registerConversion(makeCmdFromRGB8Array, 1.0f);
@@ -385,6 +401,18 @@ namespace Ravl2::DebugDisplay
                 else {
                   SPDLOG_WARN("DebugDisplay: invalid :Color spec '{}', keeping default", *colv);
                 }
+              }
+              DebugDisplay::enqueue(cmd);
+            } else if(auto *volume = dynamic_cast<SetVolume3D *>(cmd.get())) {
+              // A volume, shown a slice at a time. :Axis=0|1|2 and :Slice=n choose the slice.
+              volume->channel = parsed2->channel;
+              try {
+                if(auto av = getControlValue(parsed2->controls, ":Axis="))
+                  volume->axis = unsigned(std::clamp(std::stoi(*av), 0, 2));
+                if(auto sv = getControlValue(parsed2->controls, ":Slice="))
+                  volume->index = std::stoi(*sv);
+              } catch(...) {
+                SPDLOG_WARN("DebugDisplay: invalid :Axis or :Slice in '{}', ignored", url);
               }
               DebugDisplay::enqueue(cmd);
             } else if(auto *pc3d = dynamic_cast<SetPointCloud3D *>(cmd.get())) {

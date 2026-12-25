@@ -11,6 +11,16 @@ namespace Ravl2::DebugDisplay
 
   std::string Image2DNodeBase::coordinateText(int x, int y) const
   {
+    if(slice) {
+      // The voxel: the slice's own index on its axis, the rows and columns on the other two in order.
+      int ijk[3] = {0, 0, 0};
+      const unsigned rowAxis = slice->axis == 0 ? 1 : 0;
+      const unsigned colAxis = slice->axis == 2 ? 1 : 2;
+      ijk[slice->axis] = slice->index;
+      ijk[rowAxis] = originRow + y;
+      ijk[colAxis] = originCol + x;
+      return std::format("voxel: ({}, {}, {})", ijk[0], ijk[1], ijk[2]);
+    }
     return std::format("row: {}, col: {}", originRow + y, originCol + x);
   }
 

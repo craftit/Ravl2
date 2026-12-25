@@ -9,6 +9,7 @@
 
 #include <SDL2/SDL.h>
 
+#include "Ravl2/Display/SetVolume3D.hh"
 #include "Ravl2/Display/ISceneNode.hh"
 #include "Ravl2/Geometry/ScaleTranslate.hh"
 #include "Ravl2/Display/Normalization.hh"
@@ -97,6 +98,9 @@ namespace Ravl2::DebugDisplay
 
     // Plot state for time series data (optional, created when plot data is added)
     std::optional<PlotState> plotState;
+
+    //! A volume shown a slice at a time (SetVolume3D), whose current slice is the base image.
+    std::optional<VolumeSlices> volume;
 
     // Single scene content node - either 2D or 3D based on viewMode
     // For 2D: typically a CompositeNode containing Image2DNode + Overlay2DNodes
