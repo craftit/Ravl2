@@ -7,6 +7,7 @@
 #include <random>
 #include <span>
 #include <vector>
+#include "Ravl2/Geometry/FitProjection.hh"
 #include "Ravl2/Geometry/Projection.hh"
 #include "Ravl2/LeastSquares/LevenbergMarquardt.hh"
 #include "Ravl2/LeastSquares/Ransac.hh"

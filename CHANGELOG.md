@@ -368,6 +368,8 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- `LeastSquares/FitRobust.hh` includes `Geometry/FitProjection.hh`, which its homography fit needs; it compiled
+  only after something else had included it.
 
 - RelWithDebInfo builds (the default build type) compile with GCC 13 again: `-O2` warnings, errors under
   `-Werror`, in `EdgeDetector.cc` and five tests (false `-Wmaybe-uninitialized` and `-Wnull-dereference`).
@@ -575,6 +577,12 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `startTwoViews()` (`LeastSquares/TwoViewStart.hh`): the motion between two views of calibrated cameras and the
+  first points, for starting a reconstruction from video. Fits both an essential matrix and a homography, and
+  takes the homography for scenes that are nearly a plane (ORB-SLAM's score and rule). A homography's motions
+  come from `decomposeHomography()` (Faugeras); when two explain the views about equally well the result says
+  so and gives the other. On a box face filling the picture from 10 cm away, the homography's translation
+  direction is within 1.4 degrees where the essential matrix's is 30 degrees out.
 - `Similarity3` (`Geometry/Similarity3.hh`): x → s R x + t, with composition, inverse, `fitSimilarity()`
   (Umeyama; refuses points on a line) and `poseInFrame()` (a camera's pose after its world is moved). Usable as a
   `SparseLM` unknown (rotation, translation, log scale). Residuals: `similarityPointResidual()` and

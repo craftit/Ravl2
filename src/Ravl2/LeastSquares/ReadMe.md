@@ -473,6 +473,18 @@ outlier: for points on a plane a second matrix fits as well as the true one, and
 eight-point `fitEssential()` is still there; it fails for points on a plane. Views that differ only by a rotation
 give no direction.
 
+**Starting from two views** (`TwoViewStart.hh`). `startTwoViews(camera2, second, camera1, first, options, rng)`
+gives the motion between two views (the translation of length 1) and the inliers triangulated in the first
+camera's frame, with their parallax. It fits both an essential matrix and a homography and scores each over all
+matches (ORB-SLAM's scores; the homography is taken when its share is above 0.45). The homography matters for a
+plane filling the picture with little parallax: on a box face 2 m away seen from 10 cm apart, over 20 trials,
+the essential matrix's translation direction was 30° out on average and the homography's 1.4°; from 30 cm
+apart both were within 0.6°. A homography allows two motions that often explain two views of a plane equally
+well (Longuet-Higgins); then `ambiguous` is set and `alternative` holds the other, for a third view to decide.
+In the short-baseline trials it was set every time, and the motion chosen was the true one every time.
+`status` says why a start was refused: too few matches, no model, no motion (a camera that only turned), or too
+little parallax (wait for the camera to move further).
+
 **Camera intrinsics** (`CameraIntrinsics.hh`). Including it makes `PinholeCamera0`, `1`, `2`, `3`, `4` (OpenCV's
 model) and `PinholeCameraFisheye` usable as unknowns: a step adds to (fx, fy, cx, cy, coefficients...).
 `PinholeCamera2`'s k3 and k5 are scaled to the normalised image plane (see the header).

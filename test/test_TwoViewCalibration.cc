@@ -11,6 +11,7 @@
 #include "Ravl2/LeastSquares/CameraIntrinsics.hh"
 #include "Ravl2/LeastSquares/CheckJacobian.hh"
 #include "Ravl2/LeastSquares/EssentialMatrix.hh"
+#include "Ravl2/LeastSquares/TwoViewStart.hh"
 #include "Ravl2/LeastSquares/FundamentalMatrix.hh"
 #include "Ravl2/LeastSquares/SparseLM.hh"
 
@@ -565,4 +566,160 @@ TEST_CASE("Calibration from views of a flat chart recovers the focal lengths, ce
       CHECK(std::abs(found[k] - wanted[k]) < 5.0 * std::sqrt(covariance(k, k)));
     }
   }
+}
+
+TEST_CASE("decomposeHomography finds the true motion and plane among its candidates")
+{
+  const Quaternion<double> rotation = Quaternion<double>::fromRotationVector({0.05, -0.2, 0.1});
+  const Vector<double, 3> t(0.4, 0.05, 0.1);
+  const Vector<double, 3> n = Vector<double, 3>(0.1, -0.3, 1.0).normalized();
+  const double d = 2.5;
+  // Up to scale and sign, as a fit gives it.
+  const Matrix<double, 3, 3> H = -2.3 * (rotation.toMatrix() + t * n.transpose() / d);
+  const std::vector<HomographyMotion> motions = decomposeHomography(H);
+  CHECK(motions.size() == 8);
+  bool found = false;
+  for(const auto &m : motions) {
+    const double turn = (m.pose.rotation() * rotation.inverse()).rotationVector().norm();
+    if(turn < 1e-6 && m.pose.translation().dot(t.normalized()) > 1 - 1e-9 && m.normal.dot(n) > 1 - 1e-9)
+      found = true;
+  }
+  CHECK(found);
+  // A camera that only turned: no motion.
+  CHECK(decomposeHomography(rotation.toMatrix()).empty());
+}
+
+namespace
+{
+  //! Matches of points in front of a camera that moves by 'relative' (first camera's frame to the second's).
+  //! depthSpread 0: a plane z = 2 + tilt x, filling the picture (a box face).
+  TwoViews viewsOf(const PinholeCamera0<double> &camera, const Isometry3<double> &relative, size_t count, double depthSpread, double tilt, double noise,
+                   std::mt19937 &rng, std::vector<Vector<double, 3>> *points = nullptr)
+  {
+    TwoViews views;
+    while(views.first.size() < count) {
+      const double a = unit(rng);
+      const double b = unit(rng);
+      const double c = unit(rng);
+      const Vector<double, 3> X(0.9 * a, 0.7 * b, 2.0 + tilt * a + depthSpread * c);
+      Point<double, 2> z1;
+      Point<double, 2> z2;
+      if(!camera.projectCheck(z1, X) || !camera.projectCheck(z2, relative.transform(X)))
+        continue;
+      views.first.push_back(z1 + Point<double, 2>(unit(rng), unit(rng)) * noise);
+      views.second.push_back(z2 + Point<double, 2>(unit(rng), unit(rng)) * noise);
+      if(points != nullptr)
+        points->push_back(X);
+    }
+    return views;
+  }
+
+  bool sameMotion(const Isometry3<double> &a, const Isometry3<double> &b, double maxTurn, double minCosine)
+  {
+    return (a.rotation() * b.rotation().inverse()).rotationVector().norm() < maxTurn && a.translation().normalized().dot(b.translation().normalized()) > minCosine;
+  }
+}// namespace
+
+TEST_CASE("startTwoViews chooses the essential matrix for a deep scene and a homography for a box face")
+{
+  const PinholeCamera0<double> camera(700.0, Point<double, 2>(240.0, 320.0), IndexRange<2>({{0, 479}, {0, 639}}));
+  const Isometry3<double> relative(Quaternion<double>::fromRotationVector({0.02, -0.12, 0.03}), {0.3, 0.02, 0.05});
+  std::mt19937 rng(41);
+  std::mt19937 fitRng(3);
+  TwoViewStartOptions options;
+  options.sigma = 0.5;
+
+  SECTION("A scene with depth, a tenth of the matches wrong")
+  {
+    std::vector<Vector<double, 3>> truth;
+    TwoViews views = viewsOf(camera, relative, 200, 1.0, 0.0, 0.5, rng, &truth);
+    for(size_t i = 0; i < views.first.size(); i += 10)
+      views.second[i] += Point<double, 2>(50.0 * unit(rng), 50.0 * unit(rng));
+    const TwoViewStart start =
+      startTwoViews(camera, std::span<const Point<double, 2>>(views.second), camera, std::span<const Point<double, 2>>(views.first), options, fitRng);
+    INFO("essential " << start.essentialScore << " homography " << start.homographyScore);
+    REQUIRE(start.ok());
+    CHECK(start.model == TwoViewModel::Essential);
+    CHECK(sameMotion(start.pose, relative, 0.01, 0.99));
+    CHECK(start.points.size() >= 150);
+    // The points, at the scale where the baseline is 1.
+    const double scale = 1.0 / relative.translation().norm();
+    size_t close = 0;
+    for(size_t k = 0; k < start.points.size(); k++)
+      close += (start.points[k] - scale * truth[start.pointMatch[k]]).norm() < 0.05 * scale * truth[start.pointMatch[k]].norm() ? 1u : 0u;
+    CHECK(double(close) > 0.9 * double(start.points.size()));
+  }
+  SECTION("A box face filling the picture")
+  {
+    const double tilt = GENERATE(0.0, 0.4);
+    INFO("tilt " << tilt);
+    TwoViews views = viewsOf(camera, relative, 200, 0.0, tilt, 0.5, rng);
+    for(size_t i = 0; i < views.first.size(); i += 10)
+      views.second[i] += Point<double, 2>(50.0 * unit(rng), 50.0 * unit(rng));
+    const TwoViewStart start =
+      startTwoViews(camera, std::span<const Point<double, 2>>(views.second), camera, std::span<const Point<double, 2>>(views.first), options, fitRng);
+    INFO("essential " << start.essentialScore << " homography " << start.homographyScore << " ambiguous " << start.ambiguous);
+    REQUIRE(start.ok());
+    CHECK(start.model == TwoViewModel::Homography);
+    CHECK(start.inliers.size() >= 160);// Of 180 true: a few fall outside the bound with noise in both images.
+    // The true motion is the one chosen or, when the views cannot tell, the other.
+    const bool chosen = sameMotion(start.pose, relative, 0.01, 0.99);
+    const bool other = start.alternative && sameMotion(start.alternative->pose, relative, 0.01, 0.99);
+    CHECK((chosen || (start.ambiguous && other)));
+    if(chosen) {
+      const Vector<double, 3> trueNormal = Vector<double, 3>(-tilt, 0, 1).normalized();
+      CHECK(std::abs(start.planeNormal.dot(trueNormal)) > 0.99);
+    }
+  }
+}
+
+TEST_CASE("startTwoViews refuses a camera that only turned, one that hardly moved, and too few matches")
+{
+  const PinholeCamera0<double> camera(700.0, Point<double, 2>(240.0, 320.0), IndexRange<2>({{0, 479}, {0, 639}}));
+  std::mt19937 rng(43);
+  std::mt19937 fitRng(4);
+  TwoViewStartOptions options;
+  options.sigma = 0.5;
+  // Only turned: any scene is then related by a homography with no translation.
+  const Isometry3<double> turned(Quaternion<double>::fromRotationVector({0.02, -0.1, 0.03}), Vector<double, 3>::Zero());
+  TwoViews views = viewsOf(camera, turned, 150, 1.0, 0.0, 0.3, rng);
+  TwoViewStart start =
+    startTwoViews(camera, std::span<const Point<double, 2>>(views.second), camera, std::span<const Point<double, 2>>(views.first), options, fitRng);
+  INFO("status " << int(start.status) << " model " << int(start.model));
+  CHECK_FALSE(start.ok());
+  // Moved 5 mm, 2 m away: under a degree of parallax.
+  const Isometry3<double> nudged(Quaternion<double>::fromRotationVector({0.0, -0.01, 0.0}), {0.005, 0.0, 0.0});
+  views = viewsOf(camera, nudged, 150, 1.0, 0.0, 0.3, rng);
+  start = startTwoViews(camera, std::span<const Point<double, 2>>(views.second), camera, std::span<const Point<double, 2>>(views.first), options, fitRng);
+  CHECK(start.status == TwoViewStatus::TooLittleParallax);
+  // Seven matches.
+  start = startTwoViews(camera, std::span<const Point<double, 2>>(views.second).first(7), camera, std::span<const Point<double, 2>>(views.first).first(7),
+                        options, fitRng);
+  CHECK(start.status == TwoViewStatus::TooFewMatches);
+}
+
+TEST_CASE("startTwoViews removes each camera's distortion")
+{
+  const PinholeCamera0<double> base(240.0, 320.0, 700.0, 700.0, Matrix<double, 3, 3>::Identity(), Vector<double, 3>::Zero(), IndexRange<2>({{0, 479}, {0, 639}}));
+  const PinholeCamera3<double> camera(base, -0.25, 0.08);
+  const Isometry3<double> relative(Quaternion<double>::fromRotationVector({0.02, -0.12, 0.03}), {0.3, 0.02, 0.05});
+  std::mt19937 rng(47);
+  std::mt19937 fitRng(5);
+  TwoViews views;
+  while(views.first.size() < 200) {
+    const Vector<double, 3> X(0.9 * unit(rng), 0.7 * unit(rng), 2.0 + unit(rng));
+    Point<double, 2> z1;
+    Point<double, 2> z2;
+    if(!camera.projectCheck(z1, X) || !camera.projectCheck(z2, relative.transform(X)))
+      continue;
+    views.first.push_back(z1);
+    views.second.push_back(z2);
+  }
+  const TwoViewStart start = startTwoViews(camera, std::span<const Point<double, 2>>(views.second), camera, std::span<const Point<double, 2>>(views.first),
+                                           TwoViewStartOptions(), fitRng);
+  REQUIRE(start.ok());
+  CHECK(start.model == TwoViewModel::Essential);
+  // The base camera's frame is (row, col, depth), so compare with the motion in that frame: the same as 'relative'.
+  CHECK(sameMotion(start.pose, relative, 0.005, 0.999));
+  CHECK(start.inliers.size() >= 195);
 }

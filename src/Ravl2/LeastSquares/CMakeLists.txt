@@ -13,12 +13,13 @@ add_library (Ravl2LeastSquares
   EssentialMatrix.cc EssentialMatrix.hh
   CameraIntrinsics.hh
   FitRobust.hh
+  TwoViewStart.cc TwoViewStart.hh
 )
 
 add_library(ravl2::Ravl2LeastSquares ALIAS Ravl2LeastSquares)
 
 target_link_libraries(Ravl2LeastSquares PRIVATE RAVL2_options RAVL2_warnings)
-target_link_libraries(Ravl2LeastSquares PUBLIC Ravl2Core Ravl2Math Ravl2Geometry)
+target_link_libraries(Ravl2LeastSquares PUBLIC Ravl2Core Ravl2Math Ravl2Geometry Ravl2x3D)
 
 target_include_directories(Ravl2LeastSquares ${WARNING_GUARD} PUBLIC
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>

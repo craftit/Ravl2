@@ -58,9 +58,8 @@ Left in the library, none blocking, roughly by use:
 
 - A scale unknown for building from video without depth (EnkiVision: the S25, after their descriptor work): a
   similarity (rotation, translation, log scale) with residuals between groups of poses and of points, a known
-  length term, and bundle adjustment with the scale free or held: done, with triangulation (2026-12-24). Then
-  choosing between a homography and the essential matrix for two-view starts on near-planar scenes (a box face
-  filling the picture).
+  length term, and bundle adjustment with the scale free or held: done, with triangulation (2026-12-24), and
+  two-view starts that choose a homography for near-planar scenes (`startTwoViews()`, 2026-12-25).
 - Calibration: chart detection and starting poses (see section 4). (An analytic Jacobian for the intrinsics:
   done, 2026-12-24.)
 - `SparseLM`: covariances between an eliminated block
