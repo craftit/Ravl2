@@ -113,6 +113,19 @@ Left in the library, none blocking, roughly by use:
   similarity (rotation, translation, log scale) with residuals between groups of poses and of points, a known
   length term, and bundle adjustment with the scale free or held: done, with triangulation (2026-12-24), and
   two-view starts that choose a homography for near-planar scenes (`startTwoViews()`, 2026-12-25).
+- Reconstruction from colour video, asked by EnkiVision (2026-12-26; Charles: "Let's get what we need into
+  Ravl2"), in this order:
+  1. A camera's pose from known 3D points: done (2026-12-26, `poseFromPoints()`, P3P in RANSAC with a second
+     pose for flat or far objects). Later: a prior pose to try first, an order on the matches, known gravity.
+  2. A start from many views (4 to 15, tracks with gaps, 30% wrong) for a small or distant object, where two
+     views can't tell the pose: the depth-reversed twin with its cost, and whether the two are told apart.
+     EnkiVision's prototype is a scaled-orthographic factorisation; the method is ours to choose.
+  3. Rotation averaging for rooms and maps: robust, from a spanning tree of the best pairs, per-pair residuals and
+     the views not connected.
+  4. `SparseLM`'s time per iteration on their real table problem (202 views, 45,539 points, 694,474
+     observations), to see whether growing a map view by view is affordable.
+  Their test problems come from real footage: they are checked on the development machine and not committed
+  (unit tests use synthetic scenes).
 - Calibration: chart detection and starting poses (see section 4). (An analytic Jacobian for the intrinsics:
   done, 2026-12-24.)
 - Measure `weakestPivot` on a nearly open fit (a second face seen at a grazing angle); none has turned up.

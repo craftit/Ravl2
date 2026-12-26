@@ -604,6 +604,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- A camera's pose from known 3D points (`LeastSquares/PoseFromPoints.hh`): `poseFromPoints()` with wrong
+  matches (P3P in RANSAC, a refit with its covariance and weakness, and a second pose for flat or distant objects,
+  with `ambiguous` when it explains nearly as many matches); `solveP3P()` gives every pose of three points. On
+  EnkiVision's table problem: every view of 202 within 0.1 degree of the bundle-adjusted poses, faster than
+  OpenCV's `solvePnPRansac`.
 - CMA-ES (`Optimise/CmaesOptimise.hh`, by name "CmaesOptimise"): for noisy or rough costs with no gradient in 5 to
   a few hundred dimensions, as simulation costs. Within the `Optimise` domain's bounds (samples reflected inside);
   generations evaluated in parallel with the same answer for any number of threads; a noisy mode answering the

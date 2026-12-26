@@ -15,6 +15,7 @@ add_library (Ravl2LeastSquares
   CameraIntrinsics.hh
   FitRobust.hh
   TwoViewStart.cc TwoViewStart.hh
+  PoseFromPoints.cc PoseFromPoints.hh
 )
 
 add_library(ravl2::Ravl2LeastSquares ALIAS Ravl2LeastSquares)

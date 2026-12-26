@@ -19,6 +19,7 @@ and `SparseLM` for bundle adjustment. What `SparseLM` still lacks is listed unde
 | `SparseLM.hh` | `SparseLM`: blocks of unknowns, Schur elimination, dense or sparse factorisation |
 | `FundamentalMatrix.hh` | `FundamentalMatrix` (always rank 2), `fitFundamental()`, `fitRobust()`, `sampsonResidual()` |
 | `EssentialMatrix.hh` | `EssentialMatrix` (a rotation and a direction), `fitEssentialFivePoint()`, `fitEssential()` (eight points), `fitRobust()` from rays or from two cameras' image points |
+| `PoseFromPoints.hh` | `poseFromPoints()`: a camera's pose from known 3D points with wrong matches (P3P in RANSAC, refit, a second pose when flat or far); `solveP3P()` |
 | `CameraIntrinsics.hh` | Cameras as unknowns (`Manifold`), `intrinsics()`, `reprojectionResidual()` with a camera Jacobian |
 
 **Examples.** Programs that run on synthetic data, need no files, and print what they find:
@@ -513,6 +514,26 @@ well (Longuet-Higgins); then `ambiguous` is set and `alternative` holds the othe
 In the short-baseline trials it was set every time, and the motion chosen was the true one every time.
 `status` says why a start was refused: too few matches, no model, no motion (a camera that only turned), or too
 little parallax (wait for the camera to move further).
+
+**A camera's pose from known points** (`PoseFromPoints.hh`). `poseFromPoints(camera, seen, points, options,
+rng)` takes (row, col) image points and the model points they match, some wrong, and gives the pose taking the
+model into the camera's frame (x_cam = R X + t, as `startTwoViews()`), the matches that agree, the robust score,
+the covariance of the pose and whether it is weakly fixed. Samples of three are solved by `solveP3P()` (every
+pose, up to four; written from Persson and Nordberg's Lambda Twist, ECCV 2018: the three distance equations as
+quadrics, a cubic to make a combination of two degenerate, which splits into two planes; each solution polished
+by Gauss-Newton). RANSAC's pose is refitted with `solveLM()` to its agreeing matches (Huber), which are then
+chosen again. Flat or distant objects allow a second pose, the tilt mirrored about the line of sight: other P3P
+solutions of samples of the agreeing matches are scored, the two best refitted, and the best distinct one is
+given as `alternative`, with `ambiguous` set when it explains more than 0.75 of as many matches. If it scores
+better it becomes the answer. Repeatable with a seed; nothing is allocated per sample.
+
+`options.sigma` is the matches' spread, and the threshold is 2.45 sigma: set it to the data's real spread. On
+EnkiVision's table problem (a phone round a table, 202 views, 867 to 8,859 matches each, 38 to 95% right,
+against the poses of COLMAP's bundle adjustment; 2026-12-26), with sigma 3 px every view came within 0.1
+degree (median 0.005, worst 0.072) and the camera centre within 0.03 units, in 3.3 ms a view; OpenCV's
+`solvePnPRansac` with its defaults: median 0.009, worst 0.12 degree, 2 views over 0.1, 5.5 ms. With sigma 1 px
+(the threshold 2.45 px, on matches whose spread is wider) 14 views were over 0.1 degree, the worst 0.30.
+Not yet: a prior pose to try first, an order on the matches (best first), and known gravity (two points then do).
 
 **Camera intrinsics** (`CameraIntrinsics.hh`). Including it makes `PinholeCamera0`, `1`, `2`, `3`, `4` (OpenCV's
 model) and `PinholeCameraFisheye` usable as unknowns: a step adds to (fx, fy, cx, cy, coefficients...).
