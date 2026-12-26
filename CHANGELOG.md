@@ -36,6 +36,9 @@ may have relied on or worked around: check code that uses them.
   answered an unevaluated point) and for noisy mode with 0 final repeats (it answered NaN).
 - `numericJacobian()` throws `std::invalid_argument` for a state outside its bounds, or bounds the wrong way round.
 - `SparseLM::clearBounds(block)` keeps the other blocks' holds (it cleared all of them).
+- `SparseLM`: a step that a bound cuts short is judged against what the model promised for the cut step (it was
+  the uncut step's promise, so the damping rose when it should have fallen). Solves with bounds may take
+  different steps; results without bounds are unchanged.
 - `KalmanFilter::setVarianceLimit()` refuses limits not above 0, `predictConstantVelocity()` and
   `predictConstantAcceleration()` a negative or non-finite time step, `imuStep()`/`imuPredict()` a walk that isn't
   finite.

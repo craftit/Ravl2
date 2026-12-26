@@ -288,7 +288,8 @@ is reported, not thrown.
 - Bounds: `SparseLM::setBounds()`, lower <= x <= upper element by element, on kept blocks of doubles (a
   double, `Vector<double, N>`, `Eigen::VectorXd`). Projected steps: an element at a bound with the cost falling
   outwards is held there for the step (its row and column cleared from the reduced system, so the others are
-  solved as though it were fixed), and a step that would cross a bound stops at it. Convergence is judged on the
+  solved as though it were fixed), and a step that would cross a bound stops at it; the step is judged against
+  what the model promised for the step taken, not the uncut one. Convergence is judged on the
   gradient of the elements free to move. `heldAtBounds()` and `isHeldAtBound()` say which ended on a bound;
   `covariance()` ignores the bounds. `solveLM()` has none yet.
 

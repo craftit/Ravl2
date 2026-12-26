@@ -208,8 +208,10 @@ smaller fixes (video decoder recovery, two-view start, 3D view input, threads, r
   unknown of the covariance and the pivot reports: documented. `numericJacobian()` now refuses a state outside
   its bounds and bounds the wrong way round. Tests added: equal bounds, a free element at its bound pushed
   outwards, bounds with sparse (interior) elimination.
-- [ ] **LSQ-4** A step cut short by a bound keeps the uncut step's predicted gain, so damping rises more than it
-  should (rejected iterations, not a wrong result). Open, low.
+- [x] **LSQ-4** A step cut short by a bound kept the uncut step's predicted gain, so damping rose more than it
+  should. Fixed: the promise is corrected for the cut c (less damping d.c and c^T H c / 2, H from the reduced
+  system as the terms left it); on linear problems it now equals the actual fall. *(verified; a test in four
+  layouts, and leaving out either term fails it)*
 - [x] **EST-1** **Heading of the IMU filter**: on a robot standing still with feet that may slip, the heading's
   variance shrank though nothing measures it, and the gyro's z bias settled wrong (seed 1: heading -0.83 rad
   against sigma 0.018 after 120 s). Cause: an update moved the estimate but left the covariance where it was, in

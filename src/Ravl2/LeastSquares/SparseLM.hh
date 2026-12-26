@@ -865,6 +865,14 @@ namespace Ravl2
     };
     EliminationBatch m_batch;
     double m_predicted = 0;//!< The fall in cost the normal equations promise for the last step solved.
+    //! The damping added to the diagonal for the last step solved, for an unknown with this diagonal entry.
+    struct StepDamping {
+      bool byDiagonal = false;
+      double damping = 0;
+      double floor = 0;
+      double uniform = 0;
+      [[nodiscard]] double of(double diagonal) const { return byDiagonal ? damping * std::max(diagonal, floor) : uniform; }
+    } m_stepDamping;
 
     // Factorisation.
     Eigen::MatrixXd m_denseWork;

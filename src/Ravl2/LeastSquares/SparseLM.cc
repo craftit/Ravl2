@@ -374,9 +374,8 @@ namespace Ravl2
         sum += m_interiorDiag.sum();
       uniform = count > 0 ? damping * sum / static_cast<double>(count) : damping;
     }
-    auto dampingOf = [&](double diagonal) {
-      return scale == DampingScale::Diagonal ? damping * std::max(diagonal, floor) : uniform;
-    };
+    m_stepDamping = StepDamping {scale == DampingScale::Diagonal, damping, floor, uniform};
+    auto dampingOf = [&](double diagonal) { return m_stepDamping.of(diagonal); };
 
     m_reduced = m_base;
     for(const uint32_t blockIndex : m_reducedBlocks) {
@@ -1241,6 +1240,12 @@ namespace Ravl2
 
   void SparseLM::clampToBounds(bool step)
   {
+    struct Cut {
+      const BlockInfo *block;
+      Eigen::Index k;
+      double cut;
+    };
+    std::vector<Cut> cuts;
     for(const Bounds &bounds : m_bounds) {
       const BlockInfo &info = m_blocks[bounds.block];
       if(info.fixed)
@@ -1252,11 +1257,49 @@ namespace Ravl2
         if(clamped == was)
           continue;
         values[i] = clamped;
-        // The step taken is shorter by as much: it counts as that for the step tolerance.
-        if(step)
-          m_delta[static_cast<Eigen::Index>(info.offset) + i] -= was - clamped;
+        if(step) {
+          const auto k = static_cast<Eigen::Index>(info.offset) + i;
+          const double cut = was - clamped;
+          // The fall the model promised, for the step d - c actually taken: with (H + damping) d = -g on the
+          // rows not held (these among them), it is the old one less damping d.c and c^T H c / 2.
+          m_predicted -= m_stepDamping.of(m_diag[k]) * m_delta[k] * cut;
+          cuts.push_back(Cut {&info, k, cut});
+          // The step taken is shorter by as much: it counts as that for the step tolerance.
+          m_delta[k] -= cut;
+        }
       }
     }
+    // c^T H c over the cut unknowns, from the reduced system as the terms left it (one triangle of blocks, with
+    // the diagonal blocks whole).
+    double cHc = 0;
+    for(const Cut &a : cuts) {
+      for(const Cut &b : cuts) {
+        const BlockInfo *later = a.block->offset >= b.block->offset ? a.block : b.block;
+        const Cut &row = a.block == later ? a : b;
+        const Cut &col = a.block == later ? b : a;
+        const auto r = row.k - static_cast<Eigen::Index>(later->offset);
+        const auto c = col.k - static_cast<Eigen::Index>(col.block->offset);
+        const double *values = nullptr;
+        Eigen::Index stride = 0;
+        if(m_dense) {
+          stride = static_cast<Eigen::Index>(m_n);
+          values = m_base.data() + (static_cast<size_t>(col.block->offset) * m_n + later->offset);
+        } else if(a.block == b.block) {
+          const Slot &slot = m_slots[later->slot];
+          stride = slot.rows;
+          values = m_base.data() + slot.values;
+        } else {
+          const uint32_t found = findSlot(((static_cast<uint64_t>(later->offset) + 1) << 32) | col.block->offset);
+          if(found == 0xffffffffu)
+            continue;// no term links them
+          const Slot &slot = m_slots[found];
+          stride = slot.rows;
+          values = m_base.data() + slot.values;
+        }
+        cHc += a.cut * b.cut * values[c * stride + r];
+      }
+    }
+    m_predicted -= 0.5 * cHc;
   }
 
   void SparseLM::findHeld()

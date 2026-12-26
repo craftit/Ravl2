@@ -1,8 +1,10 @@
 // Bounds on SparseLM's unknowns, and Jacobians by numerical differences.
 
+#include <array>
 #include <cmath>
 #include <limits>
 #include <random>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "Ravl2/Geometry/Isometry3.hh"
 #include "Ravl2/LeastSquares/NumericJacobian.hh"
@@ -264,6 +266,51 @@ TEST_CASE("SparseLM's equal bounds pin an element, a free element at its bound m
   (void)single.solve(once, [&](auto &acc) { acc.add(0, Vector<double, 1>(w), 1.0, acc.block(wid, Matrix<double, 1, 1>(1))); });
   CHECK(w == 0.5);
   CHECK(single.heldAtBounds() == 1);
+}
+
+TEST_CASE("A SparseLM step cut short by a bound is judged by what the model promised for the cut step")
+{
+  // Linear residuals in a box: the model is exact, so a step that bounds cut short gains what it promised
+  // (gain 1) and the damping falls by 3. Judged against the uncut step's promise, it rose instead.
+  Matrix<double, 3, 3> A;
+  A << 2, 1, 0, 1, 3, 1, 0, 1, 2;
+  const Vector<double, 3> b(5, -4, 1);
+  for(const bool oneBlock : {true, false}) {
+    for(const bool dense : {true, false}) {
+      CAPTURE(oneBlock, dense);
+      Eigen::VectorXd p = Eigen::VectorXd::Constant(3, 0.5);
+      std::array<double, 3> s {0.5, 0.5, 0.5};
+      SparseLM lm;
+      if(!dense)
+        lm.setDenseLimits(0, 2.0);
+      std::vector<SparseLM::Block> ids;
+      if(oneBlock) {
+        ids.push_back(lm.addBlock(p));
+        lm.setBounds(ids[0], Eigen::Vector3d::Zero(), Eigen::Vector3d::Ones());
+      } else {
+        for(double &v : s) {
+          ids.push_back(lm.addBlock(v));
+          lm.setBounds(ids.back(), 0.0, 1.0);
+        }
+      }
+      LMOptions options;
+      options.maxIterations = 1;
+      const SolveReport report = lm.solve(options, [&](auto &acc) {
+        if(oneBlock) {
+          acc.add(0, (A * Vector<double, 3>(p) - b).eval(), 1.0, acc.block(ids[0], A));
+          return;
+        }
+        const Vector<double, 3> x(s[0], s[1], s[2]);
+        acc.add(0, (A * x - b).eval(), 1.0, acc.block(ids[0], A.col(0).eval()), acc.block(ids[1], A.col(1).eval()), acc.block(ids[2], A.col(2).eval()));
+      });
+      REQUIRE(report.accepted == 1);
+      const Vector<double, 3> x = oneBlock ? Vector<double, 3>(p) : Vector<double, 3>(s[0], s[1], s[2]);
+      CHECK(x[0] == 1.0);// the first step crossed two bounds
+      CHECK(x[1] == 0.0);
+      CHECK(lm.isDense() == dense);
+      CHECK(std::abs(lm.damping() - options.initialDamping / 3) < 1e-12);
+    }
+  }
 }
 
 TEST_CASE("SparseLM's bounds are checked when they are set")
