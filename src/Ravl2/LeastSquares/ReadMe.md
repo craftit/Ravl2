@@ -21,6 +21,7 @@ and `SparseLM` for bundle adjustment. What `SparseLM` still lacks is listed unde
 | `EssentialMatrix.hh` | `EssentialMatrix` (a rotation and a direction), `fitEssentialFivePoint()`, `fitEssential()` (eight points), `fitRobust()` from rays or from two cameras' image points |
 | `PoseFromPoints.hh` | `poseFromPoints()`: a camera's pose from known 3D points with wrong matches (P3P in RANSAC, refit, a second pose when flat or far); `solveP3P()` |
 | `ManyViewStart.hh` | `startManyViews()`: poses and points of a small object from tracks over 4 to 15 views, with gaps and wrong tracks; the depth-reversed twin and whether it is told apart |
+| `RotationAveraging.hh` | `averageRotations()`: one rotation for each view from relative turns between pairs, some wrong; each pair's error, and the views not connected |
 | `CameraIntrinsics.hh` | Cameras as unknowns (`Manifold`), `intrinsics()`, `reprojectionResidual()` with a camera Jacobian |
 
 **Examples.** Programs that run on synthetic data, need no files, and print what they find:
@@ -614,6 +615,51 @@ the search is not what limits it. `toldApart` was right in 39 of the 88 where it
 reliable (13 of 21 at 200 sigma^2): when the tracks prefer a wrong turn, scores can't show it. Something
 systematic of a pixel or two (distortion, rolling shutter, drifting features) outweighs the perspective that
 fixes a small object's turn; plain noise of 1 px doesn't (as the synthetic figures show).
+
+**Rotation averaging** (`RotationAveraging.hh`). For rooms and maps: from the relative turns of pairs of views
+(two-view geometry, wrong pairs among them), one rotation for each view. Each component of the graph of pairs
+is solved alone, its first view holding the frame, and a view in no pair has none.
+
+```cpp
+std::vector<RelativeTurn> pairs;          // R_second = turn R_first, world to camera
+pairs.push_back({i, j, R_j_from_i, double(agreeingMatches)});
+const RotationAveraging result = averageRotations(pairs, views);
+// result.rotations[v] (optional), result.errors[p] (radians), result.inliers[p], result.components[v]
+```
+
+All from the papers. The start is a spanning tree: first the one of the pairs that close the most consistent
+triangles (three turns composing to within 5 degrees of none; a wrong pair seldom closes one, after Enqvist,
+Kahl and Olsson, 2011), the heavier first among those closing as many; then 99 more drawn at random favouring
+the same pairs, keeping the tree the most pairs agree with (RANSAC over trees, Govindu 2006). From there,
+L1 on the pairs' errors and then a Geman-McClure kernel, each by iteratively reweighted least squares on the
+rotations' tangent space (Chatterjee and Govindu, 2013 and 2018): each step solves the graph's Laplacian, a
+sparse system of one unknown per view, for the three axes at once. The kernel's scale comes from the data (1.5
+times the median error after L1). Last, a view that fewer than half its pairs agree with takes the rotation that
+most of them agree with, if there is one, and the kernel stage runs again: L1 and the kernel follow the
+majority, so a view most of whose pairs are wrong ends up wrong without it. No random choice outside the seeded
+trees: the same bits each run.
+
+On synthetic graphs (100 views, about 20 pairs each, turns with 1 degree of noise, some replaced by random
+turns; 20 graphs each), every view was within 2 degrees of the truth (the worst within 1.5) with 10%, 30% and
+40% wrong; with 50% wrong, 3 of 20. Building it up, by graphs all within 2 degrees with 30% and 40% wrong: the
+best-supported tree alone, 16 of 20 with 30% (40% not measured); with the RANSAC trees, 18 and 9; with the
+triangles, 18 and 12; with the repair, 20 and 20.
+
+Sparser graphs, about 8 pairs a view (as a room's may be), are harder: some views have no more right pairs than
+wrong, and nothing can tell which are right. Of 2,000 views (20 graphs), 12 were more than 2 degrees off with 10%
+and with 20% wrong, and 52 with 30% (288 with only the best-supported tree: there the RANSAC trees matter). Most
+of those had no more right pairs than wrong, or were just past 2 degrees from noise; a few were far off though
+their own pairs were mostly right: a small group of views tied to the rest only by wrong pairs turns as one.
+At the large end (600 views, about 20,000 pairs, 30% wrong) every view was within 0.61 degrees in all 20 graphs,
+taking about 1.3 s each on one thread on a busy dragon.
+
+
+On EnkiVision's table (2026-12-26: 202 views, 17,595 pairs from two-view geometry, weighted by agreeing matches,
+84% within 5 degrees of the reference): every view within 0.70 degrees of the reference rotations (COLMAP's, from
+a bundle adjustment), median 0.16 degrees, in about 0.5 s on one thread. All 14,738 pairs within 5 degrees of the
+reference were inliers (3 sigma, 6 degrees), and 3.6% of the inliers were beyond 5 degrees. The best-supported
+tree alone was 180 degrees off in places; weighting by matches rather than equally took the worst view from
+0.84 to 0.70 degrees; a fixed kernel scale of 1 degree gave 0.61, of 5 degrees 0.90.
 
 **Camera intrinsics** (`CameraIntrinsics.hh`). Including it makes `PinholeCamera0`, `1`, `2`, `3`, `4` (OpenCV's
 model) and `PinholeCameraFisheye` usable as unknowns: a step adds to (fx, fy, cx, cy, coefficients...).

@@ -604,6 +604,10 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Rotation averaging (`LeastSquares/RotationAveraging.hh`): `averageRotations()` gives one rotation for each view
+  from relative turns between pairs of views, some wrong, with each pair's error and the views not connected.
+  Robust to 40% random wrong pairs on synthetic graphs; on a real table of 202 views, every view within 0.7
+  degrees of the reference.
 - `SparseLM::setThreads()`: a dense reduced system (such as bundle adjustment's poses) is formed on several
   threads, with the same bits as on one. The default stays one thread. Separately, the 6 x 6 update of each pair
   of poses is written out, halving the time to form the system: on a bundle adjustment of 202 views and 45,539

@@ -118,6 +118,7 @@ add_executable(tests
         test_TwoViewCalibration.cc
         test_PoseFromPoints.cc
         test_ManyViewStart.cc
+        test_RotationAveraging.cc
 )
 target_compile_definitions(tests PRIVATE -DRAVL_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_link_libraries(

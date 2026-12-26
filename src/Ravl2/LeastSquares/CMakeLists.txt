@@ -17,6 +17,7 @@ add_library (Ravl2LeastSquares
   TwoViewStart.cc TwoViewStart.hh
   PoseFromPoints.cc PoseFromPoints.hh
   ManyViewStart.cc ManyViewStart.hh
+  RotationAveraging.cc RotationAveraging.hh
 )
 
 add_library(ravl2::Ravl2LeastSquares ALIAS Ravl2LeastSquares)

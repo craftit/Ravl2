@@ -122,8 +122,10 @@ Left in the library, none blocking, roughly by use:
      factorisation, both twins refined, starts along the bas-relief family. Left: the twin flag at 1 px (82% right when set). On EnkiVision's real tracks (2026-12-26) the tracks
      themselves don't fix the turn (refining from the references fares little better) and `toldApart` isn't
      reliable: waiting on what biases the tracks.
-  3. Rotation averaging for rooms and maps: robust, from a spanning tree of the best pairs, per-pair residuals and
-     the views not connected.
+  3. Rotation averaging for rooms and maps: done (2026-12-26, `averageRotations()`): trees from consistent
+     triangles and RANSAC, L1 then a redescending kernel, a repair of views most of whose pairs are wrong. On
+     their table every view within 0.7 degrees. Not handled: wrong pairs that agree with each other (repeated
+     structure, the depth-reversed twin), and graphs with half or more of their pairs wrong.
   4. `SparseLM`'s time per iteration on their real table problem (202 views, 45,539 points, 694,474
      observations), to see whether growing a map view by view is affordable: forming the reduced system went from
      2.6 s an iteration to 1.4 s on one thread and 0.7 s on 4 (2026-12-26, `setThreads()`, same bits). Left:
