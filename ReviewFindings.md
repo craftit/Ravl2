@@ -210,11 +210,12 @@ smaller fixes (video decoder recovery, two-view start, 3D view input, threads, r
   outwards, bounds with sparse (interior) elimination.
 - [ ] **LSQ-4** A step cut short by a bound keeps the uncut step's predicted gain, so damping rises more than it
   should (rejected iterations, not a wrong result). Open, low.
-- [ ] **EST-1** **Heading of the IMU filter**: on a robot standing still with feet that may slip, the heading's
-  variance shrinks though nothing measures it, and the gyro's z bias settles wrong (seed 1: heading -0.83 rad
-  against sigma 0.018 after 120 s). The Jacobians match differences: the extended filter's linearisation at
-  changing estimates. Cure: observability-constrained Jacobians or an invariant filter. Documented in the
-  Estimation ReadMe; the test is marked `[!shouldfail]`. Open.
+- [x] **EST-1** **Heading of the IMU filter**: on a robot standing still with feet that may slip, the heading's
+  variance shrank though nothing measures it, and the gyro's z bias settled wrong (seed 1: heading -0.83 rad
+  against sigma 0.018 after 120 s). Cause: an update moved the estimate but left the covariance where it was, in
+  steps whose meaning depends on the estimate. Fixed: the covariance is carried to the new estimate after each
+  update, making it the invariant filter's to first order (200 runs: heading NEES 75 -> 0.76). *(verified; the
+  test passes, and a new test checks each update against the invariant filter's)*
 - [x] **EST-2** A foot walk that isn't finite is refused; `setVarianceLimit()` refuses limits not above 0; the
   motion models refuse a negative or non-finite time step.
 - [x] **EST-3** `chiSquareGate()` used `std::lgamma`, which writes the global `signgam` (a data race between

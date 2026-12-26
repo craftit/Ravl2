@@ -25,12 +25,13 @@ may have relied on or worked around: check code that uses them.
 - **Binary cereal files holding more than one object** were corrupted when written (the header was overwritten) and
   can't be read; re-create them. Single-object files are unaffected.
 
-### Known problems
-- The IMU filter's heading (`Estimation/ImuModel.hh`): on a robot standing still with feet that may slip, its
-  variance shrinks though nothing measures it, and the gyro's z bias settles wrong. See "Heading: a known fault"
-  in `src/Ravl2/Estimation/ReadMe.md`.
-
 ### Changed
+- **The IMU filter's covariance after each measurement** (`Estimation/ImuModel.hh`): it is now carried to the
+  new estimate, which makes it the invariant filter's (to first order). Before, the filter gained information on
+  its heading that nothing measured: on a robot standing still, the heading ended far outside its covariance
+  (NEES 75 over 200 simulated runs, 145 beyond 3.29 sigma) and the gyro's z bias settled wrong. Now NEES 0.76,
+  none beyond. Estimates and covariances change for every filter that uses these measurements; the state, the
+  steps and the API are as they were.
 - `CmaesOptimise::minimise()` throws `std::invalid_argument` for a budget too small for one generation (it
   answered an unevaluated point) and for noisy mode with 0 final repeats (it answered NaN).
 - `numericJacobian()` throws `std::invalid_argument` for a state outside its bounds, or bounds the wrong way round.

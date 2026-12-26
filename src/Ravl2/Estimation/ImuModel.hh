@@ -31,7 +31,9 @@
 //!
 //! Method: the "global error" error-state filter (Solà, "Quaternion kinematics for the error-state Kalman filter",
 //! 2017, section 7). Prediction integrates the IMU over the step with the rates and accelerations held, and the
-//! state's Jacobian F to first order in the step (second order for the position).
+//! state's Jacobian F to first order in the step (second order for the position). After each measurement the
+//! covariance is carried to the new estimate (detail::carryCovariance()), which makes it the invariant filter's
+//! to first order: without that the filter gained information on its heading that nothing measured.
 
 #pragma once
 
@@ -91,6 +93,48 @@ namespace Ravl2
         at += n;
       };
       (movePart(std::get<5 + Is>(x)), ...);
+    }
+
+    //! The world positions in an ImuState's extras (feet, Vector<double, 3>), their step's rows: add each one's
+    //! -[change]x to the attitude column of M (see carryCovariance()).
+    template <typename StateT, typename MT, size_t... Is>
+    void carryExtras(MT &M, const StateT &before, const StateT &after, std::index_sequence<Is...>)
+    {
+      auto carry = [&](auto index) {
+        constexpr size_t I = decltype(index)::value;
+        if constexpr(std::is_same_v<std::tuple_element_t<5 + I, StateT>, Vector<double, 3>>) {
+          constexpr int at = Manifold<StateT>::template offset<5 + I>();
+          M.template block<3, 3>(at, ImuStep::attitude) = -skew((std::get<5 + I>(after) - std::get<5 + I>(before)).eval());
+        }
+      };
+      (carry(std::integral_constant<size_t, Is> {}), ...);
+    }
+
+    //! @brief After an update has moved the state from 'before', carry the covariance with it.
+    //! The steps of velocity, position and feet are in the world frame, beside the attitude's world-frame turn:
+    //! their meaning depends on where they are taken (a turn dθ about the vertical moves a velocity v by
+    //! dθ x v). The covariance describes the steps at the estimate it was worked out at; when an update moves
+    //! the estimate, the directions nothing measures (a turn of everything about the vertical, a shift of the
+    //! body and feet) must move with it, or the filter gains information on its heading that no measurement
+    //! gave (Huang, Mourikis and Roumeliotis on EKF SLAM's consistency). The change of coordinates is
+    //! M = T(after) T(before)^-1, with T the map from the invariant filter's right-invariant errors (Barrau and
+    //! Bonnabel; Hartley et al. 2020, for legged robots) to these steps: an identity with -[change]x in the
+    //! attitude column for velocity, position and each foot. With it, this filter's covariance is the invariant
+    //! filter's, seen in these coordinates, to first order; prediction and the measurements' Jacobians already
+    //! keep those directions.
+    template <typename RealT, typename... ExtraTs>
+    void carryCovariance(KalmanFilter<ImuState<ExtraTs...>, RealT> &filter, const ImuState<ExtraTs...> &before)
+    {
+      using StateT = ImuState<ExtraTs...>;
+      constexpr int N = 15 + extraSize<ExtraTs...>();
+      const StateT &after = filter.state();
+      Matrix<double, N, N> M = Matrix<double, N, N>::Identity();
+      M.template block<3, 3>(ImuStep::velocity, ImuStep::attitude) = -skew((std::get<1>(after) - std::get<1>(before)).eval());
+      M.template block<3, 3>(ImuStep::position, ImuStep::attitude) = -skew((std::get<2>(after) - std::get<2>(before)).eval());
+      carryExtras(M, before, after, std::index_sequence_for<ExtraTs...> {});
+      if(M.isIdentity(0.0))
+        return;// nothing moved (a measurement refused by its gate)
+      filter.predict(M, Matrix<double, N, N>::Zero());
     }
   }// namespace detail
 
@@ -202,7 +246,10 @@ namespace Ravl2
     const Vector<double, 3> r = Rt * up - upInBody;
     Matrix<double, 3, N> H = Matrix<double, 3, N>::Zero();
     H.template block<3, 3>(0, ImuStep::attitude) = Rt * skew(up);
-    return filter.update(r, H, (Matrix<double, 3, 3>::Identity() * (sigma * sigma)).eval(), gate);
+    const ImuState<ExtraTs...> before = filter.state();
+    const KalmanUpdate result = filter.update(r, H, (Matrix<double, 3, 3>::Identity() * (sigma * sigma)).eval(), gate);
+    detail::carryCovariance(filter, before);
+    return result;
   }
 
   //! @brief A foot's position relative to the body, in the body frame (from the leg's angles), for foot I, the
@@ -225,7 +272,10 @@ namespace Ravl2
     H.template block<3, 3>(0, ImuStep::attitude) = Rt * skew(d);
     H.template block<3, 3>(0, ImuStep::position) = -Rt;
     H.template block<3, 3>(0, foot) = Rt;
-    return filter.update(r, H, covariance, gate);
+    const ImuState<ExtraTs...> before = filter.state();
+    const KalmanUpdate result = filter.update(r, H, covariance, gate);
+    detail::carryCovariance(filter, before);
+    return result;
   }
 
   //! @brief Start foot I afresh where the body says it is: for a foot that has just landed.
@@ -260,7 +310,10 @@ namespace Ravl2
     Matrix<double, 3, N> H = Matrix<double, 3, N>::Zero();
     H.template block<3, 3>(0, ImuStep::attitude) = Rt * skew(std::get<1>(x));
     H.template block<3, 3>(0, ImuStep::velocity) = Rt;
-    return filter.update(r, H, covariance, gate);
+    const ImuState<ExtraTs...> before = filter.state();
+    const KalmanUpdate result = filter.update(r, H, covariance, gate);
+    detail::carryCovariance(filter, before);
+    return result;
   }
 
   //! @brief The body's velocity from a foot standing still: v_body = -(J qdot + w x foot), with w the gyro's
@@ -284,7 +337,10 @@ namespace Ravl2
     H.template block<3, 3>(0, ImuStep::attitude) = Rt * skew(std::get<1>(x));
     H.template block<3, 3>(0, ImuStep::velocity) = Rt;
     H.template block<3, 3>(0, ImuStep::gyroBias) = skew(footInBody);
-    return filter.update(r, H, covariance, gate);
+    const ImuState<ExtraTs...> before = filter.state();
+    const KalmanUpdate result = filter.update(r, H, covariance, gate);
+    detail::carryCovariance(filter, before);
+    return result;
   }
 
 }// namespace Ravl2

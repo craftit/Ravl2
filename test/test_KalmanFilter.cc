@@ -410,7 +410,9 @@ TEST_CASE("imuStep's Jacobian and the IMU measurements' Jacobians match differen
   check(Hup, [&](auto &f) { updateUpDirection(f, (rotationOf(x0).transpose() * up).eval(), 1e4, settings); });
   check(Hfoot, [&](auto &f) { updateFootPosition<0>(f, (rotationOf(x0).transpose() * (std::get<5>(x0) - std::get<2>(x0))).eval(), huge); });
   check(Hvel, [&](auto &f) { updateBodyVelocity(f, (rotationOf(x0).transpose() * std::get<1>(x0)).eval(), huge); });
-  check(HvelFoot, [&](auto &f) { updateBodyVelocityFromFoot(f, Vector<double, 3>::Zero().eval(), gyro, footInBody, huge); });
+  // The leg's velocity that makes the residual zero, so the state doesn't move.
+  const Vector<double, 3> legVelocity = -(rotationOf(x0).transpose() * std::get<1>(x0) + (gyro - std::get<3>(x0)).cross(footInBody));
+  check(HvelFoot, [&](auto &f) { updateBodyVelocityFromFoot(f, legVelocity, gyro, footInBody, huge); });
 
   // A gap, or no time, is refused and changes nothing.
   KalmanFilter<Robot1> f = filter;
@@ -532,13 +534,10 @@ TEST_CASE("An IMU filter on a robot standing on four feet finds its tilt and its
   CHECK(std::sqrt(Patt(1, 1)) < 0.01);
 }
 
-// Known fault (2026-12-26 review): on a robot standing still with feet that may slip (a walk of 0.01 m per root
-// Hz), nothing measures the heading of body and feet together, but its variance shrinks, and the gyro's z bias
-// settles on a wrong value with a small variance; the heading then drifts far outside its covariance (seed 1:
-// -0.83 rad against a sigma of 0.018 after 120 s). The Jacobians match differences: it is the extended filter's
-// linearisation at changing estimates (Bloesch 2012), to be cured by an observability-constrained or invariant
-// filter. Marked shouldfail until then: when it starts to pass, take the mark off.
-TEST_CASE("An IMU filter on a robot standing still keeps its heading within its covariance", "[!shouldfail]")
+// A robot standing still with feet that may slip (a walk of 0.01 m per root Hz): nothing measures the heading of
+// body and feet together. Before the covariance was carried with each update (2026-12-26), its variance shrank and
+// the gyro's z bias settled wrong: seed 1 ended -0.83 rad off against a sigma of 0.018 after 120 s.
+TEST_CASE("An IMU filter on a robot standing still keeps its heading within its covariance")
 {
   std::mt19937 rng(1);
   std::normal_distribution<double> noise(0.0, 1.0);
@@ -585,6 +584,66 @@ TEST_CASE("An IMU filter on a robot standing still keeps its heading within its 
   CAPTURE(heading, headingSigma, biasZ, biasSigma);
   CHECK(std::abs(heading) < 3.29 * headingSigma);
   CHECK(std::abs(biasZ) < 3.29 * biasSigma);
+}
+
+// The cure for the case above: after each update, the covariance is carried to the new estimate, so it is the
+// invariant filter's (right-invariant errors xi; steps = T(x) xi, with T an identity holding -[v]x, -[p]x and
+// -[foot]x in the attitude column). Worked out here separately: P = T(x0) P_xi T(x0)^T before; the invariant
+// update with H_xi = H T(x0) (H by differences); T(x1) P_xi' T(x1)^T after, at the new estimate x1.
+TEST_CASE("Each IMU measurement leaves the covariance the invariant filter's at the new estimate")
+{
+  constexpr int N = 18;
+  const Robot1 x0 = sampleRobot();
+  auto transform = [](const Robot1 &x) {
+    Matrix<double, N, N> T = Matrix<double, N, N>::Identity();
+    T.block<3, 3>(ImuStep::velocity, ImuStep::attitude) = -skew(std::get<1>(x));
+    T.block<3, 3>(ImuStep::position, ImuStep::attitude) = -skew(std::get<2>(x));
+    T.block<3, 3>(ImuStep::extras, ImuStep::attitude) = -skew(std::get<5>(x));
+    return T;
+  };
+  Matrix<double, N, N> A;
+  std::mt19937 rng(4);
+  std::normal_distribution<double> noise(0.0, 1.0);
+  for(int i = 0; i < N; i++)
+    for(int j = 0; j < N; j++)
+      A(i, j) = 0.1 * noise(rng);
+  const Matrix<double, N, N> Pxi = A * A.transpose() + 0.01 * Matrix<double, N, N>::Identity();
+  ImuSettings settings;
+  const Vector<double, 3> up = -settings.gravity.normalized();
+  const Vector<double, 3> gyro(0.7, -0.4, 1.1);
+  const Vector<double, 3> footInBody(0.2, -0.1, -0.25);
+  auto rotationOf = [](const Robot1 &x) { return std::get<0>(x).toMatrix(); };
+  const Matrix<double, 3, 3> R = Matrix<double, 3, 3>::Identity() * 0.01;
+
+  // Each measurement: its prediction as a function of the state, and the update with a measured value off it.
+  auto check = [&](const char *name, auto &&predicted, auto &&updateFn, const Matrix<double, 3, 3> &noiseOf) {
+    CAPTURE(name);
+    KalmanFilter<Robot1> filter(x0, (transform(x0) * Pxi * transform(x0).transpose()).eval());
+    updateFn(filter);
+    const Robot1 &x1 = filter.state();
+    REQUIRE((std::get<1>(x1) - std::get<1>(x0)).norm() + (std::get<2>(x1) - std::get<2>(x0)).norm() > 1e-3);// it moved
+    const Eigen::MatrixXd H = differences(x0, [&](Eigen::VectorXd &out, const Robot1 &x) { out = predicted(x); });
+    const Eigen::MatrixXd Hxi = H * transform(x0);
+    const Eigen::MatrixXd S = Hxi * Pxi * Hxi.transpose() + Eigen::MatrixXd(noiseOf);
+    const Eigen::MatrixXd PxiAfter = Pxi - Pxi * Hxi.transpose() * S.inverse() * Hxi * Pxi;
+    const Eigen::MatrixXd expected = transform(x1) * PxiAfter * transform(x1).transpose();
+    CHECK((filter.covariance() - expected).cwiseAbs().maxCoeff() < 1e-6 * expected.cwiseAbs().maxCoeff());
+  };
+  const Vector<double, 3> off(0.3, -0.2, 0.25);
+  check(
+    "up", [&](const Robot1 &x) { return Vector<double, 3>(rotationOf(x).transpose() * up); },
+    [&](auto &f) { updateUpDirection(f, (rotationOf(x0).transpose() * up + 0.3 * off).normalized().eval(), 0.1, settings); },
+    R);
+  check(
+    "foot", [&](const Robot1 &x) { return Vector<double, 3>(rotationOf(x).transpose() * (std::get<5>(x) - std::get<2>(x))); },
+    [&](auto &f) { updateFootPosition<0>(f, (rotationOf(x0).transpose() * (std::get<5>(x0) - std::get<2>(x0)) + off).eval(), R); }, R);
+  check(
+    "velocity", [&](const Robot1 &x) { return Vector<double, 3>(rotationOf(x).transpose() * std::get<1>(x)); },
+    [&](auto &f) { updateBodyVelocity(f, (rotationOf(x0).transpose() * std::get<1>(x0) + off).eval(), R); }, R);
+  check(
+    "velocity from a foot",
+    [&](const Robot1 &x) { return Vector<double, 3>(rotationOf(x).transpose() * std::get<1>(x) + (gyro - std::get<3>(x)).cross(footInBody)); },
+    [&](auto &f) { updateBodyVelocityFromFoot(f, off, gyro, footInBody, R); }, R);
 }
 
 TEST_CASE("An IMU filter follows a body turning and accelerating, with position fixes, within its covariance")

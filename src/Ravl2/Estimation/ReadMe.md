@@ -80,16 +80,28 @@ stayed under 2, so the NIS alone hardly shows it. So:
 - Contact must be known on time: a foot used 20 ms after it lifted cost little in the trot and a great deal in the
   learned walk (0.22 m/s, 33% drift), and the gate refused under 1% of such readings.
 
-**Heading: a known fault.** Nothing measures the heading of the body and its feet together, yet the filter gains
-information about it. EnkiKinematics saw the heading overconfident even with fixed feet (NEES 2 to 4 per degree of
-freedom). Standing still with feet that may slip it is far worse (review, 2026-12-26, in simulation: 200 Hz, four
-feet, a foot walk of 0.01 m per root Hz): after 120 s the heading was off by 0.2 to 0.8 rad against a sigma of
-0.02, and the gyro's z bias settled 2 to 7 mrad/s from the truth (0) against a sigma of 0.2 to 0.3 mrad/s, even
-from a near perfect start. The Jacobians match differences; it is the extended filter's failing, linearised at
-changing estimates (Huang, Mourikis and Roumeliotis on EKF SLAM consistency; Bloesch et al. 2012 for legged
-robots). The cures are observability-constrained Jacobians or an invariant filter (Hartley et al. 2018): not
-done yet. Until then, don't trust the heading's variance or the gyro's z bias; with feet held hard (a small walk)
-it matters less. `test/test_KalmanFilter.cc` keeps the case, marked to fail.
+**Heading, and why the covariance moves with each update** (fixed 2026-12-26). Nothing measures the heading of
+the body and its feet together (turning everything about the vertical changes no measurement), nor where they all
+are. The steps of velocity, position and feet are world-frame vectors beside the attitude's world-frame turn, so
+what they mean depends on the estimate they are taken at: a turn dθ about the vertical moves a velocity v by
+dθ x v. Prediction and each measurement's Jacobian keep those directions unmeasured, but an update moves the
+estimate, and a covariance left where it was then holds information on the heading that no measurement gave
+(Huang, Mourikis and Roumeliotis on EKF SLAM's consistency; Bloesch et al. 2012 for legged robots). So after each
+update the covariance is carried to the new estimate: P <- M P M^T, with M an identity holding -[change in v]x,
+-[change in p]x and -[change in each foot]x in the attitude column. M is T(after) T(before)^-1, with T the map
+from the invariant filter's right-invariant errors (Barrau and Bonnabel; Hartley et al. 2020 for legged robots)
+to these steps, so the covariance is the invariant filter's in these coordinates, to first order. The state, the
+steps and the API are as they were. `test/test_KalmanFilter.cc` checks each measurement's covariance against the
+invariant filter's update worked out separately.
+
+Before (in simulation: 200 Hz, four feet, standing still, 60 s, 200 runs, the start drawn from its covariance,
+feet nearly fixed): the heading's NEES averaged 75 (expected 1), 145 runs ended beyond 3.29 sigma, and tilt's NEES
+was 3.76 (expected 2). After: heading 0.76, none beyond 3.29 sigma, tilt 1.89, the gyro's z bias 0.88 (expected
+1). With a foot walk of 0.01 m per root Hz and feet that don't move, the filter is cautious, as a model with more
+noise than the world should be (heading 0.22); before, its heading's NEES there was 137. EnkiKinematics saw the
+heading overconfident with fixed feet before (NEES 2 to 4 per degree of freedom); that should be gone.
+Not done: a foot's known velocity (`extraVelocity`, from the leg's rates turned by the estimated attitude) is
+taken as given, so its dependence on the heading isn't in F.
 
 Noise, two cautions. A reading rounded to steps of d (a servo's encoder, 0.24 to 0.6 degrees on the XGO) has
 an error of variance at least d^2 / 12, and while the robot stands still that error repeats reading after
@@ -107,12 +119,12 @@ same accelerometer as its raw readings: use one, or give both a generous noise.
 - a quaternion state: tilt from an accelerometer, heading left free and its variance growing;
 - the IMU model's F and each measurement's H against numerical differences through the state's `Manifold`;
 - a robot standing on four feet: tilt to 0.3 degrees and the gyro's bias to 2e-3 rad/s from feet and gravity;
+- standing still with feet that may slip, the heading stays within its covariance; each measurement leaves the
+  covariance the invariant filter's at the new estimate;
 - a body turning and accelerating with position fixes: tilt within 0.25 degrees, the heading within what the
   covariance says, biases found, the final error's NEES below the 99.9% point;
 - re-initialising a foot gives the covariance and correlations expected; a known foot velocity moves the foot
   without changing F; a state with feet won't compile without a foot walk;
-- the heading of a robot standing still within its covariance: fails (the known fault above), marked
-  `[!shouldfail]`;
 - what is refused: a walk, reading or time step that isn't finite, a step back in time, variance limits not above 0.
 
 ## Not done
