@@ -20,6 +20,7 @@ and `SparseLM` for bundle adjustment. What `SparseLM` still lacks is listed unde
 | `FundamentalMatrix.hh` | `FundamentalMatrix` (always rank 2), `fitFundamental()`, `fitRobust()`, `sampsonResidual()` |
 | `EssentialMatrix.hh` | `EssentialMatrix` (a rotation and a direction), `fitEssentialFivePoint()`, `fitEssential()` (eight points), `fitRobust()` from rays or from two cameras' image points |
 | `PoseFromPoints.hh` | `poseFromPoints()`: a camera's pose from known 3D points with wrong matches (P3P in RANSAC, refit, a second pose when flat or far); `solveP3P()` |
+| `ManyViewStart.hh` | `startManyViews()`: poses and points of a small object from tracks over 4 to 15 views, with gaps and wrong tracks; the depth-reversed twin and whether it is told apart |
 | `CameraIntrinsics.hh` | Cameras as unknowns (`Manifold`), `intrinsics()`, `reprojectionResidual()` with a camera Jacobian |
 
 **Examples.** Programs that run on synthetic data, need no files, and print what they find:
@@ -534,6 +535,45 @@ degree (median 0.005, worst 0.072) and the camera centre within 0.03 units, in 3
 `solvePnPRansac` with its defaults: median 0.009, worst 0.12 degree, 2 views over 0.1, 5.5 ms. With sigma 1 px
 (the threshold 2.45 px, on matches whose spread is wider) 14 views were over 0.1 degree, the worst 0.30.
 Not yet: a prior pose to try first, an order on the matches (best first), and known gravity (two points then do).
+
+**A start from many views** (`ManyViewStart.hh`). Two views of an object that fills a small part of the picture
+can't fix the turn between them (a turn tens of degrees out explains the matches nearly as well), so
+`startManyViews(camera, sightings, options, rng)` takes tracks over several views ({view, track, (row, col)}, with
+gaps and wrong tracks) and gives each view's pose and each track's point, up to scale (the first posed view is
+the world, the points' centre at a distance of 1). The core is the largest set of views with enough tracks seen
+in all; RANSAC with a least median score on its affine subspace (samples of four tracks) leaves out the wrong
+tracks; the affine factorisation (Tomasi and Kanade) made metric for scaled orthographic cameras gives the turns
+and the depth-reversed twin; each is refined with perspective by `SparseLM`, the other views posed with
+`poseFromPoints()` and the other tracks triangulated, outwards. Three cores are tried, and then starts along the
+bas-relief family about the best (its depths along a view's line of sight scaled by -1.5 to 2.5, the views posed
+again), since a small object's fits lie in a long shallow valley with more than one minimum. The best robust
+score wins; `twinPoses` and `twinScore` are the best fit more than 10 degrees from it, and `toldApart` says
+whether it is worse by more than 20 sigma^2.
+
+Measured on synthetic held objects (a box 4 to 18 cm across, 0.6 to 0.8 m away, 10 views turning 25 to 150
+degrees, 300 points on its faces seen while their face is towards the camera, 10% of sightings missing, 30% of
+tracks wrong; 30 scenes for each turn; the turn between the first and last views):
+
+| noise | within 10 degrees | told apart, and then right | from the true poses, within 10 degrees | time |
+|---|---|---|---|---|
+| 0.3 px | 91% | 106 of 116, 91% | 100% | 1.0 to 1.3 s |
+| 1 px | 73% | 76 of 93, 82% | 94% | 0.9 to 1.3 s |
+
+With 80 points (about 15 seen in each view) it takes 0.3 s and is within 10 degrees in 87% (0.3 px) and 54%
+(1 px). At 1 px, about half the wrong answers fit the data at least as well as the minimum next to the truth: the
+data can't fix the turn, and only finding that minimum as the twin would show it. When a turn of 90 degrees or
+more leaves the first and last views with few tracks in common, the views far from the core can settle into the
+other twin's shape (the error growing along the sequence); building view by view, with `poseFromPoints()` and
+`SparseLM`, suits those.
+
+On real tracks (EnkiVision's objects turned in the hand, 146 stretches of 4 to 10 views, 30 to 90 tracks seen in
+every view, sigma 2 px; 2026-12-26) it was within 10 degrees in 50 (about 35%, against 21 to 38 degrees off in
+the median for a factorisation alone). Refining from the reference poses did little better (62), and wherever
+ours was wrong and that was right, the tracks fitted ours at least as well: those tracks don't fix the turn, and
+the search is not what limits it. `toldApart` was right in 39 of the 88 where it was set, and no margin made it
+reliable (13 of 21 at 200 sigma^2): when the tracks prefer a wrong turn, scores can't show it. Something
+systematic of a pixel or two (distortion, rolling shutter, drifting features) outweighs the perspective that
+fixes a small object's turn; plain noise of 1 px doesn't (as the synthetic figures show).
 
 **Camera intrinsics** (`CameraIntrinsics.hh`). Including it makes `PinholeCamera0`, `1`, `2`, `3`, `4` (OpenCV's
 model) and `PinholeCameraFisheye` usable as unknowns: a step adds to (fx, fy, cx, cy, coefficients...).

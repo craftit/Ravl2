@@ -71,7 +71,7 @@ The library is organized into modules under `src/Ravl2/`:
 - **Math**: Linear algebra, statistics, optimization algorithms
 - **LeastSquares**: Non-linear least squares: `solveLM` (fixed size, real time), `SparseLM` (bundle adjustment),
   manifolds, robust kernels, residuals with Jacobians (or by differences, `NumericJacobian.hh`), bounds, RANSAC, robust fits, fundamental and essential matrices, camera intrinsics
-  (calibration), similarities (joining reconstructions, fixing scale), two-view starts (`TwoViewStart.hh`), a camera's pose from known points (P3P with RANSAC; `PoseFromPoints.hh`); see `src/Ravl2/LeastSquares/ReadMe.md`
+  (calibration), similarities (joining reconstructions, fixing scale), two-view starts (`TwoViewStart.hh`), a camera's pose from known points (P3P with RANSAC; `PoseFromPoints.hh`), a start from many views of a small object (`ManyViewStart.hh`); see `src/Ravl2/LeastSquares/ReadMe.md`
 - **Estimation**: Kalman filters on manifold states (`KalmanFilter.hh`), motion models, an IMU error-state filter
   for legged robots (`ImuModel.hh`); see `src/Ravl2/Estimation/ReadMe.md`
 - **OpenCV**: Interoperability with OpenCV (primary external dependency)

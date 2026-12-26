@@ -1,0 +1,253 @@
+// A start from many views of a small object (LeastSquares/ManyViewStart.hh).
+
+#include <cmath>
+#include <numbers>
+#include <random>
+#include <catch2/catch_test_macros.hpp>
+#include "Ravl2/3D/PinholeCamera0.hh"
+#include "Ravl2/LeastSquares/ManyViewStart.hh"
+
+namespace
+{
+  using namespace Ravl2;
+
+  struct HeldObject {
+    std::vector<TrackPoint> seen;
+    //! For each sighting: 0 right, 1 a jumped track after its jump, 2 anywhere.
+    std::vector<int> wrong;
+    std::vector<Isometry3<double>> poses;
+    std::vector<Vector<double, 3>> points;
+  };
+
+  double turnBetween(const Matrix<double, 3, 3> &a, const Matrix<double, 3, 3> &b)
+  {
+    return std::acos(std::clamp(((a.transpose() * b).trace() - 1.0) / 2.0, -1.0, 1.0)) * 180.0 / std::numbers::pi;
+  }
+
+  //! The turn from the first view to the last.
+  Matrix<double, 3, 3> firstToLast(const Isometry3<double> &first, const Isometry3<double> &last)
+  {
+    return last.rotation().toMatrix() * first.rotation().toMatrix().transpose();
+  }
+
+  //! A box 6 to 14 cm across, 0.6 to 0.8 m away (about 10 degrees of the view), turned in the hand through
+  //! 'turnDegrees' over the views. Points on its faces are seen while their face is towards the camera, and 10% of
+  //! sightings are missing. A share of tracks are wrong: half jump by 3 to 30 pixels part way, half are anywhere
+  //! within 40 pixels in some views.
+  HeldObject makeHeldObject(const PinholeCamera0<double> &camera, size_t views, double turnDegrees, size_t count, double noise, double wrongShare, std::mt19937 &rng)
+  {
+    std::uniform_real_distribution<double> u(-1, 1);
+    std::uniform_real_distribution<double> u01(0, 1);
+    std::normal_distribution<double> gauss(0, 1);
+    HeldObject scene;
+    const Vector<double, 3> half(0.03 + 0.04 * u01(rng), 0.03 + 0.04 * u01(rng), 0.03 + 0.03 * u01(rng));
+    std::vector<Vector<double, 3>> normals;
+    for(size_t i = 0; i < count; i++) {
+      const size_t face = rng() % 6;
+      const auto axis = Eigen::Index(face / 2);
+      const double sign = face % 2 == 1 ? 1.0 : -1.0;
+      Vector<double, 3> p(half[0] * u(rng), half[1] * u(rng), half[2] * u(rng));
+      p[axis] = sign * half[axis];
+      Vector<double, 3> n = Vector<double, 3>::Zero();
+      n[axis] = sign;
+      scene.points.push_back(p);
+      normals.push_back(n);
+    }
+    const double distance = 0.6 + 0.2 * u01(rng);
+    const Vector<double, 3> spinAxis = Vector<double, 3>(0.3 * u(rng), 1.0, 0.3 * u(rng)).normalized();
+    const Vector<double, 3> start = Vector<double, 3>(0.5 * u(rng), 0.3 * u(rng), -1.0).normalized();
+    for(size_t v = 0; v < views; v++) {
+      const double angle = turnDegrees * std::numbers::pi / 180.0 * double(v) / double(views - 1);
+      const Matrix<double, 3, 3> spin = Quaternion<double>::fromRotationVector(spinAxis * angle).toMatrix();
+      const Vector<double, 3> centre = spin * start * distance + 0.02 * Vector<double, 3>(u(rng), u(rng), u(rng));
+      const Vector<double, 3> target = 0.02 * Vector<double, 3>(u(rng), u(rng), u(rng));
+      // Look at the target, OpenCV's frame (x right, y down, z forward), with the camera rolled a little.
+      const Vector<double, 3> z = (target - centre).normalized();
+      const Vector<double, 3> x = z.cross(spin * Vector<double, 3>(0, -1, 0)).normalized();
+      Matrix<double, 3, 3> R;
+      R.row(0) = x.transpose();
+      R.row(1) = z.cross(x).transpose();
+      R.row(2) = z.transpose();
+      R = Quaternion<double>::fromRotationVector(Vector<double, 3>(0, 0, 0.15 * u(rng))).toMatrix() * R;
+      Quaternion<double> q = Quaternion<double>::fromMatrix(R);
+      q.normalise();
+      scene.poses.emplace_back(q, -(R * centre));
+    }
+    for(size_t t = 0; t < count; t++) {
+      const bool wrong = u01(rng) < wrongShare;
+      const bool jump = u01(rng) < 0.5;
+      const size_t jumpAt = views / 4 + rng() % (views / 2);// part way: a track shifted in every view is just another point
+      const Point<double, 2> direction = Point<double, 2>(u(rng), u(rng)).normalized();
+      const double size = 3.0 + 27.0 * u01(rng);
+      for(size_t v = 0; v < views; v++) {
+        const Isometry3<double> &pose = scene.poses[v];
+        const Vector<double, 3> centre = -(pose.rotation().toMatrix().transpose() * pose.translation());
+        const bool facing = normals[t].dot((centre - scene.points[t]).normalized()) > 0.15;
+        const bool lost = u01(rng) < 0.1;
+        Point<double, 2> z;
+        if(!facing || lost || !camera.projectCheck(z, pose.transform(scene.points[t])))
+          continue;
+        z += noise * Point<double, 2>(gauss(rng), gauss(rng));
+        int kind = 0;
+        if(wrong && jump && v >= jumpAt) {
+          z += direction * size;
+          kind = 1;
+        } else if(wrong && !jump && rng() % 2 == 1) {
+          z += 40.0 * Point<double, 2>(u(rng), u(rng));
+          kind = 2;
+        }
+        scene.seen.push_back({v, t, z});
+        scene.wrong.push_back(kind);
+      }
+    }
+    return scene;
+  }
+
+  const PinholeCamera0<double> phone(975.0, Point<double, 2>(360.0, 640.0), IndexRange<2>({{0, 719}, {0, 1279}}));
+}// namespace
+
+TEST_CASE("startManyViews recovers a small object's views exactly from clean tracks, in the documented frame and scale")
+{
+  std::mt19937 rng(4);
+  HeldObject scene = makeHeldObject(phone, 9, 60.0, 200, 0.0, 0.0, rng);
+  // The last view sees only 10 of its tracks: too few for the core, so it is posed from the points.
+  std::vector<TrackPoint> seen;
+  size_t inLast = 0;
+  for(const TrackPoint &tp : scene.seen)
+    if(tp.view != 8 || inLast++ < 10)
+      seen.push_back(tp);
+  scene.seen = seen;
+  const ManyViewStart start = startManyViews(phone, std::span<const TrackPoint>(scene.seen), ManyViewOptions(), rng);
+  REQUIRE(start.ok());
+  CHECK(start.coreViews < 9);
+  CHECK(start.toldApart);
+  CHECK(start.rmsError < 1e-3);
+  // Every view, at the true turns relative to the first, and the first at the origin.
+  REQUIRE(start.poses.size() == scene.poses.size());
+  for(size_t v = 0; v < scene.poses.size(); v++) {
+    REQUIRE(start.poses[v]);
+    CHECK(turnBetween(firstToLast(*start.poses[0], *start.poses[v]), firstToLast(scene.poses[0], scene.poses[v])) < 0.01);
+  }
+  CHECK(start.poses[0]->translation().norm() < 1e-9);
+  CHECK((start.poses[0]->rotation().toMatrix() - Matrix<double, 3, 3>::Identity()).norm() < 1e-9);
+  // The points: their centre at a distance of 1, and the true shape up to that scale.
+  Vector<double, 3> centre = Vector<double, 3>::Zero();
+  Vector<double, 3> trueCentre = Vector<double, 3>::Zero();
+  size_t placed = 0;
+  for(size_t t = 0; t < scene.points.size(); t++)
+    if(start.points[t]) {
+      centre += *start.points[t];
+      trueCentre += scene.poses[0].transform(scene.points[t]);
+      placed++;
+    }
+  REQUIRE(placed > 30);
+  centre /= double(placed);
+  trueCentre /= double(placed);
+  CHECK(std::abs(centre.norm() - 1.0) < 1e-9);
+  const double scale = trueCentre.norm();
+  for(size_t t = 0; t < scene.points.size(); t++)
+    if(start.points[t])
+      CHECK((*start.points[t] * scale - scene.poses[0].transform(scene.points[t])).norm() < 1e-4);
+  // The twin is the depth-reversed fit: clearly worse.
+  CHECK(start.twinScore > start.score + 20.0);
+}
+
+TEST_CASE("startManyViews finds the turn of a small object within 10 degrees with noise and 30 percent wrong tracks, and leaves the wrong sightings out")
+{
+  int within = 0;
+  int toldApartWrong = 0;
+  size_t randomKept = 0;
+  size_t randomCount = 0;
+  size_t bothPiecesKept = 0;
+  size_t jumpedTracks = 0;
+  size_t rightLeftOut = 0;
+  size_t rightCount = 0;
+  for(unsigned seed = 1; seed <= 6; seed++) {
+    std::mt19937 rng(seed);
+    const HeldObject scene = makeHeldObject(phone, 10, 50.0, 200, 0.3, 0.3, rng);
+    ManyViewOptions options;
+    options.sigma = 0.3;
+    const ManyViewStart start = startManyViews(phone, std::span<const TrackPoint>(scene.seen), options, rng);
+    if(!start.ok() || !start.poses.front() || !start.poses.back())
+      continue;
+    const double error = turnBetween(firstToLast(*start.poses.front(), *start.poses.back()), firstToLast(scene.poses.front(), scene.poses.back()));
+    CAPTURE(seed, error, start.score, start.twinScore);
+    within += error < 10.0 ? 1 : 0;
+    toldApartWrong += start.toldApart && error >= 10.0 ? 1 : 0;
+    if(error >= 10.0)
+      continue;
+    // A jumped track is two consistent pieces, one of which is kept; right sightings of it may be the ones
+    // left out.
+    std::vector<int> pieces(scene.points.size(), 0);
+    std::vector<bool> jumped(scene.points.size(), false);
+    for(size_t s = 0; s < scene.seen.size(); s++) {
+      const size_t t = scene.seen[s].track;
+      if(scene.wrong[s] == 1)
+        jumped[t] = true;
+      if(scene.wrong[s] == 2) {
+        randomCount++;
+        randomKept += start.inliers[s] ? 1u : 0u;
+      }
+      if(start.inliers[s])
+        pieces[t] |= scene.wrong[s] == 1 ? 2 : 1;
+    }
+    for(size_t s = 0; s < scene.seen.size(); s++)
+      if(scene.wrong[s] == 0 && !jumped[scene.seen[s].track]) {
+        rightCount++;
+        rightLeftOut += start.inliers[s] ? 0u : 1u;
+      }
+    for(size_t t = 0; t < scene.points.size(); t++)
+      if(jumped[t]) {
+        jumpedTracks++;
+        bothPiecesKept += pieces[t] == 3 ? 1u : 0u;
+      }
+  }
+  CAPTURE(within, toldApartWrong, randomKept, randomCount, bothPiecesKept, jumpedTracks, rightLeftOut, rightCount);
+  CHECK(within >= 5);
+  CHECK(toldApartWrong == 0);
+  CHECK(randomKept * 20 < randomCount);
+  CHECK(bothPiecesKept * 10 < jumpedTracks);
+  // Right sightings left out: those of tracks seen only once, and noise beyond the threshold (5%).
+  CHECK(rightLeftOut * 10 < rightCount);
+}
+
+TEST_CASE("startManyViews is repeatable with a seed, and refuses views that share too few tracks")
+{
+  std::mt19937 make(9);
+  const HeldObject scene = makeHeldObject(phone, 8, 40.0, 150, 0.5, 0.2, make);
+  auto run = [&](unsigned seed) {
+    std::mt19937 rng(seed);
+    ManyViewOptions options;
+    options.sigma = 0.5;
+    return startManyViews(phone, std::span<const TrackPoint>(scene.seen), options, rng);
+  };
+  const ManyViewStart a = run(3);
+  const ManyViewStart b = run(3);
+  REQUIRE(a.ok());
+  CHECK(a.score == b.score);
+  CHECK(a.inliers == b.inliers);
+  for(size_t v = 0; v < a.poses.size(); v++) {
+    REQUIRE(a.poses[v].has_value() == b.poses[v].has_value());
+    if(a.poses[v])
+      CHECK(a.poses[v]->translation() == b.poses[v]->translation());
+  }
+
+  // A sighting that can't be used (not finite) is left out, and the inliers still index the sightings given.
+  std::vector<TrackPoint> withBad = scene.seen;
+  withBad.insert(withBad.begin(), TrackPoint {0, 0, Point<double, 2>(std::nan(""), 1.0)});
+  std::mt19937 rngBad(3);
+  ManyViewOptions options;
+  options.sigma = 0.5;
+  const ManyViewStart c = startManyViews(phone, std::span<const TrackPoint>(withBad), options, rngBad);
+  REQUIRE(c.inliers.size() == withBad.size());
+  CHECK(!c.inliers[0]);
+  CHECK(std::vector<bool>(c.inliers.begin() + 1, c.inliers.end()) == a.inliers);
+
+  // Three views only: no core of four.
+  std::vector<TrackPoint> three;
+  for(const TrackPoint &tp : scene.seen)
+    if(tp.view < 3)
+      three.push_back(tp);
+  std::mt19937 rng(1);
+  CHECK(startManyViews(phone, std::span<const TrackPoint>(three), ManyViewOptions(), rng).status == ManyViewStatus::TooFewViews);
+}

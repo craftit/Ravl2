@@ -604,6 +604,9 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- A start from many views (`LeastSquares/ManyViewStart.hh`): `startManyViews()` gives the poses and points of a
+  small or distant object, up to scale, from tracks over 4 to 15 or so views with gaps and wrong tracks, with the
+  depth-reversed twin's score and whether the two are told apart. Two views can't fix such an object's turn.
 - A camera's pose from known 3D points (`LeastSquares/PoseFromPoints.hh`): `poseFromPoints()` with wrong
   matches (P3P in RANSAC, a refit with its covariance and weakness, and a second pose for flat or distant objects,
   with `ambiguous` when it explains nearly as many matches); `solveP3P()` gives every pose of three points. On

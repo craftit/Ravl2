@@ -118,8 +118,10 @@ Left in the library, none blocking, roughly by use:
   1. A camera's pose from known 3D points: done (2026-12-26, `poseFromPoints()`, P3P in RANSAC with a second
      pose for flat or far objects). Later: a prior pose to try first, an order on the matches, known gravity.
   2. A start from many views (4 to 15, tracks with gaps, 30% wrong) for a small or distant object, where two
-     views can't tell the pose: the depth-reversed twin with its cost, and whether the two are told apart.
-     EnkiVision's prototype is a scaled-orthographic factorisation; the method is ours to choose.
+     views can't tell the pose: done on synthetic objects (2026-12-26, `startManyViews()`): affine RANSAC,
+     factorisation, both twins refined, starts along the bas-relief family. Left: the twin flag at 1 px (82% right when set). On EnkiVision's real tracks (2026-12-26) the tracks
+     themselves don't fix the turn (refining from the references fares little better) and `toldApart` isn't
+     reliable: waiting on what biases the tracks.
   3. Rotation averaging for rooms and maps: robust, from a spanning tree of the best pairs, per-pair residuals and
      the views not connected.
   4. `SparseLM`'s time per iteration on their real table problem (202 views, 45,539 points, 694,474
