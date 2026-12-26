@@ -187,10 +187,11 @@ covariance (`solveLM`, `SparseLM`). Out of scope: robot dynamics (MuJoCo has the
    bounds on some unknowns (>= 0; within a few percent of nominal). Numeric Jacobians are the main need (residuals
    from simulation rollouts), with a step size per unknown (contacts and 0.24-0.6 degree encoder steps defeat tiny
    steps). Offline: speed and allocation don't matter; covariance wanted. Test on synthetic data with known values.
-2. Kalman filters, for robot state and for visual tracking: an error-state filter with a quaternion attitude
+2. Done (2026-12-25), but for late measurements and pose tracking (see `src/Ravl2/Estimation/ReadMe.md`, "Not
+   done"): Kalman filters, for robot state and for visual tracking: an error-state filter with a quaternion attitude
    (IMU prediction, generic measurement updates; leg odometry and foot contact stay in EnkiKinematics), and linear
-   and extended filters for tracking. Port: RAVL's `PatternRec/KalmanFilter` (linear and extended filters, motion
-   and measurement models) for the design. EnkiKinematics needs: 15 error states (attitude, velocity, position,
+   and extended filters for tracking. New: RAVL's `PatternRec/KalmanFilter` (virtual models on run-time vectors)
+   was not ported; fixed sizes and caller-supplied models replace it. EnkiKinematics needs: 15 error states (attitude, velocity, position,
    gyro and accelerometer biases), extendable at compile time (+12 for feet); fixed size, no allocation per step,
    float as well as double; variable time steps (IMU from under 100 Hz to 1 kHz); any number of measurements per
    step, each with its own noise; Mahalanobis gating; late measurements (serial link delay); gravity a vector

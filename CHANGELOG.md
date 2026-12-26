@@ -589,6 +589,14 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Kalman filters (new module `Estimation`, library `Ravl2Estimation`): `KalmanFilter<StateT, RealT>` on any
+  `Manifold` state (vectors, or tuples with quaternions for an error-state filter), fixed size, no allocation,
+  float or double; updates in the least-squares conventions with Joseph's form and a chi-square gate
+  (`chiSquareGate()`), innovations for data association, re-initialising part of the state, the covariance of a
+  part. Constant-velocity and constant-acceleration models (`MotionModels.hh`). For legged robots
+  (`ImuModel.hh`, with EnkiKinematics): strapdown IMU prediction (body-to-world attitude, world-frame attitude
+  error, gravity a parameter, gaps refused), the direction of gravity, feet relative to the body, a foot
+  re-initialised as it lands, body velocity. See `src/Ravl2/Estimation/ReadMe.md`.
 - Bounds on unknowns in `SparseLM` (`setBounds()`: lower <= x <= upper on kept blocks of doubles; an element at a
   bound with the cost falling outwards is held for the step, steps stop at bounds; `heldAtBounds()`,
   `isHeldAtBound()`), and Jacobians by numerical differences (`LeastSquares/NumericJacobian.hh`:

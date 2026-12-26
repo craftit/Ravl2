@@ -113,6 +113,7 @@ add_executable(tests
         test_LeastSquares.cc
         test_SparseLM.cc
         test_LeastSquaresBounds.cc
+        test_KalmanFilter.cc
         test_TwoViewCalibration.cc
 )
 target_compile_definitions(tests PRIVATE -DRAVL_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
@@ -130,6 +131,7 @@ target_link_libraries(
           ravl2::Ravl2Video
           ravl2::Ravl2Optimise
           ravl2::Ravl2LeastSquares
+          ravl2::Ravl2Estimation
           Catch2::Catch2WithMain
           Eigen3::Eigen)
 # The Display stack is optional (RAVL2_ENABLE_DISPLAY_STACK).
