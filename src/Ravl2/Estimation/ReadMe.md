@@ -80,10 +80,16 @@ stayed under 2, so the NIS alone hardly shows it. So:
 - Contact must be known on time: a foot used 20 ms after it lifted cost little in the trot and a great deal in the
   learned walk (0.22 m/s, 33% drift), and the gate refused under 1% of such readings.
 
-The heading came out overconfident even with fixed feet (NEES 2 to 4 per degree of freedom). This is probably the
-known failing of error-state filters linearised at the estimate, which gain information about a direction nothing
-measures (Huang, Mourikis and Roumeliotis on EKF SLAM consistency; first-estimate Jacobians or
-observability-constrained filters are the cures). Not proved here; treat the heading's variance as optimistic.
+**Heading: a known fault.** Nothing measures the heading of the body and its feet together, yet the filter gains
+information about it. EnkiKinematics saw the heading overconfident even with fixed feet (NEES 2 to 4 per degree of
+freedom). Standing still with feet that may slip it is far worse (review, 2026-12-26, in simulation: 200 Hz, four
+feet, a foot walk of 0.01 m per root Hz): after 120 s the heading was off by 0.2 to 0.8 rad against a sigma of
+0.02, and the gyro's z bias settled 2 to 7 mrad/s from the truth (0) against a sigma of 0.2 to 0.3 mrad/s, even
+from a near perfect start. The Jacobians match differences; it is the extended filter's failing, linearised at
+changing estimates (Huang, Mourikis and Roumeliotis on EKF SLAM consistency; Bloesch et al. 2012 for legged
+robots). The cures are observability-constrained Jacobians or an invariant filter (Hartley et al. 2018): not
+done yet. Until then, don't trust the heading's variance or the gyro's z bias; with feet held hard (a small walk)
+it matters less. `test/test_KalmanFilter.cc` keeps the case, marked to fail.
 
 Noise, two cautions. A reading rounded to steps of d (a servo's encoder, 0.24 to 0.6 degrees on the XGO) has
 an error of variance at least d^2 / 12, and while the robot stands still that error repeats reading after
@@ -104,7 +110,10 @@ same accelerometer as its raw readings: use one, or give both a generous noise.
 - a body turning and accelerating with position fixes: tilt within 0.25 degrees, the heading within what the
   covariance says, biases found, the final error's NEES below the 99.9% point;
 - re-initialising a foot gives the covariance and correlations expected; a known foot velocity moves the foot
-  without changing F; a state with feet won't compile without a foot walk.
+  without changing F; a state with feet won't compile without a foot walk;
+- the heading of a robot standing still within its covariance: fails (the known fault above), marked
+  `[!shouldfail]`;
+- what is refused: a walk, reading or time step that isn't finite, a step back in time, variance limits not above 0.
 
 ## Not done
 

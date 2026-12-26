@@ -891,13 +891,14 @@ namespace Ravl2::Video
   {
     // Frame n is a flat grey of 20 + 6n. Keyframes every 12 frames, B-frames, open GOPs: the decode is made to
     // fail after each number of packets in turn, so the failure falls at every place in a GOP, and every frame
-    // must still come out once, in order, with its time.
+    // must still come out once, in order, with its time. The audio alongside must too: going back to decode the
+    // video again decodes the audio again, and it used to be queued twice when the video had to go back further.
     const std::string codec = GENERATE(as<std::string> {}, "libx264", "libx265");
     INFO(codec);
     const auto path = temporaryVideoPath(".mp4");
     const int count = 40;
     {
-      nlohmann::json options {{"codec", codec}, {"fps", 30}, {"gop", 12}, {"crf", 5}};
+      nlohmann::json options {{"codec", codec}, {"fps", 30}, {"gop", 12}, {"crf", 5}, {"audio", {{"codec", "aac"}, {"channels", 1}}}};
       if(codec == "libx264")
         options["encoderOptions"] = {{"bf", 3}, {"x264-params", "open-gop=1:scenecut=0"}};
       else
@@ -909,7 +910,12 @@ namespace Ravl2::Video
         Array<PixelRGB8, 2> image({48, 64});
         const auto grey = static_cast<uint8_t>(20 + 6 * n);
         fill(image, PixelRGB8(grey, grey, grey));
-        REQUIRE(writer.value()->writeVideo(image));
+        const MediaTime time(n * 1000000 / 30);
+        REQUIRE(writer.value()->writeVideo(image, time));
+        Array<float, 2> samples({1600, 1});// 1/30 s at 48 kHz
+        for(int i = 0; i < 1600; ++i)
+          samples(i, 0) = 0.2f * float(std::sin(2.0 * 3.141592653589793 * 440.0 * double(n * 1600 + i) / 48000.0));
+        REQUIRE(writer.value()->writeAudio(AudioChunk<float>(std::move(samples), 48000), time));
       }
       REQUIRE(writer.value()->close());
     }
@@ -921,24 +927,31 @@ namespace Ravl2::Video
       REQUIRE(container.isSuccess());
       return std::dynamic_pointer_cast<FfmpegMediaContainer>(container.value());
     };
-    // Each frame's number (from its picture) and time (us).
+    // Each frame's number (from its picture; -1 for audio) and time (us), in the order delivered.
     auto readAll = [](StreamIterator &it) {
       std::vector<std::pair<int, int64_t>> frames;
       while(it.currentFrame()) {
-        auto *rgb = dynamic_cast<FrameData<Array<PixelRGB8, 2>> *>(it.currentFrame().get());
-        REQUIRE(rgb);
-        frames.emplace_back(int(std::lround((double(rgb->data()[24][32].get<ImageChannel::Green>()) - 20.0) / 6.0)), it.currentFrame()->timestamp().count());
+        int number = -1;
+        if(it.currentFrame()->streamType() == StreamType::Video) {
+          auto *rgb = dynamic_cast<FrameData<Array<PixelRGB8, 2>> *>(it.currentFrame().get());
+          REQUIRE(rgb);
+          number = int(std::lround((double(rgb->data()[24][32].get<ImageChannel::Green>()) - 20.0) / 6.0));
+        }
+        frames.emplace_back(number, it.currentFrame()->timestamp().count());
         (void)it.next();
       }
       return frames;
     };
-    const auto expected = readAll(*open()->createIterator(std::size_t(0)).value());
-    REQUIRE(expected.size() == std::size_t(count));
-    for(long after = 0; after < count; ++after) {
+    const std::vector<std::size_t> both {0, 1};
+    const auto expected = readAll(*open()->createIterator(both).value());
+    REQUIRE(std::ranges::count_if(expected, [](const auto &f) { return f.first >= 0; }) == count);
+    REQUIRE(std::ranges::count_if(expected, [](const auto &f) { return f.first < 0; }) > count);
+    const long packets = long(expected.size()) + 8;
+    for(long after = 0; after < packets; ++after) {
       INFO("fails after " << after << " packets");
       auto container = open();
       container->simulateDecoderFailure(after);
-      CHECK(readAll(*container->createIterator(std::size_t(0)).value()) == expected);
+      CHECK(readAll(*container->createIterator(both).value()) == expected);
     }
     std::filesystem::remove(path);
   }

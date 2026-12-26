@@ -259,6 +259,16 @@ TEST_CASE("KalmanFilter's variance limit holds an unmeasured direction without l
   CHECK(std::abs(once.covariance()(0, 0) - 100.0) < 1e-12);
   CHECK(std::abs(once.covariance()(0, 1) - 0.25) < 1e-15);
   CHECK(once.covariance()(1, 1) == 1.0);
+  // A limit of 0, below it, or NaN would make the covariance singular or NaN: refused.
+  CHECK_THROWS_AS(once.setVarianceLimit(Vector<double, 2>(0.0, 1.0)), std::invalid_argument);
+  CHECK_THROWS_AS(once.setVarianceLimit(Vector<double, 2>(1.0, -1.0)), std::invalid_argument);
+  CHECK_THROWS_AS(once.setVarianceLimit(Vector<double, 2>(std::nan(""), 1.0)), std::invalid_argument);
+  // A time step back, or not finite, is refused by the motion models; 0 is allowed.
+  CHECK_THROWS_AS(predictConstantVelocity<1>(once, -0.1, 1.0), std::invalid_argument);
+  CHECK_THROWS_AS(predictConstantVelocity<1>(once, std::nan(""), 1.0), std::invalid_argument);
+  KalmanFilter<Vector<double, 3>> accelerating(Vector<double, 3>::Zero(), Matrix<double, 3, 3>::Identity());
+  CHECK_THROWS_AS(predictConstantAcceleration<1>(accelerating, -0.1, 1.0), std::invalid_argument);
+  CHECK_NOTHROW(predictConstantAcceleration<1>(accelerating, 0.0, 1.0));
 
   // A tuple state starts at zero and the identity.
   KalmanFilter<std::tuple<Quaternion<double>, Vector<double, 3>>> pose;
@@ -285,6 +295,10 @@ namespace
     std::get<5>(x) = Vector<double, 3>(1.2, 1.8, 0.0);
     return x;
   }
+
+  //! Can imuPredict() be called on this filter without a walk for the extras?
+  template <typename FilterT>
+  constexpr bool predictsWithoutWalk = requires(FilterT &f, const Vector<double, 3> &v, const ImuSettings &s) { imuPredict(f, v, v, 0.01, s); };
 
   //! A Jacobian (with respect to the step) by differences, for a residual of the state.
   template <typename FnT>
@@ -314,6 +328,28 @@ TEST_CASE("imuStep's Jacobian and the IMU measurements' Jacobians match differen
   Matrix<double, N, N> Q;
   REQUIRE(imuStep(moved, F, Q, gyro, accel, dt, settings, walk, roll));
   CHECK((std::get<5>(moved) - (std::get<5>(x0) + roll * dt)).norm() < 1e-15);
+  // A known foot velocity moves the foot and leaves F and Q as they were.
+  {
+    Robot1 still = x0;
+    Matrix<double, N, N> F0;
+    Matrix<double, N, N> Q0;
+    REQUIRE(imuStep(still, F0, Q0, gyro, accel, dt, settings, walk, Vector<double, 3>::Zero().eval()));
+    CHECK(F0 == F);
+    CHECK(Q0 == Q);
+  }
+  // A state with feet must be given a walk for them: the call without one doesn't compile.
+  static_assert(!predictsWithoutWalk<KalmanFilter<Robot1>>);
+  static_assert(predictsWithoutWalk<KalmanFilter<ImuState<>>>);
+  // A walk that isn't finite is refused, changing nothing.
+  {
+    Robot1 untouched = x0;
+    CHECK(!imuStep(untouched, F, Q, gyro, accel, dt, settings, Vector<double, 3>(0.01, std::nan(""), 0.01), roll));
+    CHECK(std::get<0>(untouched).toMatrix() == std::get<0>(x0).toMatrix());
+    CHECK(std::get<1>(untouched) == std::get<1>(x0));
+    CHECK(std::get<2>(untouched) == std::get<2>(x0));
+    CHECK(std::get<5>(untouched) == std::get<5>(x0));
+    REQUIRE(imuStep(untouched, F, Q, gyro, accel, dt, settings, walk, roll));
+  }
   // F: how a step at the start carries to a step at the end.
   const Eigen::MatrixXd Fn = differences(x0, [&](Eigen::VectorXd &out, const Robot1 &x) {
     Robot1 y = x;
@@ -322,9 +358,30 @@ TEST_CASE("imuStep's Jacobian and the IMU measurements' Jacobians match differen
     REQUIRE(imuStep(y, Fi, Qi, gyro, accel, dt, settings, walk, roll));
     out = Manifold<Robot1>::local(moved, y);
   });
-  // First order in dt: the attitude's dependence on the gyro bias is off by about dt^2 |w| / 2.
-  CHECK((Fn - F).cwiseAbs().maxCoeff() < 2e-5);
-  CHECK(Q.diagonal().minCoeff() > 0);
+  // Block by block, against each block's own size: the smallest (position against the accelerometer bias) is
+  // dt^2 / 2 = 1.25e-5. First order in dt: the attitude's dependence on the gyro bias is off by about
+  // dt |w| / 2 = 0.3% of itself.
+  for(int i = 0; i < N; i += 3) {
+    for(int j = 0; j < N; j += 3) {
+      CAPTURE(i, j);
+      const double size = F.block<3, 3>(i, j).cwiseAbs().maxCoeff();
+      CHECK((Fn.block(i, j, 3, 3) - F.block<3, 3>(i, j)).cwiseAbs().maxCoeff() <= 1e-2 * size + 1e-8);
+    }
+  }
+  // Q: white noise in continuous time through the step (gyro into attitude; accelerometer into velocity and
+  // position, correlated), random walks on the biases and on the foot.
+  Matrix<double, N, N> Qexpected = Matrix<double, N, N>::Zero();
+  const double sa = settings.accelDensity * settings.accelDensity;
+  for(int k = 0; k < 3; k++) {
+    Qexpected(k, k) = settings.gyroDensity * settings.gyroDensity * dt;
+    Qexpected(3 + k, 3 + k) = sa * dt;
+    Qexpected(6 + k, 6 + k) = sa * dt * dt * dt / 3;
+    Qexpected(3 + k, 6 + k) = Qexpected(6 + k, 3 + k) = sa * dt * dt / 2;
+    Qexpected(9 + k, 9 + k) = settings.gyroBiasWalk * settings.gyroBiasWalk * dt;
+    Qexpected(12 + k, 12 + k) = settings.accelBiasWalk * settings.accelBiasWalk * dt;
+    Qexpected(15 + k, 15 + k) = walk[k] * walk[k] * dt;
+  }
+  CHECK((Q - Qexpected).cwiseAbs().maxCoeff() <= 1e-12 * Qexpected.cwiseAbs().maxCoeff());
 
   // The measurements' residuals, and their H, through a filter at x0.
   KalmanFilter<Robot1> filter(x0, Matrix<double, N, N>::Identity());
@@ -473,6 +530,61 @@ TEST_CASE("An IMU filter on a robot standing on four feet finds its tilt and its
   const Matrix<double, 3, 3> Patt = filter.partCovariance<0>();
   CHECK(std::sqrt(Patt(0, 0)) < 0.01);
   CHECK(std::sqrt(Patt(1, 1)) < 0.01);
+}
+
+// Known fault (2026-12-26 review): on a robot standing still with feet that may slip (a walk of 0.01 m per root
+// Hz), nothing measures the heading of body and feet together, but its variance shrinks, and the gyro's z bias
+// settles on a wrong value with a small variance; the heading then drifts far outside its covariance (seed 1:
+// -0.83 rad against a sigma of 0.018 after 120 s). The Jacobians match differences: it is the extended filter's
+// linearisation at changing estimates (Bloesch 2012), to be cured by an observability-constrained or invariant
+// filter. Marked shouldfail until then: when it starts to pass, take the mark off.
+TEST_CASE("An IMU filter on a robot standing still keeps its heading within its covariance", "[!shouldfail]")
+{
+  std::mt19937 rng(1);
+  std::normal_distribution<double> noise(0.0, 1.0);
+  const ImuSettings settings;
+  const double rate = 200.0;
+  const double dt = 1.0 / rate;
+  const std::array<Vector<double, 3>, 4> feet {Vector<double, 3>(0.2, 0.15, 0.0), Vector<double, 3>(0.2, -0.15, 0.0), Vector<double, 3>(-0.2, 0.15, 0.0),
+                                               Vector<double, 3>(-0.2, -0.15, 0.0)};
+  const Vector<double, 3> body(0.0, 0.0, 0.3);
+  const double footSigma = 0.002;
+  const Matrix<double, 3, 3> footCov = Matrix<double, 3, 3>::Identity() * footSigma * footSigma;
+  auto footReading = [&](size_t k) { return (feet[k] - body + footSigma * Vector<double, 3>(noise(rng), noise(rng), noise(rng))).eval(); };
+  Robot4 start;
+  std::get<0>(start) = Quaternion<double>::identity();
+  std::get<1>(start).setZero();
+  std::get<2>(start) = body;
+  std::get<3>(start).setZero();
+  std::get<4>(start).setZero();
+  Matrix<double, 27, 27> P0 = Matrix<double, 27, 27>::Identity() * 1e-4;
+  P0.diagonal().segment<3>(0).setConstant(1e-2);
+  P0.diagonal().segment<3>(9).setConstant(1e-2);
+  KalmanFilter<Robot4> filter(start, P0);
+  resetFootPosition<0>(filter, footReading(0), footCov);
+  resetFootPosition<1>(filter, footReading(1), footCov);
+  resetFootPosition<2>(filter, footReading(2), footCov);
+  resetFootPosition<3>(filter, footReading(3), footCov);
+  const Vector<double, 12> footWalk = Vector<double, 12>::Constant(0.01);
+  for(int k = 0; k < int(120 * rate); k++) {
+    const Vector<double, 3> gyro = settings.gyroDensity * std::sqrt(rate) * Vector<double, 3>(noise(rng), noise(rng), noise(rng));
+    const Vector<double, 3> accel = -settings.gravity + settings.accelDensity * std::sqrt(rate) * Vector<double, 3>(noise(rng), noise(rng), noise(rng));
+    REQUIRE(imuPredict(filter, gyro, accel, dt, settings, footWalk));
+    if(k % 2 == 0) {
+      updateFootPosition<0>(filter, footReading(0), footCov);
+      updateFootPosition<1>(filter, footReading(1), footCov);
+      updateFootPosition<2>(filter, footReading(2), footCov);
+      updateFootPosition<3>(filter, footReading(3), footCov);
+    }
+  }
+  // The truth: level, heading 0, no bias. Each within 99.9% of chi-square for 1 degree of freedom (3.29 sigma).
+  const double heading = std::get<0>(filter.state()).rotationVector()[2];
+  const double headingSigma = std::sqrt(filter.covariance()(2, 2));
+  const double biasZ = std::get<3>(filter.state())[2];
+  const double biasSigma = std::sqrt(filter.covariance()(11, 11));
+  CAPTURE(heading, headingSigma, biasZ, biasSigma);
+  CHECK(std::abs(heading) < 3.29 * headingSigma);
+  CHECK(std::abs(biasZ) < 3.29 * biasSigma);
 }
 
 TEST_CASE("An IMU filter follows a body turning and accelerating, with position fixes, within its covariance")

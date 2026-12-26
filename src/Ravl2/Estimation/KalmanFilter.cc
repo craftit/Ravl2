@@ -1,4 +1,5 @@
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 #include <fmt/format.h>
 #include "Ravl2/Estimation/KalmanFilter.hh"
@@ -7,13 +8,23 @@ namespace Ravl2
 {
   namespace
   {
+    //! log Gamma(a) for a a whole or half number from 1/2 up, by Gamma(a + 1) = a Gamma(a) from Gamma(1) = 1 or
+    //! Gamma(1/2) = sqrt(pi). std::lgamma writes the global signgam, so isn't safe to call from several threads.
+    double logGammaHalf(int twiceA)
+    {
+      double value = twiceA % 2 == 0 ? 0.0 : 0.5 * std::log(std::numbers::pi);
+      for(int twice = twiceA % 2 == 0 ? 2 : 1; twice < twiceA; twice += 2)
+        value += std::log(0.5 * twice);
+      return value;
+    }
+
     //! The regularised lower incomplete gamma function P(a, x), by its series below a + 1 and its continued
-    //! fraction above (Lentz's method), to double precision.
-    double gammaP(double a, double x)
+    //! fraction above (Lentz's method), to double precision. logGammaA is log Gamma(a).
+    double gammaP(double a, double x, double logGammaA)
     {
       if(x <= 0)
         return 0.0;
-      const double logPrefix = a * std::log(x) - x - std::lgamma(a);
+      const double logPrefix = a * std::log(x) - x - logGammaA;
       if(x < a + 1) {
         double term = 1.0 / a;
         double sum = term;
@@ -57,13 +68,14 @@ namespace Ravl2
       throw std::invalid_argument(fmt::format("chiSquareGate: {} degrees of freedom; 1 to 1000 are handled.", dof));
     // The chi-square CDF with k degrees of freedom is P(k / 2, x / 2): find x by bisection, then polish.
     const double a = 0.5 * dof;
+    const double logGammaA = logGammaHalf(dof);
     double low = 0.0;
     double high = static_cast<double>(dof) + 10.0 * std::sqrt(2.0 * dof) + 50.0;
-    while(gammaP(a, 0.5 * high) < probability)
+    while(gammaP(a, 0.5 * high, logGammaA) < probability)
       high *= 2;
     for(int i = 0; i < 200 && high - low > 1e-13 * high; i++) {
       const double mid = 0.5 * (low + high);
-      (gammaP(a, 0.5 * mid) < probability ? low : high) = mid;
+      (gammaP(a, 0.5 * mid, logGammaA) < probability ? low : high) = mid;
     }
     return 0.5 * (low + high);
   }

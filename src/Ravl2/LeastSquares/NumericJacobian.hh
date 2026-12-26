@@ -114,7 +114,8 @@ namespace Ravl2
   //! @param x The state: any type with a Manifold, or an Eigen::VectorXd.
   //! @param how Steps and bounds. A degree of freedom whose bounds leave no room for a step gets a column of zeros.
   //! @return False if a residual was not finite (at x, or at a step from it); J is then not to be used.
-  //! @throws std::invalid_argument if the steps or bounds are the wrong size, or a step isn't above 0;
+  //! @throws std::invalid_argument if the steps or bounds are the wrong size, a step isn't above 0, or x is
+  //!         outside its bounds (SparseLM moves its state inside them before it asks for a Jacobian);
   //!         std::runtime_error if the residual's size changes from one call to another.
   template <typename StateT, typename ResidualT>
   bool numericJacobian(Eigen::VectorXd &r, Eigen::MatrixXd &J, ResidualT &&residual, const StateT &x, const NumericDifferences &how)
@@ -131,6 +132,13 @@ namespace Ravl2
       }
       if(how.lower.size() != n || how.upper.size() != n)
         throw std::invalid_argument(fmt::format("numericJacobian: bounds of {} and {} elements for {} degrees of freedom.", how.lower.size(), how.upper.size(), n));
+      if constexpr(detail::isDoubleVector<StateT>()) {
+        for(Eigen::Index i = 0; i < n; i++) {
+          const double value = detail::elementOf(x, i);
+          if(!(how.lower[i] <= how.upper[i]) || !(value >= how.lower[i] && value <= how.upper[i]))
+            throw std::invalid_argument(fmt::format("numericJacobian: element {} is {}, outside its bounds [{}, {}].", i, value, how.lower[i], how.upper[i]));
+        }
+      }
     }
 
     residual(r, x);

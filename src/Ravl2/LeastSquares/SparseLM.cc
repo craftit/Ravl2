@@ -1138,7 +1138,14 @@ namespace Ravl2
   void SparseLM::clearBounds(Block block)
   {
     std::erase_if(m_bounds, [&](const Bounds &bounds) { return bounds.block == block.index; });
-    m_held.clear();
+    // Only this block's elements stop being held; the others' still describe the last solve.
+    const BlockInfo &info = m_blocks.at(block.index);
+    if(!m_layoutValid) {
+      m_held.clear();
+      return;
+    }
+    const auto first = static_cast<Eigen::Index>(info.offset);
+    std::erase_if(m_held, [&](Eigen::Index k) { return k >= first && k < first + info.size; });
   }
 
   bool SparseLM::isHeldAtBound(Block block, int index) const

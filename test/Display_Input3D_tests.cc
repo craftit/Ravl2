@@ -15,15 +15,35 @@ namespace Ravl2::DebugDisplay
 {
   TEST_CASE("Dragging in a 3D view orbits and pans its camera, and scrolling zooms")
   {
-    // The windows are built only when the display isn't headless, which an earlier test may have made it.
-    const bool wasHeadless = isHeadless();
+    // The windows are built only when the display isn't headless, which an earlier test may have made it. All is
+    // put back however the test ends (a failed REQUIRE throws), so later display tests start as they would alone.
+    struct Restore {
+      bool wasHeadless = isHeadless();
+      bool bgfxUp = false;
+      bool imguiUp = false;
+      Restore(const Restore &) = delete;
+      Restore &operator=(const Restore &) = delete;
+      Restore() = default;
+      ~Restore()
+      {
+        if(imguiUp)
+          ImGui::DestroyContext();
+        if(bgfxUp) {
+          shutdownRender3D();
+          bgfx::shutdown();
+        }
+        setHeadless(wasHeadless);
+      }
+    } restore;
     setHeadless(false);
     bgfx::Init init;
     init.type = bgfx::RendererType::Noop;
     init.resolution.width = 1280;
     init.resolution.height = 720;
     REQUIRE(bgfx::init(init));
+    restore.bgfxUp = true;
     ImGui::CreateContext();
+    restore.imguiUp = true;
     ImGuiIO &io = ImGui::GetIO();
     io.DisplaySize = ImVec2(1280, 720);
     io.IniFilename = nullptr;
@@ -92,9 +112,5 @@ namespace Ravl2::DebugDisplay
       frame();
       CHECK(view.camera.distance < distance);
     }
-    ImGui::DestroyContext();
-    shutdownRender3D();
-    bgfx::shutdown();
-    setHeadless(wasHeadless);
   }
 }// namespace Ravl2::DebugDisplay

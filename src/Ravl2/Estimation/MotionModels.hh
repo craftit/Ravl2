@@ -15,10 +15,13 @@ namespace Ravl2
   //! acceleration's standard deviation over one second, in the positions' units per s^2 per root Hz), each axis
   //! gets q^2 [dt^3/3, dt^2/2; dt^2/2, dt].
   //! @param dt The time step, in seconds (or whatever unit the velocities are per). Not negative.
+  //! @throws std::invalid_argument if dt is negative or not finite.
   //! @param accelerationDensity q for each axis.
   template <int D, typename RealT>
   void predictConstantVelocity(KalmanFilter<Vector<double, 2 * D>, RealT> &filter, double dt, const Vector<double, D> &accelerationDensity)
   {
+    if(!(dt >= 0) || !std::isfinite(dt))
+      throw std::invalid_argument("predictConstantVelocity: the time step must be finite and not negative.");
     auto &x = filter.state();
     x.template head<D>() += dt * x.template tail<D>();
     Matrix<double, 2 * D, 2 * D> F = Matrix<double, 2 * D, 2 * D>::Identity();
@@ -43,9 +46,12 @@ namespace Ravl2
   //! @brief Constant acceleration in D dimensions: the state is D positions, D velocities, then D accelerations.
   //! The noise is a white random jerk of density q per axis: q^2 [dt^5/20, dt^4/8, dt^3/6; dt^4/8, dt^3/3, dt^2/2;
   //! dt^3/6, dt^2/2, dt].
+  //! @throws std::invalid_argument if dt is negative or not finite.
   template <int D, typename RealT>
   void predictConstantAcceleration(KalmanFilter<Vector<double, 3 * D>, RealT> &filter, double dt, const Vector<double, D> &jerkDensity)
   {
+    if(!(dt >= 0) || !std::isfinite(dt))
+      throw std::invalid_argument("predictConstantAcceleration: the time step must be finite and not negative.");
     auto &x = filter.state();
     x.template head<D>() += dt * x.template segment<D>(D) + (0.5 * dt * dt) * x.template tail<D>();
     x.template segment<D>(D) += dt * x.template tail<D>();

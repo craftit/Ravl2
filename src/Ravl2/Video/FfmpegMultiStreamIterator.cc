@@ -2293,6 +2293,12 @@ namespace Ravl2::Video
       {
         recovery.seekPoint = std::max(start, recovery.seekPoint - recovery.back);
         recovery.back *= 4;
+        // Other streams' frames queued since the last seek will be decoded again too: don't queue them twice.
+        if (m_dropUpTo.size() < m_streamReached.size())
+          m_dropUpTo.resize(m_streamReached.size(), std::numeric_limits<int64_t>::min());
+        for (std::size_t i = 0; i < m_streamReached.size(); i++)
+          if (i != recovery.localIndex)
+            m_dropUpTo[i] = std::max(m_dropUpTo[i], m_streamReached[i]);
         if (seekForRecovery(recovery.localIndex, recovery.seekPoint))
           return false;
       }

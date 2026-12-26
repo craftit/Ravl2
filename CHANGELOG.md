@@ -25,7 +25,19 @@ may have relied on or worked around: check code that uses them.
 - **Binary cereal files holding more than one object** were corrupted when written (the header was overwritten) and
   can't be read; re-create them. Single-object files are unaffected.
 
+### Known problems
+- The IMU filter's heading (`Estimation/ImuModel.hh`): on a robot standing still with feet that may slip, its
+  variance shrinks though nothing measures it, and the gyro's z bias settles wrong. See "Heading: a known fault"
+  in `src/Ravl2/Estimation/ReadMe.md`.
+
 ### Changed
+- `CmaesOptimise::minimise()` throws `std::invalid_argument` for a budget too small for one generation (it
+  answered an unevaluated point) and for noisy mode with 0 final repeats (it answered NaN).
+- `numericJacobian()` throws `std::invalid_argument` for a state outside its bounds, or bounds the wrong way round.
+- `SparseLM::clearBounds(block)` keeps the other blocks' holds (it cleared all of them).
+- `KalmanFilter::setVarianceLimit()` refuses limits not above 0, `predictConstantVelocity()` and
+  `predictConstantAcceleration()` a negative or non-finite time step, `imuStep()`/`imuPredict()` a walk that isn't
+  finite.
 - `ApplyAngularVelocity()` (`Geometry/Quaternion.hh`) turns by the rotation vector angularVelocity * duration,
   exactly, applied on the right as before (body frame). It took that vector as Euler angles, right only for a turn
   about one axis or a small one: about (1,1,1), 10 degrees came out 0.5 degrees wrong and 90 degrees 33. Results
@@ -375,6 +387,9 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- Video: when a decoder replaced part way through a file had to go back twice to find a frame it could decode
+  from, the other streams' frames (audio) came out twice.
+- `chiSquareGate()` is safe to call from several threads (it used `std::lgamma`, which writes a global).
 - Video: a hardware decoder (NVDEC) that failed part way through a file lost the rest of the stream: each later
   packet failed and was skipped. Now the stream goes on with the software decoder, decoding again from a
   keyframe at or before the last frame delivered (going further back where a file's B-frames or open GOPs need

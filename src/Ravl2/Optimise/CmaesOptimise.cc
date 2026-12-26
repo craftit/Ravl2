@@ -8,6 +8,7 @@
 #include <random>
 #include <stdexcept>
 #include <vector>
+#include <fmt/format.h>
 #include <spdlog/spdlog.h>
 #include "Ravl2/Threads.hh"
 #include "Ravl2/Optimise/CmaesOptimise.hh"
@@ -139,6 +140,11 @@ namespace Ravl2
     const size_t firstLambda = mPopulationSize > 0 ? mPopulationSize : 4 + static_cast<size_t>(std::floor(3.0 * std::log(nd)));
     if(firstLambda < 2)
       throw std::invalid_argument("CmaesOptimise: the population must be at least 2.");
+    if(mNoisy && mFinalRepeats == 0)
+      throw std::invalid_argument("CmaesOptimise: noisy needs at least one final repeat to judge the answer by.");
+    if(firstLambda + (mNoisy ? mFinalRepeats : 0) > mMaxEvaluations)
+      throw std::invalid_argument(fmt::format("CmaesOptimise: {} evaluations are too few for one generation of {}{}.", mMaxEvaluations, firstLambda,
+                                              mNoisy ? fmt::format(" and {} final repeats", mFinalRepeats) : std::string()));
 
     auto toDomain = [&](const VectorXd &y) {
       VectorT<RealT> x(n);

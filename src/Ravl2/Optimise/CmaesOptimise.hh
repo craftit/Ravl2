@@ -18,7 +18,9 @@ namespace Ravl2
     MaxEvaluations,//!< The budget of evaluations was spent.
     StepTolerance,//!< The search distribution shrank below tolX: converged.
     CostTolerance,//!< The best cost of each generation stopped changing (tolFun): converged.
-    Stalled//!< The distribution stopped moving (its steps no longer change the mean): numerically stuck.
+    //! Numerically stuck: the distribution stopped moving (its steps no longer change the mean), or its shape
+    //! became too narrow in one direction to go on (axis lengths over 1e7 to 1).
+    Stalled
   };
 
   //! The name of a stop reason.
@@ -67,8 +69,9 @@ namespace Ravl2
   //!
   //! Repeatable: with a fixed seed (the default) a run gives the same answer each time and whatever maxThreads is:
   //! the samples are drawn before they are evaluated, and ranked by cost, then by their place in the population.
-  //! The normal deviates are made here from the generator's raw output, not by std::normal_distribution, so they
-  //! are the same with any standard library.
+  //! Across platforms and builds it is close but not the same to the bit: the normal deviates are made here from
+  //! the generator's raw output (std::normal_distribution differs between standard libraries), but through the
+  //! platform's log, sin and cos, and the covariance's eigenvectors depend on the instructions Eigen uses.
   //!
   //! Thread safety: minimise() may be called from several threads on one CmaesOptimise. The cost function is
   //! called from up to maxThreads threads at once.
@@ -88,6 +91,9 @@ namespace Ravl2
     //! @param func The cost. A cost that isn't finite counts as worse than any other.
     //! @param start Where to centre the first generation; the domain's centre if empty.
     //! @return The answer and its cost.
+    //! @throws std::invalid_argument if the domain isn't finite with max above min, the population is under 2,
+    //!         noisy with finalRepeats 0, or maxEvaluations is too few for one generation (with finalRepeats
+    //!         when noisy).
     [[nodiscard]] std::tuple<VectorT<RealT>, RealT> minimise(const CostDomain<RealT> &domain, const std::function<RealT(const VectorT<RealT> &)> &func,
                                                              const VectorT<RealT> &start = VectorT<RealT>()) const override;
 
@@ -110,13 +116,14 @@ namespace Ravl2
     {
       mInitialSigma = sigma;
     }
-    //! Stop when the distribution's spread in every direction is below this share of the ranges (default 1e-6).
+    //! Stop when the distribution's spread in every direction, and its recent movement (the evolution path), are
+    //! below this share of the ranges (default 1e-6).
     void setStepTolerance(double tolerance)
     {
       mTolX = tolerance;
     }
-    //! Stop when the best cost of each of the last 10 + 30 n / lambda generations lies within this of each
-    //! other (default 1e-12; 0 turns it off, as it should be for noisy costs).
+    //! Stop when the best cost of each of the last 10 + 30 n / lambda generations, and all the costs of the
+    //! latest, lie within this of each other (default 1e-12; 0 turns it off, as it should be for noisy costs).
     void setCostTolerance(double tolerance)
     {
       mTolFun = tolerance;
@@ -144,7 +151,7 @@ namespace Ravl2
     {
       mRestarts = restarts;
     }
-    //! The random seed (default 42).
+    //! The random seed (default 42). From a configuration, up to 2^32 - 1.
     void setSeed(uint64_t seed)
     {
       mSeed = seed;

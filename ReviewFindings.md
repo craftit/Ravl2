@@ -190,6 +190,49 @@ GL notes: GL-1/GL-2 were checked by build and reading only (no display here).
 
 ---
 
+## Review of 2026-12-26 (the work since `a224af7`)
+
+Four independent reviewers: LeastSquares bounds and numeric Jacobians, the Estimation module, CMA-ES, and the
+smaller fixes (video decoder recovery, two-view start, 3D view input, threads, rasteriser, quaternions).
+
+- [x] **VID-16** `FfmpegMultiStreamIterator.cc` `queueFrame()` — when a replaced decoder had to seek back a second
+  time, other streams' frames queued since the first seek were decoded and queued again (audio 189 to 191 frames
+  for 188, times going back). *(verified; the test now has an audio track and fails without the fix)*
+- [ ] **VID-17** `FfmpegMultiStreamIterator.cc` `seekForRecovery()` — in a file without timestamps, frames
+  decoded again are timed from the time asked for, not the keyframe the demuxer landed on. `seek()` estimates
+  the same way; such files rarely seek well. Open, low.
+- [x] **LSQ-1** `SparseLM` — with `finalLinearisation` off, `heldAtBounds()` describes the state before the last
+  step (the final one isn't linearised): documented, and tested.
+- [x] **LSQ-2** `SparseLM::clearBounds(block)` cleared every block's holds: now only that block's.
+- [x] **LSQ-3** Equal bounds were said to be like `setFixed()`; they hold the element in each step but leave it an
+  unknown of the covariance and the pivot reports: documented. `numericJacobian()` now refuses a state outside
+  its bounds and bounds the wrong way round. Tests added: equal bounds, a free element at its bound pushed
+  outwards, bounds with sparse (interior) elimination.
+- [ ] **LSQ-4** A step cut short by a bound keeps the uncut step's predicted gain, so damping rises more than it
+  should (rejected iterations, not a wrong result). Open, low.
+- [ ] **EST-1** **Heading of the IMU filter**: on a robot standing still with feet that may slip, the heading's
+  variance shrinks though nothing measures it, and the gyro's z bias settles wrong (seed 1: heading -0.83 rad
+  against sigma 0.018 after 120 s). The Jacobians match differences: the extended filter's linearisation at
+  changing estimates. Cure: observability-constrained Jacobians or an invariant filter. Documented in the
+  Estimation ReadMe; the test is marked `[!shouldfail]`. Open.
+- [x] **EST-2** A foot walk that isn't finite is refused; `setVarianceLimit()` refuses limits not above 0; the
+  motion models refuse a negative or non-finite time step.
+- [x] **EST-3** `chiSquareGate()` used `std::lgamma`, which writes the global `signgam` (a data race between
+  threads): log Gamma at whole and half numbers is now computed directly.
+- [x] **EST-4** `updateUpDirection()`'s innovation has 2 degrees of freedom, not 3: its gate's doc says so.
+- [x] **EST-5** Tests: F is checked block by block against each block's size (deleting the smallest block passed
+  before), Q against the white-noise model, a known foot velocity leaves F and Q alone, feet need a walk to
+  compile.
+- [x] **OPT-7** `CmaesOptimise` — a budget under one generation returned the domain's centre with an infinite cost
+  and no evaluation, and noisy with 0 final repeats a NaN cost: both now throw.
+- [x] **OPT-8** `CmaesOptimise` claimed the same answer with any standard library; it goes through the platform's
+  log, sin and cos and Eigen's eigensolver, so it is the same for a build and any thread count, close but not
+  bit-identical across platforms: documented. The stop tests' docs completed; a configured seed is 32 bits.
+- [ ] **OPT-9** `CmaesOptimise` uses reflected steps in its updates unclipped (Hansen clips a repaired step's
+  Mahalanobis length). No harm seen on correlated valleys with their minimum on a bound. Open, low.
+- [x] **TEST-3** `Display_Input3D_tests.cc` left bgfx and ImGui up and headless off if a REQUIRE failed: now put
+  back by a guard.
+
 ## Gaps
 
 - [ ] **GAP-1** Region growing stack (`RegionGrow*.hh`, `RegionSet.hh`, `SegmentRegion.hh`, `PixelClassify*`, `PixelSelectStack`, `BlueScreen`, `ChromaThreshold`) is unported RAVL1 code, not built.

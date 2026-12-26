@@ -113,7 +113,7 @@ TEST_CASE("SparseLM holds an unknown at its bound and solves for the rest, as th
   CHECK(free.finalCost < report.finalCost);
 }
 
-TEST_CASE("SparseLM's bounds hold kept blocks linked through eliminated ones, factorised densely or sparsely")
+TEST_CASE("SparseLM's bounds hold kept blocks linked through eliminated ones, factorised densely or sparsely, or with points eliminated sparsely")
 {
   // Six scales s_k, each seeing points p_j (eliminated) as s_k p_j; a prior on each point fixes the scale.
   const std::vector<double> truth {1.0, 1.2, 0.9, 1.1, 1.05, 0.95};
@@ -133,8 +133,10 @@ TEST_CASE("SparseLM's bounds hold kept blocks linked through eliminated ones, fa
       seen.push_back({k, j, truth[k] * measured[j]});
   }
 
-  for(const bool sparse : {false, true}) {
-    CAPTURE(sparse);
+  // 0: dense; 1: kept blocks factorised sparsely; 2: points eliminated by a sparse factorisation (interior).
+  for(const int mode : {0, 1, 2}) {
+    CAPTURE(mode);
+    const bool sparse = mode == 1;
     // Bounded: s1 <= 1.1 and s2 >= 1.0 are in the way; 1.0 <= s4 <= 1.1 isn't.
     auto solve = [&](std::vector<double> &s, std::vector<Vector<double, 2>> &points, bool bounds, const std::vector<size_t> &hold) {
       SparseLM lm;
@@ -145,7 +147,7 @@ TEST_CASE("SparseLM's bounds hold kept blocks linked through eliminated ones, fa
       for(auto &v : s)
         sIds.push_back(lm.addBlock(v));
       for(auto &pt : points)
-        pIds.push_back(lm.addBlock(pt, Eliminate::Schur));
+        pIds.push_back(lm.addBlock(pt, mode == 2 ? Eliminate::Sparse : Eliminate::Schur));
       if(bounds) {
         lm.setBounds(sIds[1], -inf, 1.1);
         lm.setBounds(sIds[2], 1.0, inf);
@@ -191,6 +193,77 @@ TEST_CASE("SparseLM's bounds hold kept blocks linked through eliminated ones, fa
     for(size_t j = 0; j < points.size(); j++)
       CHECK((points[j] - pointsRef[j]).norm() < 1e-7);
   }
+}
+
+TEST_CASE("SparseLM's equal bounds pin an element, a free element at its bound may leave it, and clearing one block's bounds keeps the others' holds")
+{
+  // x, y with x >= 0 and the cost 100 (x - y)^2 + (y + 1)^2: the minimum is x = 0, y = -1/101. At x = 0 the
+  // gradient points inwards for x (nothing holds it) while the coupled step first pushes x out: it must stay 0.
+  for(const double y0 : {0.1, 1.0, 10.0}) {
+    CAPTURE(y0);
+    Eigen::VectorXd p(2);
+    p << 0.0, y0;
+    SparseLM lm;
+    const auto id = lm.addBlock(p);
+    lm.setBounds(id, Eigen::Vector2d(0, -inf), Eigen::Vector2d(inf, inf));
+    LMOptions options;
+    options.maxIterations = 200;
+    const SolveReport report = lm.solve(options, [&](auto &acc) {
+      acc.add(0, Vector<double, 1>(10 * (p[0] - p[1])), 1.0, acc.block(id, Matrix<double, 1, 2>(10, -10)));
+      acc.add(0, Vector<double, 1>(p[1] + 1), 1.0, acc.block(id, Matrix<double, 1, 2>(0, 1)));
+    });
+    CHECK(report.converged());
+    CHECK(p[0] == 0.0);
+    CHECK(std::abs(p[1] + 1.0 / 101.0) < 1e-7);
+    CHECK(lm.heldAtBounds() == 1);
+  }
+
+  // Equal bounds pin an element (moved there from its start) and count as held.
+  Eigen::VectorXd p(2);
+  p << 3.0, 2.0;
+  double z = 4.0;
+  SparseLM lm;
+  const auto id = lm.addBlock(p);
+  const auto zid = lm.addBlock(z);
+  lm.setBounds(id, Eigen::Vector2d(1, -inf), Eigen::Vector2d(1, inf));
+  lm.setBounds(zid, 0.0, 1.0);
+  auto terms = [&](auto &acc) {
+    acc.add(0, Vector<double, 2>(p[0] - 5, p[1] - 5), 1.0, acc.block(id, Matrix<double, 2, 2>::Identity().eval()));
+    acc.add(0, Vector<double, 1>(z - 3), 1.0, acc.block(zid, Matrix<double, 1, 1>(1)));
+  };
+  LMOptions options;
+  const SolveReport report = lm.solve(options, terms);
+  CHECK(report.converged());
+  CHECK(p[0] == 1.0);
+  CHECK(std::abs(p[1] - 5.0) < 1e-9);
+  CHECK(z == 1.0);
+  CHECK(lm.heldAtBounds() == 2);
+  CHECK(lm.isHeldAtBound(id, 0));
+  CHECK(lm.isHeldAtBound(zid, 0));
+
+  // Clearing p's bounds leaves z's hold as the solve found it.
+  lm.clearBounds(id);
+  CHECK(lm.heldAtBounds() == 1);
+  CHECK(!lm.isHeldAtBound(id, 0));
+  CHECK(lm.isHeldAtBound(zid, 0));
+
+  // Without a final linearisation the holds describe the state before the last step: z reaching its bound on
+  // the only step isn't seen.
+  double w = 1.0;
+  SparseLM single;
+  const auto wid = single.addBlock(w);
+  single.setBounds(wid, 0.5, inf);
+  LMOptions once;
+  once.maxIterations = 1;
+  once.finalLinearisation = false;
+  (void)single.solve(once, [&](auto &acc) { acc.add(0, Vector<double, 1>(w), 1.0, acc.block(wid, Matrix<double, 1, 1>(1))); });
+  CHECK(w == 0.5);
+  CHECK(single.heldAtBounds() == 0);
+  once.finalLinearisation = true;
+  w = 1.0;
+  (void)single.solve(once, [&](auto &acc) { acc.add(0, Vector<double, 1>(w), 1.0, acc.block(wid, Matrix<double, 1, 1>(1))); });
+  CHECK(w == 0.5);
+  CHECK(single.heldAtBounds() == 1);
 }
 
 TEST_CASE("SparseLM's bounds are checked when they are set")
@@ -267,6 +340,13 @@ TEST_CASE("numericJacobian matches the analytic Jacobian through a Manifold, and
   x[1] = 1.9999998;
   REQUIRE(numericJacobian(r, Jq, quadratic, x, bounded));
   CHECK(std::abs(Jq(1, 1) - 4.0) < 1e-5);
+  // A state outside its bounds, or bounds the wrong way round, are refused before the residual is called.
+  x[1] = 2.5;
+  CHECK_THROWS_AS(numericJacobian(r, Jq, quadratic, x, bounded), std::invalid_argument);
+  x[1] = 1.9999998;
+  bounded.lower[0] = 1.0;
+  bounded.upper[0] = 0.0;
+  CHECK_THROWS_AS(numericJacobian(r, Jq, quadratic, x, bounded), std::invalid_argument);
 
   // Errors: steps of the wrong size, a step of 0, a residual that changes size, bounds on a pose.
   how.steps = Eigen::VectorXd::Constant(5, 1e-3);

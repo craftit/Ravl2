@@ -182,6 +182,22 @@ TEST_CASE("CmaesOptimise with noisy costs answers the distribution's mean, near 
   const auto [bx, bcost] = cmaes.minimise(domain, noisy);
   const float trueCost = (bx.array() - 0.3f).square().sum();
   CHECK(bcost < trueCost - 0.05f);
+
+  // Noisy with restarts on 4 threads: every call counted, and the budget kept to the last evaluation.
+  cmaes.setNoisy(true);
+  cmaes.setRestarts(5);
+  cmaes.setStepTolerance(1e-3);// so runs end and restart within the budget
+  cmaes.setMaxThreads(4);
+  cmaes.setMaxEvaluations(3000);
+  std::atomic<size_t> calls = 0;
+  const auto [rx, rcost] = cmaes.minimise(domain, [&](const VectorT<float> &p) {
+    calls++;
+    return (p.array() - 0.3f).square().sum();// noiseless: the noise source isn't safe across threads
+  }, VectorT<float>(), report);
+  CHECK(calls == report.evaluations);
+  CHECK(report.evaluations <= 3000);
+  CHECK(report.restarts >= 1);
+  CHECK((rx.array() - 0.3f).abs().maxCoeff() < 0.01f);
 }
 
 TEST_CASE("CmaesOptimise is made by name from a configuration, and refuses domains it can't search")
@@ -198,5 +214,18 @@ TEST_CASE("CmaesOptimise is made by name from a configuration, and refuses domai
   CHECK_THROWS_AS(cmaes.minimise(CostDomain<float>({0.0f}, {0.0f}), rosenbrock), std::invalid_argument);
   CHECK_THROWS_AS(cmaes.minimise(CostDomain<float>({0.0f}, {std::numeric_limits<float>::infinity()}), rosenbrock), std::invalid_argument);
   cmaes.setPopulationSize(1);
+  CHECK_THROWS_AS(cmaes.minimise(domain, rosenbrock), std::invalid_argument);
+  // Too few evaluations for one generation (6 for 2 unknowns), with or without the noisy final repeats; and noisy
+  // with no repeats to judge by.
+  cmaes.setPopulationSize(0);
+  cmaes.setMaxEvaluations(5);
+  CHECK_THROWS_AS(cmaes.minimise(domain, rosenbrock), std::invalid_argument);
+  cmaes.setMaxEvaluations(6);
+  CHECK_NOTHROW(cmaes.minimise(domain, rosenbrock));
+  cmaes.setNoisy(true);
+  CHECK_THROWS_AS(cmaes.minimise(domain, rosenbrock), std::invalid_argument);
+  cmaes.setMaxEvaluations(11);
+  CHECK_NOTHROW(cmaes.minimise(domain, rosenbrock));
+  cmaes.setFinalRepeats(0);
   CHECK_THROWS_AS(cmaes.minimise(domain, rosenbrock), std::invalid_argument);
 }

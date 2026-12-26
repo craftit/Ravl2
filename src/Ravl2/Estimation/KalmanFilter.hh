@@ -36,6 +36,7 @@
 
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 #include <tuple>
 #include "Ravl2/LeastSquares/Manifold.hh"
 
@@ -175,8 +176,11 @@ namespace Ravl2
     //! For directions nothing measures (a robot's position and heading), whose variance grows without end: in
     //! float it would in time lose the rest. A variance above its limit is scaled down with its row and column,
     //! keeping the correlations. Infinity (the default) for no limit.
+    //! @throws std::invalid_argument if a limit isn't above 0 (NaN included).
     void setVarianceLimit(const StepT &limit)
     {
+      if(!(limit.array() > RealT(0)).all())
+        throw std::invalid_argument("KalmanFilter::setVarianceLimit: each limit must be above 0.");
       m_varianceLimit = limit;
     }
 

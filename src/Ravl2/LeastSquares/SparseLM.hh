@@ -262,7 +262,10 @@ namespace Ravl2
     //! @param block A block of plain doubles moved by adding its step: a double, a Vector<double, N>, or an
     //!        Eigen::VectorXd; kept (Eliminate::No), not eliminated.
     //! @param lower,upper One value for each element of the block; -infinity or +infinity for no bound.
-    //!        lower <= upper; equal bounds hold an element (setFixed() holds a whole block more cheaply).
+    //!        lower <= upper. Equal bounds hold an element still in each step (and it always counts in
+    //!        heldAtBounds()), but unlike setFixed() it stays an unknown of the problem: computeCovariance() and
+    //!        the pivot reports treat it as free, so one that no term depends on reads as unconstrained. To take a
+    //!        whole block out, use setFixed().
     //! @throws std::invalid_argument if the block can't be bounded or the bounds are the wrong size or order.
     void setBounds(Block block, const Eigen::VectorXd &lower, const Eigen::VectorXd &upper);
 
@@ -276,13 +279,16 @@ namespace Ravl2
     void clearBounds(Block block);
 
     //! @brief How many elements were held at a bound at the final state of the last solve: at it, with the
-    //! cost falling outwards. Zero when no bound is in the way of the minimum.
+    //! cost falling outwards (or with equal bounds). Zero when no bound is in the way of the minimum.
+    //! With SolveOptions::finalLinearisation off the final state isn't linearised, so this describes the last
+    //! state that was: the one before the last step.
     [[nodiscard]] size_t heldAtBounds() const
     {
       return m_held.size();
     }
 
-    //! Was element 'index' of a block held at one of its bounds at the final state of the last solve?
+    //! Was element 'index' of a block held at one of its bounds at the final state of the last solve? As
+    //! heldAtBounds(), with finalLinearisation off it describes the state before the last step.
     [[nodiscard]] bool isHeldAtBound(Block block, int index) const;
 
     //! The number of blocks registered (not counting any removed).

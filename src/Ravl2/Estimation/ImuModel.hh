@@ -99,7 +99,7 @@ namespace Ravl2
   //! @param extraWalk The random walk of each extra degree of freedom, per root Hz (a foot's slip and roll).
   //! @param extraVelocity A known rate for each extra degree of freedom, applied over the step (a ball foot rolling
   //!        in the world frame, from the leg's angular velocity); zero for none.
-  //! @return False, changing nothing, if dt isn't in (0, maxStep] or a reading isn't finite.
+  //! @return False, changing nothing, if dt isn't in (0, maxStep] or a reading, walk or velocity isn't finite.
   template <typename... ExtraTs>
   bool imuStep(ImuState<ExtraTs...> &x, Matrix<double, 15 + detail::extraSize<ExtraTs...>(), 15 + detail::extraSize<ExtraTs...>()> &F,
                Matrix<double, 15 + detail::extraSize<ExtraTs...>(), 15 + detail::extraSize<ExtraTs...>()> &Q, const Vector<double, 3> &gyro,
@@ -108,7 +108,7 @@ namespace Ravl2
                const Vector<double, detail::extraSize<ExtraTs...>()> &extraVelocity)
   {
     constexpr int N = 15 + detail::extraSize<ExtraTs...>();
-    if(!(dt > 0 && dt <= settings.maxStep) || !gyro.allFinite() || !accel.allFinite() || !extraVelocity.allFinite())
+    if(!(dt > 0 && dt <= settings.maxStep) || !gyro.allFinite() || !accel.allFinite() || !extraVelocity.allFinite() || !extraWalk.allFinite())
       return false;
     if constexpr(sizeof...(ExtraTs) > 0) {
       if(!extraVelocity.isZero(0.0))
@@ -190,6 +190,8 @@ namespace Ravl2
   //! enter the filter.
   //! @param upInBody A unit vector.
   //! @param sigma Its noise in each direction (radians, near enough).
+  //! @param gate A limit on the NIS. A direction has 2 degrees of freedom (the residual along it is second order),
+  //!        so the NIS averages 2, not 3: gate with chiSquareGate(p, 2).
   template <typename RealT, typename... ExtraTs>
   KalmanUpdate updateUpDirection(KalmanFilter<ImuState<ExtraTs...>, RealT> &filter, const Vector<double, 3> &upInBody, double sigma,
                                  const ImuSettings &settings, double gate = std::numeric_limits<double>::infinity())

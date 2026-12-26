@@ -201,9 +201,27 @@ covariance (`solveLM`, `SparseLM`). Out of scope: robot dynamics (MuJoCo has the
    settings than the Bayesian search handles well (EnkiKinematics tunes 5 now). New. Bounds by reflection,
    parallel generations with the same answer for any thread count, a noisy mode (the mean, its cost averaged),
    IPOP restarts.
-4. Later, for torque control: a small dense QP interface over an existing solver, and LQR (discrete Riccati).
-   Candidates: ProxQP (BSD-2), eiquadprog (licence to check); a 2025 review (arXiv 2510.21773) found eiquadprog the
-   fastest dense C++ solver on condensed MPC. Check both sources and licences before choosing.
+4. Waiting (2026-12-26): a dense QP solver and LQR, for torque control. No one needs them yet: EnkiKinematics' XGO
+   has position servos, DogBot (which could use torque control) is paused, and model-based control is their
+   fallback if a learned walk disappoints. Start when DogBot or model-based control comes back.
+   - Their needs (design estimates for a 12-joint quadruped, not measured): (a) foot force distribution, 12
+     unknowns, 16 friction pyramid rows, bounds on 4 normal forces, body force and torque targets in the cost: the
+     first use; (b) whole-body control, 30 unknowns, 6 floating-base equalities plus up to 12 for planted feet,
+     about 32 inequality rows; both at 250 to 500 Hz, under 0.5 ms typical and 1 ms worst. (c) Condensed MPC, 10
+     steps of 12 forces = 120 unknowns, about 200 rows, at 30 to 50 Hz under 10 ms. On the robot (DogBot: likely a
+     Jetson Orin Nano, ARM Cortex-A78AE).
+   - Requirements: dense, no allocation per solve, fixed maximum sizes at compile time; a bounded worst case (an
+     iteration limit, with a status saying it was hit); box bounds separate from two-sided rows (l <= A x <= u);
+     equal lower and upper bounds (a swinging foot's force pinned to zero) and redundant equalities must work;
+     warm starts that survive a change of active set; infeasible problems reported, never answered plausibly
+     (soft constraints with a slack cost welcome).
+   - Plan: our own dense dual active-set solver (Goldfarb-Idnani, 1983; MIT) for (a) and (b); wrap ProxQP for (c)
+     if it's wanted. Checked 2026-12-26: ProxQP (ProxSuite v0.8.4) is BSD-2, header-only on Eigen, but its build
+     uses jrl-cmakemodules (downloaded at configure time if not installed). eiquadprog is LGPL-3.0 and derives in
+     part from GPL v2 and LGPL v3 code, so not for Ravl2's MIT code. A 2025 review (arXiv 2510.21773) found
+     eiquadprog the fastest dense C++ solver on condensed MPC.
+   - LQR: discrete, infinite horizon (one gain from the Riccati equation), 12 or 13 states and 12 inputs; a
+     finite-horizon time-varying form would also give unconstrained MPC. Behind (a) in their order.
 
 ## Not planned
 
