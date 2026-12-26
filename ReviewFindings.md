@@ -122,7 +122,9 @@ the range). The fast DCT classes still need a zero-origin power-of-two square (G
   software device, not FFmpeg; the failure's message wasn't captured. Reopen with the output if it's seen again.
   *(2026-12-22: `RealSense frames, depth scale and calibration from a recording` failed once the same way, in a full
   `ctest -j8` with the load average about 15; it passed 3 times alone and in the next full run. Two RealSense tests
-  now: next time run `ctest --output-on-failure`.)*
+  now: next time run `ctest --output-on-failure`.)* *(2026-12-26: `depth aligned to colour` again, once in 8 full
+  `ctest -j8` runs; the output was lost again. It passed 20 times alone and 24 times as 24 copies at once, so load
+  alone doesn't bring it out. Each test's recording has its own name, from the clock in nanoseconds.)*
 - [x] **TEST-1** *(observed; not reproduced)* `VideoStreamIO` and `FfmpegMultiStreamIterator_Successive_Frame_Timecodes`
   failed once under `ctest -j16`. After the video fixes (seek, EOF, iterator start) it didn't recur in 5 full
   parallel runs plus 15 parallel runs of the video tests. Cause unconfirmed; reopen if it's seen again.

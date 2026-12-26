@@ -8,6 +8,7 @@
 #include "Ravl2/Optimise/ParticleSwarmOptimise.hh"
 #include "Ravl2/Optimise/BayesianOptimise.hh"
 #include "Ravl2/Optimise/RandomSearchOptimise.hh"
+#include "Ravl2/Optimise/CmaesOptimise.hh"
 #include "Ravl2/Optimise/SampleGenerators.hh"
 
 namespace Ravl2
@@ -19,6 +20,7 @@ namespace Ravl2
     initParticleSwarmOptimise();
     initBayesianOptimise();
     initRandomSearchOptimise();
+    initCmaesOptimise();
     initSampleGenerators();
   }
 

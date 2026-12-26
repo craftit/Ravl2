@@ -589,6 +589,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- CMA-ES (`Optimise/CmaesOptimise.hh`, by name "CmaesOptimise"): for noisy or rough costs with no gradient in 5 to
+  a few hundred dimensions, as simulation costs. Within the `Optimise` domain's bounds (samples reflected inside);
+  generations evaluated in parallel with the same answer for any number of threads; a noisy mode answering the
+  distribution's mean with its cost averaged; restarts with a doubling population (IPOP) for costs with several
+  minima; a report of why it stopped. For EnkiKinematics' gait tuning.
 - Kalman filters (new module `Estimation`, library `Ravl2Estimation`): `KalmanFilter<StateT, RealT>` on any
   `Manifold` state (vectors, or tuples with quaternions for an error-state filter), fixed size, no allocation,
   float or double; updates in the least-squares conventions with Joseph's form and a chi-square gate

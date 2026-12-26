@@ -197,8 +197,10 @@ covariance (`solveLM`, `SparseLM`). Out of scope: robot dynamics (MuJoCo has the
    step, each with its own noise; Mahalanobis gating; late measurements (serial link delay); gravity a vector
    parameter; unobservable position and yaw drifting without upsetting the filter. Body to world quaternions.
    Not urgent: their trot works with simpler filtering.
-3. CMA-ES behind `Optimise`, for noisy simulation costs with more settings than the Bayesian search handles well
-   (EnkiKinematics tunes 5 now). New.
+3. Done (2026-12-26): CMA-ES behind `Optimise` (`Optimise/CmaesOptimise.hh`), for noisy simulation costs with more
+   settings than the Bayesian search handles well (EnkiKinematics tunes 5 now). New. Bounds by reflection,
+   parallel generations with the same answer for any thread count, a noisy mode (the mean, its cost averaged),
+   IPOP restarts.
 4. Later, for torque control: a small dense QP interface over an existing solver, and LQR (discrete Riccati).
    Candidates: ProxQP (BSD-2), eiquadprog (licence to check); a 2025 review (arXiv 2510.21773) found eiquadprog the
    fastest dense C++ solver on condensed MPC. Check both sources and licences before choosing.

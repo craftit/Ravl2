@@ -76,7 +76,8 @@ The library is organized into modules under `src/Ravl2/`:
   for legged robots (`ImuModel.hh`); see `src/Ravl2/Estimation/ReadMe.md`
 - **OpenCV**: Interoperability with OpenCV (primary external dependency)
 - **OpenGL**: OpenGL rendering utilities
-- **Optimise**: Optimization algorithms (Bayesian, particle swarm, random search)
+- **Optimise**: Optimization algorithms (Bayesian, particle swarm, random search, CMA-ES with restarts for noisy
+  costs in many dimensions: `CmaesOptimise.hh`)
 - **Pixel**: Pixel types and colour space handling, planar images (`PixelPlane.hh`), YCbCr families
 - **GoPro**: GPMF metadata (GPS, IMU) from GoPro files (optional, needs gpmf-parser)
 - **Qt**: Qt framework interoperability (optional)

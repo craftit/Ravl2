@@ -12,7 +12,7 @@ int main()
   Ravl2::initOptimise();
 #endif
   int failures = 0;
-  for(const char *name : {"BayesianOptimise", "RandomSearchOptimise", "ParticleSwarmOptimise", "OptimisePowell", "OptimiseBobyqa"}) {
+  for(const char *name : {"BayesianOptimise", "RandomSearchOptimise", "ParticleSwarmOptimise", "OptimisePowell", "OptimiseBobyqa", "CmaesOptimise"}) {
     auto config = Ravl2::Configuration::fromJSONString(std::string(R"({"optimiser": {"_type": ")") + name + "\"}}");
     std::shared_ptr<Ravl2::Optimise> optimiser;
     try {

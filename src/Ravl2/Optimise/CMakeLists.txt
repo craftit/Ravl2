@@ -11,6 +11,7 @@ add_library (Ravl2Optimise
   RandomSearchOptimise.cc RandomSearchOptimise.hh
   SampleGenerators.cc SampleGenerators.hh
   ParticleSwarmOptimise.cc ParticleSwarmOptimise.hh
+  CmaesOptimise.cc CmaesOptimise.hh
 )
 
 add_library(ravl2::Ravl2Optimise ALIAS Ravl2Optimise)
