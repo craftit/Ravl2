@@ -31,7 +31,7 @@ may have relied on or worked around: check code that uses them.
   its heading that nothing measured: on a robot standing still, the heading ended far outside its covariance
   (NEES 75 over 200 simulated runs, 145 beyond 3.29 sigma) and the gyro's z bias settled wrong. Now NEES 0.76,
   none beyond. Estimates and covariances change for every filter that uses these measurements; the state, the
-  steps and the API are as they were.
+  steps and the API are as they were. New: `KalmanFilter::changeSteps()`, which does the carry in O(N^2).
 - `CmaesOptimise::minimise()` throws `std::invalid_argument` for a budget too small for one generation (it
   answered an unevaluated point) and for noisy mode with 0 final repeats (it answered NaN).
 - `numericJacobian()` throws `std::invalid_argument` for a state outside its bounds, or bounds the wrong way round.

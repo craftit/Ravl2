@@ -95,16 +95,16 @@ namespace Ravl2
       (movePart(std::get<5 + Is>(x)), ...);
     }
 
-    //! The world positions in an ImuState's extras (feet, Vector<double, 3>), their step's rows: add each one's
-    //! -[change]x to the attitude column of M (see carryCovariance()).
-    template <typename StateT, typename MT, size_t... Is>
-    void carryExtras(MT &M, const StateT &before, const StateT &after, std::index_sequence<Is...>)
+    //! The world positions in an ImuState's extras (feet, Vector<double, 3>), their step's rows: each one's
+    //! -[change]x in D, the attitude column of M (see carryCovariance()).
+    template <typename StateT, typename DT, size_t... Is>
+    void carryExtras(DT &D, const StateT &before, const StateT &after, std::index_sequence<Is...>)
     {
       auto carry = [&](auto index) {
         constexpr size_t I = decltype(index)::value;
         if constexpr(std::is_same_v<std::tuple_element_t<5 + I, StateT>, Vector<double, 3>>) {
           constexpr int at = Manifold<StateT>::template offset<5 + I>();
-          M.template block<3, 3>(at, ImuStep::attitude) = -skew((std::get<5 + I>(after) - std::get<5 + I>(before)).eval());
+          D.template middleRows<3>(at) = -skew((std::get<5 + I>(after) - std::get<5 + I>(before)).eval());
         }
       };
       (carry(std::integral_constant<size_t, Is> {}), ...);
@@ -128,13 +128,14 @@ namespace Ravl2
       using StateT = ImuState<ExtraTs...>;
       constexpr int N = 15 + extraSize<ExtraTs...>();
       const StateT &after = filter.state();
-      Matrix<double, N, N> M = Matrix<double, N, N>::Identity();
-      M.template block<3, 3>(ImuStep::velocity, ImuStep::attitude) = -skew((std::get<1>(after) - std::get<1>(before)).eval());
-      M.template block<3, 3>(ImuStep::position, ImuStep::attitude) = -skew((std::get<2>(after) - std::get<2>(before)).eval());
-      carryExtras(M, before, after, std::index_sequence_for<ExtraTs...> {});
-      if(M.isIdentity(0.0))
+      // M is the identity but for its attitude column, I + D S: so the work is O(N^2), not O(N^3).
+      Matrix<double, N, 3> D = Matrix<double, N, 3>::Zero();
+      D.template middleRows<3>(ImuStep::velocity) = -skew((std::get<1>(after) - std::get<1>(before)).eval());
+      D.template middleRows<3>(ImuStep::position) = -skew((std::get<2>(after) - std::get<2>(before)).eval());
+      carryExtras(D, before, after, std::index_sequence_for<ExtraTs...> {});
+      if(D.isZero(0.0))
         return;// nothing moved (a measurement refused by its gate)
-      filter.predict(M, Matrix<double, N, N>::Zero());
+      filter.template changeSteps<ImuStep::attitude, 3>(D);
     }
   }// namespace detail
 
@@ -200,7 +201,9 @@ namespace Ravl2
   //! @param extraWalk The random walk of each extra degree of freedom per root Hz. Required when there are
   //!        extras: a foot in contact is never quite still. EnkiKinematics measured, on simulated DogBot gaits
   //!        with ball feet of 28 mm radius, that a walk of zero made the filter badly overconfident (tilt off by 3.5 to 6.7
-  //!        degrees, its NEES over 100), and that 0.03 m per root Hz made it consistent.
+  //!        degrees, its NEES over 100). With 0.03 m per root Hz and the ball's roll put in (2026-12-26, since the
+  //!        covariance is carried with each update), tilt and heading were consistent on a trot and a learned
+  //!        walk, and position on the trot only (NEES 1.3 per degree of freedom; the learned walk 10.6).
   //! @param extraVelocity A known rate for each extra degree of freedom over the step: the roll of a ball foot,
   //!        (w_shin x r_up) in the world frame. Putting the roll in roughly halved the velocity error that a
   //!        walk alone left (EnkiKinematics). Zero if left out.

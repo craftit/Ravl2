@@ -199,6 +199,25 @@ namespace Ravl2
       finishCovariance();
     }
 
+    //! @brief The steps' coordinates change with one part of the state: each step d becomes d + D d_part, with
+    //! d_part the K steps from Offset. The covariance follows: P <- (I + D S) P (I + D S)^T, S picking out the
+    //! part, in O(N^2 K) rather than the O(N^3) of predict(F). For steps whose meaning depends on the estimate,
+    //! when the estimate has moved (ImuModel.hh's carryCovariance()).
+    //! @param D N x K; its rows for the part itself are normally zero.
+    template <int Offset, int K, typename DT>
+    void changeSteps(const Eigen::MatrixBase<DT> &D)
+    {
+      static_assert(Offset >= 0 && K > 0 && Offset + K <= N, "The part must lie within the state's steps.");
+      static_assert(DT::RowsAtCompileTime == N && DT::ColsAtCompileTime == K, "D must be N x K.");
+      const Matrix<RealT, N, K> Dr = D.template cast<RealT>();
+      const Matrix<RealT, K, N> part = m_covariance.template middleRows<K>(Offset);
+      const Matrix<RealT, K, K> own = m_covariance.template block<K, K>(Offset, Offset);
+      const CovarianceT DP = Dr * part;
+      m_covariance += DP + DP.transpose();
+      m_covariance.noalias() += Dr * own * Dr.transpose();
+      finishCovariance();
+    }
+
     //! @brief Nothing moved but time: the covariance grows by Q (a random walk, F = I).
     template <typename QT>
     void predict(const Eigen::MatrixBase<QT> &Q)

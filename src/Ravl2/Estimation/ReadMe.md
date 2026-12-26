@@ -92,14 +92,24 @@ update the covariance is carried to the new estimate: P <- M P M^T, with M an id
 from the invariant filter's right-invariant errors (Barrau and Bonnabel; Hartley et al. 2020 for legged robots)
 to these steps, so the covariance is the invariant filter's in these coordinates, to first order. The state, the
 steps and the API are as they were. `test/test_KalmanFilter.cc` checks each measurement's covariance against the
-invariant filter's update worked out separately.
+invariant filter's update worked out separately. M is the identity but for one block column, so the carry costs
+O(N^2) (`KalmanFilter::changeSteps()`): with four feet, updated every other step, a step went from 17.4 to about
+20 us on dragon (26.5 us when it was first done as a full M P M^T).
 
 Before (in simulation: 200 Hz, four feet, standing still, 60 s, 200 runs, the start drawn from its covariance,
 feet nearly fixed): the heading's NEES averaged 75 (expected 1), 145 runs ended beyond 3.29 sigma, and tilt's NEES
 was 3.76 (expected 2). After: heading 0.76, none beyond 3.29 sigma, tilt 1.89, the gyro's z bias 0.88 (expected
 1). With a foot walk of 0.01 m per root Hz and feet that don't move, the filter is cautious, as a model with more
 noise than the world should be (heading 0.22); before, its heading's NEES there was 137. EnkiKinematics saw the
-heading overconfident with fixed feet before (NEES 2 to 4 per degree of freedom); that should be gone.
+heading overconfident with fixed feet before (NEES 2 to 4 per degree of freedom). Their check (2026-12-26, two
+simulated DogBot gaits, 20 noise seeds each, NEES per degree of freedom): heading with fixed feet 2.07 -> 0.82
+(trot) and 4.18 -> 0.92 (learned walk); with ball feet, the roll put in and a walk of 0.03, 51.7 -> 0.43 and
+66.4 -> 1.15, the heading's rms error 9.6 -> 4.7 and 12.3 -> 9.6 degrees, and drift 10.7 -> 4.4% and 14.8 ->
+12.7% of the distance. Not better: the learned walk with a walk of 0.01 (heading NEES 6 after; the walk is
+probably too small for that gait), and `updateBodyVelocityFromFoot()` on it with 0.06 m/s of noise (NIS 15 per
+degree of freedom both before and after: too little noise). Position stays overconfident with real feet on the
+learned walk (NEES 10.6), and with contact reported 20 ms late on both: the foot model and contact timing, not
+yet separated.
 Not done: a foot's known velocity (`extraVelocity`, from the leg's rates turned by the estimated attitude) is
 taken as given, so its dependence on the heading isn't in F.
 
