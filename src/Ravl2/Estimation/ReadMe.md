@@ -67,14 +67,14 @@ Checked by EnkiKinematics on simulated DogBot gaits (a trot and a learned walk, 
 0.01 m/s; feet coming and going through `resetFootPosition()` gave no trouble, and float matched double. About
 20 us a step for a prediction and four feet's updates in double, 12 us in float (27 states, a desktop CPU).
 
-Real feet roll and slip. The centre of a 28 mm ball foot moves 7 to 15 mm in each stance. With no walk on the
+Real feet roll and slip. The centre of a ball foot of 28 mm radius moves 7 to 15 mm in each stance. With no walk on the
 feet the filter was badly overconfident (tilt off by 3.5 to 6.7 degrees, tilt NEES 100 to 570) while its NIS
 stayed under 2, so the NIS alone hardly shows it. So:
 
 - `imuPredict()` requires a walk for the extras (`extraWalk`) whenever there are any. 0.03 m per root Hz made
   tilt consistent; velocity was then off by 0.04 to 0.06 m/s and position drifted 15%.
 - `extraVelocity` puts in what is known of a foot's motion: a ball's roll, (w_shin x r_up) in the world frame.
-  That brought velocity to 0.02 to 0.04 m/s and drift to 11 to 15%; the rest is mostly slip.
+  That brought velocity to 0.02 to 0.04 m/s and drift to 11 to 15%; the rest is probably slip, not separated.
 - `updateBodyVelocityFromFoot()` has no walk to absorb a roll it doesn't know: give it far more noise than the
   sensors suggest (0.06 m/s was too little there).
 - Contact must be known on time: a foot used 20 ms after it lifted cost little in the trot and a great deal in the

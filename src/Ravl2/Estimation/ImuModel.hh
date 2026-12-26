@@ -155,7 +155,7 @@ namespace Ravl2
   //! +9.81 up when still), in the body frame, held over dt seconds.
   //! @param extraWalk The random walk of each extra degree of freedom per root Hz. Required when there are
   //!        extras: a foot in contact is never quite still. EnkiKinematics measured, on simulated DogBot gaits
-  //!        with 28 mm ball feet, that a walk of zero made the filter badly overconfident (tilt off by 3.5 to 6.7
+  //!        with ball feet of 28 mm radius, that a walk of zero made the filter badly overconfident (tilt off by 3.5 to 6.7
   //!        degrees, its NEES over 100), and that 0.03 m per root Hz made it consistent.
   //! @param extraVelocity A known rate for each extra degree of freedom over the step: the roll of a ball foot,
   //!        (w_shin x r_up) in the world frame. Putting the roll in roughly halved the velocity error that a
