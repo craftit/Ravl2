@@ -596,7 +596,8 @@ may have relied on or worked around: check code that uses them.
   part. Constant-velocity and constant-acceleration models (`MotionModels.hh`). For legged robots
   (`ImuModel.hh`, with EnkiKinematics): strapdown IMU prediction (body-to-world attitude, world-frame attitude
   error, gravity a parameter, gaps refused), the direction of gravity, feet relative to the body, a foot
-  re-initialised as it lands, body velocity. See `src/Ravl2/Estimation/ReadMe.md`.
+  re-initialised as it lands, body velocity; a walk on the feet is required and a known foot velocity (a ball's
+  roll) can be given. See `src/Ravl2/Estimation/ReadMe.md`, with EnkiKinematics' checks on simulated gaits.
 - Bounds on unknowns in `SparseLM` (`setBounds()`: lower <= x <= upper on kept blocks of doubles; an element at a
   bound with the cost falling outwards is held for the step, steps stop at bounds; `heldAtBounds()`,
   `isHeldAtBound()`), and Jacobians by numerical differences (`LeastSquares/NumericJacobian.hh`:

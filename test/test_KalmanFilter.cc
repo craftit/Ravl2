@@ -308,16 +308,18 @@ TEST_CASE("imuStep's Jacobian and the IMU measurements' Jacobians match differen
   ImuSettings settings;
   constexpr int N = 18;
   const Vector<double, 3> walk = Vector<double, 3>::Constant(0.01);
+  const Vector<double, 3> roll(0.05, -0.02, 0.0);// the foot's known velocity
   Robot1 moved = x0;
   Matrix<double, N, N> F;
   Matrix<double, N, N> Q;
-  REQUIRE(imuStep(moved, F, Q, gyro, accel, dt, settings, walk));
+  REQUIRE(imuStep(moved, F, Q, gyro, accel, dt, settings, walk, roll));
+  CHECK((std::get<5>(moved) - (std::get<5>(x0) + roll * dt)).norm() < 1e-15);
   // F: how a step at the start carries to a step at the end.
   const Eigen::MatrixXd Fn = differences(x0, [&](Eigen::VectorXd &out, const Robot1 &x) {
     Robot1 y = x;
     Matrix<double, N, N> Fi;
     Matrix<double, N, N> Qi;
-    REQUIRE(imuStep(y, Fi, Qi, gyro, accel, dt, settings, walk));
+    REQUIRE(imuStep(y, Fi, Qi, gyro, accel, dt, settings, walk, roll));
     out = Manifold<Robot1>::local(moved, y);
   });
   // First order in dt: the attitude's dependence on the gyro bias is off by about dt^2 |w| / 2.
@@ -355,12 +357,18 @@ TEST_CASE("imuStep's Jacobian and the IMU measurements' Jacobians match differen
 
   // A gap, or no time, is refused and changes nothing.
   KalmanFilter<Robot1> f = filter;
-  CHECK(!imuPredict(f, gyro, accel, 0.0, settings));
-  CHECK(!imuPredict(f, gyro, accel, 0.5, settings));
-  CHECK(!imuPredict(f, Vector<double, 3>(std::nan(""), 0, 0), accel, dt, settings));
+  CHECK(!imuPredict(f, gyro, accel, 0.0, settings, walk));
+  CHECK(!imuPredict(f, gyro, accel, 0.5, settings, walk));
+  CHECK(!imuPredict(f, Vector<double, 3>(std::nan(""), 0, 0), accel, dt, settings, walk));
+  CHECK(!imuPredict(f, gyro, accel, dt, settings, walk, Vector<double, 3>(std::nan(""), 0, 0)));
   CHECK(f.covariance() == filter.covariance());
   CHECK(std::get<2>(f.state()) == std::get<2>(filter.state()));
-  CHECK(imuPredict(f, gyro, accel, dt, settings));
+  CHECK(imuPredict(f, gyro, accel, dt, settings, walk, roll));
+  CHECK((std::get<5>(f.state()) - (std::get<5>(filter.state()) + roll * dt)).norm() < 1e-15);
+  // A body with no feet needs no walk.
+  KalmanFilter<ImuState<>> bare;
+  CHECK(imuPredict(bare, gyro, accel, dt, settings));
+  CHECK(bare.N == 15);
 }
 
 TEST_CASE("resetFootPosition starts a foot from the body, with its covariance and correlations")
@@ -523,7 +531,7 @@ TEST_CASE("An IMU filter follows a body turning and accelerating, with position 
       q.normalise();
     }
     t += dt;
-    REQUIRE(imuPredict(filter, gyro, accel, dt, settings));
+    REQUIRE(imuPredict(filter, gyro, accel, dt, settings, Vector<double, 3>::Zero().eval()));// the foot is unused
     if(k % 10 == 0) {
       const Vector<double, 3> fix = p + fixSigma * Vector<double, 3>(noise(rng), noise(rng), noise(rng));
       Matrix<double, 3, 18> H = Matrix<double, 3, 18>::Zero();

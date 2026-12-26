@@ -13,7 +13,8 @@
 //! KalmanFilter<Robot> filter(start, startCovariance);
 //! ImuSettings imu;                                     // noise densities of the IMU, gravity
 //! // Each IMU sample: gyro (rad/s) and accelerometer (m/s^2) in the body frame, held over dt.
-//! if(!imuPredict(filter, gyro, accel, dt, imu)) { ... a gap: start again ... }
+//! Vector<double, 12> footWalk = Vector<double, 12>::Constant(0.03);   // m per root Hz: real feet roll and slip
+//! if(!imuPredict(filter, gyro, accel, dt, imu, footWalk)) { ... a gap: start again ... }
 //! // Each foot in contact: its position in the body frame from the leg's angles.
 //! updateFootPosition<0>(filter, footInBody, footCovariance);
 //! // A foot that has just landed: start it from where the body says it is.
@@ -36,6 +37,8 @@
 
 #include <cmath>
 #include <tuple>
+#include <type_traits>
+#include <utility>
 #include "Ravl2/Estimation/KalmanFilter.hh"
 #include "Ravl2/Geometry/Quaternion.hh"
 
@@ -74,21 +77,43 @@ namespace Ravl2
     {
       return (0 + ... + Manifold<ExtraTs>::tangentSize);
     }
+
+    //! Move each extra part of an ImuState by its own step, taken from 'steps' in order.
+    template <typename StateT, int E, size_t... Is>
+    void moveExtras(StateT &x, const Vector<double, E> &steps, std::index_sequence<Is...>)
+    {
+      int at = 0;
+      auto movePart = [&](auto &part) {
+        using PartT = std::remove_reference_t<decltype(part)>;
+        constexpr int n = Manifold<PartT>::tangentSize;
+        const Vector<double, n> d = steps.template segment<n>(at);
+        Manifold<PartT>::retract(part, d);
+        at += n;
+      };
+      (movePart(std::get<5 + Is>(x)), ...);
+    }
   }// namespace detail
 
   //! @brief Move an ImuState over a time step, with its Jacobian F and noise Q, without a filter.
   //! For imuPredict(), and for checking or replaying. The gyro and the accelerometer are held over the step.
-  //! @param extraWalk The random walk of each extra degree of freedom, per root Hz (a foot's slip).
+  //! @param extraWalk The random walk of each extra degree of freedom, per root Hz (a foot's slip and roll).
+  //! @param extraVelocity A known rate for each extra degree of freedom, applied over the step (a ball foot rolling
+  //!        in the world frame, from the leg's angular velocity); zero for none.
   //! @return False, changing nothing, if dt isn't in (0, maxStep] or a reading isn't finite.
   template <typename... ExtraTs>
   bool imuStep(ImuState<ExtraTs...> &x, Matrix<double, 15 + detail::extraSize<ExtraTs...>(), 15 + detail::extraSize<ExtraTs...>()> &F,
                Matrix<double, 15 + detail::extraSize<ExtraTs...>(), 15 + detail::extraSize<ExtraTs...>()> &Q, const Vector<double, 3> &gyro,
                const Vector<double, 3> &accel, double dt, const ImuSettings &settings,
-               const Vector<double, detail::extraSize<ExtraTs...>()> &extraWalk)
+               const Vector<double, detail::extraSize<ExtraTs...>()> &extraWalk,
+               const Vector<double, detail::extraSize<ExtraTs...>()> &extraVelocity)
   {
     constexpr int N = 15 + detail::extraSize<ExtraTs...>();
-    if(!(dt > 0 && dt <= settings.maxStep) || !gyro.allFinite() || !accel.allFinite())
+    if(!(dt > 0 && dt <= settings.maxStep) || !gyro.allFinite() || !accel.allFinite() || !extraVelocity.allFinite())
       return false;
+    if constexpr(sizeof...(ExtraTs) > 0) {
+      if(!extraVelocity.isZero(0.0))
+        detail::moveExtras(x, (extraVelocity * dt).eval(), std::index_sequence_for<ExtraTs...> {});
+    }
     const Vector<double, 3> w = gyro - std::get<3>(x);
     const Vector<double, 3> a = accel - std::get<4>(x);
     const Matrix<double, 3, 3> R = std::get<0>(x).toMatrix();
@@ -128,22 +153,35 @@ namespace Ravl2
 
   //! @brief Predict with one IMU sample: the gyro (rad/s) and accelerometer (m/s^2, specific force: it reads
   //! +9.81 up when still), in the body frame, held over dt seconds.
-  //! @param extraWalk The random walk of each extra degree of freedom per root Hz (a foot in contact slipping);
-  //!        zero if left out.
+  //! @param extraWalk The random walk of each extra degree of freedom per root Hz. Required when there are
+  //!        extras: a foot in contact is never quite still. EnkiKinematics measured, on simulated DogBot gaits
+  //!        with 28 mm ball feet, that a walk of zero made the filter badly overconfident (tilt off by 3.5 to 6.7
+  //!        degrees, its NEES over 100), and that 0.03 m per root Hz made it consistent.
+  //! @param extraVelocity A known rate for each extra degree of freedom over the step: the roll of a ball foot,
+  //!        (w_shin x r_up) in the world frame. Putting the roll in roughly halved the velocity error that a
+  //!        walk alone left (EnkiKinematics). Zero if left out.
   //! @return False, changing nothing, if dt isn't in (0, settings.maxStep] or a reading isn't finite: after a
   //!         gap, start the filter again rather than integrate across it.
   template <typename RealT, typename... ExtraTs>
   bool imuPredict(KalmanFilter<ImuState<ExtraTs...>, RealT> &filter, const Vector<double, 3> &gyro, const Vector<double, 3> &accel, double dt,
-                  const ImuSettings &settings,
-                  const Vector<double, detail::extraSize<ExtraTs...>()> &extraWalk = Vector<double, detail::extraSize<ExtraTs...>()>::Zero())
+                  const ImuSettings &settings, const Vector<double, detail::extraSize<ExtraTs...>()> &extraWalk,
+                  const Vector<double, detail::extraSize<ExtraTs...>()> &extraVelocity = Vector<double, detail::extraSize<ExtraTs...>()>::Zero())
   {
     constexpr int N = 15 + detail::extraSize<ExtraTs...>();
     Matrix<double, N, N> F;
     Matrix<double, N, N> Q;
-    if(!imuStep(filter.state(), F, Q, gyro, accel, dt, settings, extraWalk))
+    if(!imuStep(filter.state(), F, Q, gyro, accel, dt, settings, extraWalk, extraVelocity))
       return false;
     filter.predict(F, Q);
     return true;
+  }
+
+  //! @brief Predict with one IMU sample, for a state with no extras (no feet).
+  template <typename RealT>
+  bool imuPredict(KalmanFilter<ImuState<>, RealT> &filter, const Vector<double, 3> &gyro, const Vector<double, 3> &accel, double dt,
+                  const ImuSettings &settings)
+  {
+    return imuPredict(filter, gyro, accel, dt, settings, Vector<double, 0>(), Vector<double, 0>());
   }
 
   //! @brief The direction of gravity, measured in the body frame: which way is up.

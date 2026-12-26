@@ -59,6 +59,32 @@ or from an IMU's own roll and pitch; its yaw never enters), `updateFootPosition<
 body, from the leg's angles), `resetFootPosition<I>()` (a foot that has just landed), `updateBodyVelocity()` and
 `updateBodyVelocityFromFoot()` (-(J qdot + w x foot), which measures the gyro's bias too).
 
+### Feet that move while planted
+
+Checked by EnkiKinematics on simulated DogBot gaits (a trot and a learned walk, 0.5 m/s, 250 Hz, 200 landings,
+20 noise seeds; 2026-12-26). With feet truly fixed the filter is consistent: NEES per degree of freedom near 1
+(tilt 0.9, all 15 states 1.1 to 1.5), NIS 1.0, the 0.997 gate passing 99.7%, tilt to 0.4 degrees, velocity to
+0.01 m/s; feet coming and going through `resetFootPosition()` gave no trouble, and float matched double. About
+20 us a step for a prediction and four feet's updates in double, 12 us in float (27 states, a desktop CPU).
+
+Real feet roll and slip. The centre of a 28 mm ball foot moves 7 to 15 mm in each stance. With no walk on the
+feet the filter was badly overconfident (tilt off by 3.5 to 6.7 degrees, tilt NEES 100 to 570) while its NIS
+stayed under 2, so the NIS alone hardly shows it. So:
+
+- `imuPredict()` requires a walk for the extras (`extraWalk`) whenever there are any. 0.03 m per root Hz made
+  tilt consistent; velocity was then off by 0.04 to 0.06 m/s and position drifted 15%.
+- `extraVelocity` puts in what is known of a foot's motion: a ball's roll, (w_shin x r_up) in the world frame.
+  That brought velocity to 0.02 to 0.04 m/s and drift to 11 to 15%; the rest is mostly slip.
+- `updateBodyVelocityFromFoot()` has no walk to absorb a roll it doesn't know: give it far more noise than the
+  sensors suggest (0.06 m/s was too little there).
+- Contact must be known on time: a foot used 20 ms after it lifted cost little in the trot and a great deal in the
+  learned walk (0.22 m/s, 33% drift), and the gate refused under 1% of such readings.
+
+The heading came out overconfident even with fixed feet (NEES 2 to 4 per degree of freedom). This is probably the
+known failing of error-state filters linearised at the estimate, which gain information about a direction nothing
+measures (Huang, Mourikis and Roumeliotis on EKF SLAM consistency; first-estimate Jacobians or
+observability-constrained filters are the cures). Not proved here; treat the heading's variance as optimistic.
+
 Noise, two cautions. A reading rounded to steps of d (a servo's encoder, 0.24 to 0.6 degrees on the XGO) has
 an error of variance at least d^2 / 12, and while the robot stands still that error repeats reading after
 reading, which the filter takes as new evidence each time: be generous. An IMU's own attitude comes from the
@@ -77,7 +103,8 @@ same accelerometer as its raw readings: use one, or give both a generous noise.
 - a robot standing on four feet: tilt to 0.3 degrees and the gyro's bias to 2e-3 rad/s from feet and gravity;
 - a body turning and accelerating with position fixes: tilt within 0.25 degrees, the heading within what the
   covariance says, biases found, the final error's NEES below the 99.9% point;
-- re-initialising a foot gives the covariance and correlations expected.
+- re-initialising a foot gives the covariance and correlations expected; a known foot velocity moves the foot
+  without changing F; a state with feet won't compile without a foot walk.
 
 ## Not done
 
