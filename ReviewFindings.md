@@ -233,6 +233,18 @@ smaller fixes (video decoder recovery, two-view start, 3D view input, threads, r
   Mahalanobis length). No harm seen on correlated valleys with their minimum on a bound. Open, low.
 - [x] **TEST-3** `Display_Input3D_tests.cc` left bgfx and ImGui up and headless off if a REQUIRE failed: now put
   back by a guard.
+- [x] **TEST-4** *(found on macOS)* Three new tests passed on dragon and failed on the Mac: their data came from
+  `std::normal_distribution`/`std::uniform_real_distribution` (libc++ and libstdc++ differ) and from several draws
+  in one call's arguments (GCC and clang take them in different orders), and their limits had been tuned to
+  dragon's data. One run of CMA-ES on Rosenbrock got stuck only without fused multiply-adds. Now:
+  `test/PortableRandom.hh` (deviates from the generator's raw output), each draw its own statement, the
+  Rosenbrock run started in the false minimum, and limits from sweeps of 30 scenes and 40 noisy runs.
+- [ ] **LSQ-5** `startManyViews()` with 30% wrong tracks sometimes never reaches the right answer: on 2 of 12
+  scenes (the old test data as libc++ drew it) it answered 52 and 58 degrees off, `toldApart` true, the twin
+  wrong as well. The truth scores better than the answer (115.9 unrefined against 107.4, refinement takes off
+  about 18%), so the score would choose it: the search misses it. Hints: the wrong answers kept 72% and 49% of
+  sightings against about 80%; 2000 affine samples instead of 500 fix one of the two, more starts neither.
+  `toldApart` compares only the solutions found, so it can't catch this. Open.
 
 ## Gaps
 
