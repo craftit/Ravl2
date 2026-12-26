@@ -56,7 +56,8 @@
 //! caller's own objects, which the solver moves in place.
 //!
 //! The order of the add() calls and of addBlock() fixes the order of every sum: a solve gives the same bits each
-//! time it is run on the same build. It is single-threaded. (With CHOLMOD the factorisation is done by the BLAS
+//! time it is run on the same build. It is single-threaded unless setThreads() says otherwise, and the bits don't
+//! depend on the thread count. (With CHOLMOD the factorisation is done by the BLAS
 //! it was built on, which may use threads of its own and choose its code by processor: for the same bits each
 //! run, keep the BLAS to one thread, e.g. OPENBLAS_NUM_THREADS=1.)
 //!
@@ -391,6 +392,19 @@ namespace Ravl2
       m_damping = damping;
     }
 
+    //! @brief Set the threads that form a dense reduced system: 1 (the default) for the calling thread only,
+    //! 0 for Ravl2's default (Threads.hh). The result is the same to the bit for any count: each thread takes
+    //! its own columns, in the same order. The term function is still called on the calling thread, and a
+    //! sparse reduced system is formed there. A thread that can't be started leaves its share to the caller.
+    void setThreads(unsigned threads)
+    {
+      m_threads = threads;
+    }
+    [[nodiscard]] unsigned threads() const
+    {
+      return m_threads;
+    }
+
     //! @brief Set when the reduced system is factorised densely.
     //! Up to 'always' unknowns it is always dense. Above that, it is dense if at least 'fill' of its matrix is
     //! in use and it has no more than 'atMost' unknowns; otherwise it is stored in blocks and factorised
@@ -665,6 +679,9 @@ namespace Ravl2
     void noteEliminatedPivot(double share, uint32_t block);
     //! Take the batch of eliminated blocks gathered in m_batch off the dense reduced system, and empty it.
     void flushEliminationBatch();
+    //! Take the eliminated blocks in m_pending off every pair of blocks they link, on m_threads threads for a
+    //! dense system, and empty it.
+    void applyPendingPairs();
     void rebuildSparsePattern();
     void scatterToDense();
     void measureDenseFill();
@@ -819,8 +836,11 @@ namespace Ravl2
     std::vector<uint32_t> m_edgeStart;//!< For each eliminated block, where its edges start in m_edgeOrder.
     std::vector<uint32_t> m_edgeOrder;
     std::vector<uint32_t> m_cursor;//!< Scratch for grouping the links.
-    std::vector<uint32_t> m_scaledAt;//!< Scratch: where each link's scaled block is in m_edgeScaled.
+    std::vector<uint32_t> m_scaledAt;//!< Scratch: where each link's scaled block is in m_edgeScaled, by place in m_edgeOrder.
     std::vector<double> m_edgeScaled;//!< Scratch: an edge's block times the inverse of its eliminated block.
+    std::vector<uint32_t> m_pending;//!< Scratch: eliminated blocks whose pairs are still to come off.
+    size_t m_pendingPairs = 0;//!< Their pairs of links, for sharing the work.
+    unsigned m_threads = 1;
     //! Scratch for eliminated blocks linked to many rows of a dense reduced system: their links, scaled by the
     //! inverse square root of the block (Y = W L^-T, so Y Y^T = W H^-1 W^T), gathered over a batch of blocks and
     //! taken off together by one symmetric rank-k update.

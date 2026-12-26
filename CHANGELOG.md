@@ -604,6 +604,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- `SparseLM::setThreads()`: a dense reduced system (such as bundle adjustment's poses) is formed on several
+  threads, with the same bits as on one. The default stays one thread. Separately, the 6 x 6 update of each pair
+  of poses is written out, halving the time to form the system: on a bundle adjustment of 202 views and 45,539
+  points, 2.6 s an iteration on one thread became 1.4 s, and with 4 threads 0.7 s (the results are unchanged to
+  the bit).
 - A start from many views (`LeastSquares/ManyViewStart.hh`): `startManyViews()` gives the poses and points of a
   small or distant object, up to scale, from tracks over 4 to 15 or so views with gaps and wrong tracks, with the
   depth-reversed twin's score and whether the two are told apart. Two views can't fix such an object's turn.

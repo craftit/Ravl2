@@ -62,7 +62,8 @@ Requirements common to both:
 - Robust kernels per group of terms, each with its own scale and weight, changeable between solves.
 - A covariance per measurement, including implicit terms F(x, z) = 0.
 - Blocks on manifolds (rotations, poses, unit-norm vectors); blocks fixed or freed between solves.
-- Bit-identical results across runs on one machine and build; single-threaded by default.
+- Bit-identical results across runs on one machine and build, and for any number of threads; single-threaded by
+  default (`setThreads()`).
 - Float data, sums in double.
 - Covariance of the result.
 - A report: why it stopped, cost before and after, statistics per group.
@@ -342,6 +343,38 @@ SolveReport report = problem.solve(options, [&](auto &acc) {
   sparsely otherwise; the solver measures how full it is and chooses (`setDenseLimits()`, `isDense()`,
   `reducedFill()`). The sparse ordering is kept while the pattern of blocks is unchanged.
 - `timings()` says where a solve's time went.
+- `setThreads(n)` forms a dense reduced system on n threads (0: Ravl2's default, `Threads.hh`; 1, the default:
+  the calling thread only). Each thread takes its own columns of the reduced system and goes through the
+  eliminated blocks in the same order, so every sum is made in the same order and the result is the same to the
+  bit for any count. The term function, factorising and a sparse reduced system stay on the calling thread.
+
+### A table seen from 202 views
+
+EnkiVision's reconstruction of a table from phone video (2026-12-26; 202 views, 45,539 points, 694,474
+observations, each point seen by 15 views on average and up to 284), at COLMAP's solution with the poses and
+points disturbed, Huber(2), two poses held. The reduced system has 1,200 unknowns and is dense; taking the
+points off it means 17 million 6 x 6 updates an iteration. On dragon (Ryzen 9 7950X, 16 cores) while it was busy
+with other work (load about 68 on 32 CPUs), so the times vary by 10% or so. Ten iterations, one thread:
+
+| | Forming the reduced system | Whole solve |
+|---|---|---|
+| Before (Eigen's product into the strided block) | 26.3 s | 33.4 s |
+| The 6 x 6 update written out | 13.6 s | 19.2 s |
+
+Five iterations with the update written out, by `setThreads()`:
+
+| Threads | Forming the reduced system | Linearising (the term function) | Factorising | Whole solve |
+|---|---|---|---|---|
+| 1 | 11.3 s | 3.2 s | 1.0 s | 15.7 s |
+| 2 | 5.5 s | 3.3 s | 1.1 s | 10.1 s |
+| 4 | 3.4 s | 3.6 s | 1.1 s | 8.3 s |
+| 8 | 2.9 s | 3.5 s | 1.1 s | 7.7 s |
+| 16 | 2.8 s | 3.7 s | 1.1 s | 7.8 s |
+
+Beyond four threads the busy machine had few cores to spare, and the updates are limited by reaching the 11.5 MB
+matrix more than by arithmetic (telling the compiler the pointers don't overlap, `__restrict`, let it vectorise
+the update and gained nothing). Calling the term function, on the caller's thread, is then the larger part. The
+final cost was the same to the bit in every row.
 
 ### Sparse factorisation and CHOLMOD
 
@@ -377,6 +410,13 @@ the whole solve in brackets:
 So `SparseLM` is 20 to 30% faster per iteration than Ceres up to some hundreds of poses, where the reduced system
 is factorised densely, and with CHOLMOD within 30% of Ceres's sparse Schur at 600 poses (without it, about twice
 as slow). The ratios are those of the earlier measurement (before `Eliminate::Sparse`), with fewer iterations.
+
+Run again on 2026-12-26 with the 6 x 6 update written out (one thread), while dragon was busy with other work
+(load about 68 on 32 CPUs), so every time is longer than above: 50 poses, 12.4 ms an iteration against Ceres's
+24.8 ms (dense Schur) and 23.5 ms (sparse); 600 poses, 1.84 s against 1.30 s and 0.72 s. At 600 poses most of
+`SparseLM`'s time is now factorising the dense reduced system of 3,588 unknowns (Eigen's Cholesky, about 1 s an
+iteration in that run; forming it went from about 0.8 s to 0.5 s, 0.2 s on 4 threads). Not yet re-measured on a
+quiet machine.
 
 ### Mesh offsets: `Eliminate::Sparse`
 

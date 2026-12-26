@@ -150,6 +150,30 @@ TEST_CASE("Bundle adjustment recovers poses and points")
     solveBundle(second, again, Eliminate::Schur, options);
     CHECK(std::memcmp(again.points.data(), robust.points.data(), again.points.size() * sizeof(again.points[0])) == 0);
   }
+  SECTION("Threads give the same bits as the calling thread alone")
+  {
+    // Enough points that their pairs are shared out (each thread is given at least 20000).
+    settings.points = 4000;
+    settings.pixelNoise = 0.5;
+    settings.outlierShare = 0.05;
+    options.maxIterations = 5;
+    const BundleProblem start = Test::makeBundleProblem(settings);
+    std::vector<BundleProblem> results;
+    for(const unsigned threads : {1u, 3u, 0u}) {
+      BundleProblem problem = start;
+      SparseLM solver;
+      solver.setThreads(threads);
+      CHECK(solver.threads() == threads);
+      solver.group(0).kernel = RobustKernel::huber(1.5);
+      REQUIRE(solveBundle(solver, problem, Eliminate::Schur, options).usable());
+      CHECK(solver.isDense());
+      results.push_back(problem);
+    }
+    for(size_t k = 1; k < results.size(); k++) {
+      CHECK(std::memcmp(results[k].points.data(), results[0].points.data(), start.points.size() * sizeof(start.points[0])) == 0);
+      CHECK(std::memcmp(results[k].poses.data(), results[0].poses.data(), start.poses.size() * sizeof(start.poses[0])) == 0);
+    }
+  }
 }
 
 TEST_CASE("SparseLM picks dense or sparse factorisation by size and fill")

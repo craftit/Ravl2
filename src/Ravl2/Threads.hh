@@ -1,8 +1,8 @@
 //! @file
 //! @brief How many threads Ravl2's own parallel loops use, process-wide.
 //!
-//! Loops whose thread count is "0 = default" (depth fusion and view counts, DepthFusionOptions::mThreads) take
-//! defaultThreads(). An application that runs its own thread pool can set one budget at start-up, as it would for
+//! Loops whose thread count is "0 = default" (depth fusion and view counts, DepthFusionOptions::mThreads;
+//! SparseLM::setThreads(0), whose own default is 1) take defaultThreads(). An application that runs its own thread pool can set one budget at start-up, as it would for
 //! OpenBLAS or OpenCV; a count given explicitly in a call still wins.
 //! @code
 //! Ravl2::setDefaultThreads(1);   // in a worker pool: Ravl2's loops stay on the calling thread

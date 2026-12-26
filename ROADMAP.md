@@ -125,7 +125,11 @@ Left in the library, none blocking, roughly by use:
   3. Rotation averaging for rooms and maps: robust, from a spanning tree of the best pairs, per-pair residuals and
      the views not connected.
   4. `SparseLM`'s time per iteration on their real table problem (202 views, 45,539 points, 694,474
-     observations), to see whether growing a map view by view is affordable.
+     observations), to see whether growing a map view by view is affordable: forming the reduced system went from
+     2.6 s an iteration to 1.4 s on one thread and 0.7 s on 4 (2026-12-26, `setThreads()`, same bits). Left:
+     the term function's 0.3 to 0.7 s an iteration on the caller's thread, sorting the points so their
+     updates stay near each other in memory (changes the bits), and the dense factorisation of larger reduced
+     systems (about 1 s an iteration at 3,588 unknowns, where Ceres's dense Schur was faster on a busy machine).
   Their test problems come from real footage: they are checked on the development machine and not committed
   (unit tests use synthetic scenes).
 - Calibration: chart detection and starting poses (see section 4). (An analytic Jacobian for the intrinsics:

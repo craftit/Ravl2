@@ -96,8 +96,8 @@ Core utilities at `src/Ravl2/`:
   descriptions); separate from Configuration, see "Attributes" in `IO/ReadMe.md`
 - `Types.hh`: Common type definitions and utilities
 - `Threads.hh`: the process-wide thread count of Ravl2's own parallel loops (`setDefaultThreads()`; a count of 0
-  means that default, 1 the calling thread only; depth fusion and view counts, not the optimisers, whose
-  `maxThreads` 0 means single-threaded), and `availableCpus()` (the calling thread's affinity; CPU quotas not counted)
+  means that default, 1 the calling thread only; depth fusion and view counts, and `SparseLM::setThreads()`, whose
+  default is 1; not the optimisers, whose `maxThreads` 0 means single-threaded), and `availableCpus()` (the calling thread's affinity; CPU quotas not counted)
 
 ## Array Architecture
 

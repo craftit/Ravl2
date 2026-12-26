@@ -1,8 +1,11 @@
 #include <algorithm>
 #include <numeric>
 #include <stdexcept>
+#include <system_error>
+#include <thread>
 #include <fmt/format.h>
 #include "Ravl2/LeastSquares/SparseLM.hh"
+#include "Ravl2/Threads.hh"
 
 namespace Ravl2
 {
@@ -14,6 +17,11 @@ namespace Ravl2
     constexpr double kBatchSpread = 4.0;
     //! The most columns (eliminated unknowns) in a batch's panel.
     constexpr size_t kBatchColumns = 128;
+    //! Pairs of blocks wait for the effect of eliminated blocks to come off together, up to this many values of
+    //! scaled links (16 MB).
+    constexpr size_t kPendingValues = size_t(1) << 21;
+    //! Each thread taking pairs off gets at least this many.
+    constexpr size_t kPairsPerThread = 20000;
   }// namespace
 
   namespace
@@ -258,6 +266,87 @@ namespace Ravl2
     }
   }// namespace
 
+  namespace
+  {
+    //! values -= T W^T for 6 x 3 T and W (column-major), into a 6 x 6 block whose columns are 'stride' apart,
+    //! written out: Eigen's expression into a strided map was a third of a bundle adjustment's solve. The sums
+    //! are in Eigen's order (k = 0, 1, 2), so the bits are the same. (Marking the pointers __restrict let it
+    //! vectorise, with no gain: the time is in reaching the reduced system's memory.)
+    inline void subtractProduct63(double *values, Eigen::Index stride, const double *T, const double *W)
+    {
+      for(Eigen::Index c = 0; c < 6; c++) {
+        double *column = values + c * stride;
+        const double w0 = W[c];
+        const double w1 = W[6 + c];
+        const double w2 = W[12 + c];
+        for(Eigen::Index r = 0; r < 6; r++)
+          column[r] -= T[r] * w0 + T[6 + r] * w1 + T[12 + r] * w2;
+      }
+    }
+  }// namespace
+
+  void SparseLM::applyPendingPairs()
+  {
+    if(m_pending.empty())
+      return;
+    using DynamicT = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, 0, Eigen::Dynamic, 3>;
+    // Part 'part' of 'parts' takes the columns of the reduced blocks whose index is 'part' modulo 'parts'. Each
+    // element of the reduced system is changed by one part only, in the same order as by one thread (eliminated
+    // blocks in turn, then links i, then j), so the sums, and the bits, don't depend on the number of threads.
+    auto run = [this](unsigned part, unsigned parts) {
+      std::vector<uint32_t> owned;
+      for(const uint32_t e : m_pending) {
+        const int de = m_blocks[m_elimBlocks[e]].size;
+        const uint32_t first = m_edgeStart[e];
+        const uint32_t last = m_edgeStart[e + 1];
+        owned.clear();
+        for(uint32_t j = first; j < last; j++)
+          if(m_edges[m_edgeOrder[j]].reducedBlock % parts == part)
+            owned.push_back(j);
+        if(owned.empty())
+          continue;
+        for(uint32_t i = first; i < last; i++) {
+          const BlockInfo &a = m_blocks[m_edges[m_edgeOrder[i]].reducedBlock];
+          const double *scaledA = m_edgeScaled.data() + m_scaledAt[i];
+          for(const uint32_t j : owned) {
+            const Edge &edgeB = m_edges[m_edgeOrder[j]];
+            const BlockInfo &b = m_blocks[edgeB.reducedBlock];
+            if(a.offset < b.offset)
+              continue;// The matrix is symmetric: only blocks on or below the diagonal are kept.
+            Eigen::Index stride = 0;
+            double *values = pairValues(m_reduced, a, b, stride);
+            if(a.size == 6 && b.size == 6 && de == 3) {
+              subtractProduct63(values, stride, scaledA, m_edgeValues.data() + edgeB.values);
+            } else {
+              const Eigen::Map<const DynamicT> T(scaledA, a.size, de);
+              const Eigen::Map<const DynamicT> W(m_edgeValues.data() + edgeB.values, b.size, de);
+              Eigen::Map<Eigen::MatrixXd, 0, StridedT>(values, a.size, b.size, StridedT(stride)).noalias() -= T * W.transpose();
+            }
+          }
+        }
+      }
+    };
+    // Threads only for a dense system (its pairs' places are fixed) and enough work to share.
+    unsigned parts = m_dense ? threadsFor(m_threads) : 1u;
+    parts = static_cast<unsigned>(std::min<size_t>(parts, std::max<size_t>(1, m_pendingPairs / kPairsPerThread)));
+    if(parts <= 1) {
+      run(0, 1);
+    } else {
+      std::vector<std::jthread> workers;
+      for(unsigned part = 1; part < parts; part++) {
+        try {
+          workers.emplace_back(run, part, parts);
+        } catch(const std::system_error &) {
+          run(part, parts);// Out of threads: done here instead, which changes no sum.
+        }
+      }
+      run(0, parts);
+    }// The workers join here.
+    m_pending.clear();
+    m_pendingPairs = 0;
+    m_edgeScaled.clear();
+  }
+
   bool SparseLM::eliminateAndSolve(double damping, DampingScale scale)
   {
     using ClockT = std::chrono::steady_clock;
@@ -299,9 +388,12 @@ namespace Ravl2
     }
     m_rhs = -m_g;
     m_batch.clear();// Left over if the last call stopped part way.
+    m_pending.clear();
+    m_pendingPairs = 0;
+    m_edgeScaled.clear();
+    m_scaledAt.resize(m_edgeOrder.size());
 
     using Block63T = Matrix<double, 6, 3>;
-    using Block66T = Matrix<double, 6, 6>;
     using DynamicT = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, 0, Eigen::Dynamic, 3>;
     for(size_t e = 0; e < m_elimCount; e++) {
       const int de = m_blocks[m_elimBlocks[e]].size;
@@ -340,17 +432,21 @@ namespace Ravl2
       const uint32_t last = m_edgeStart[e + 1];
       if(first == last)
         continue;
-      // Each link's block times the inverse.
-      size_t scratch = 0;
-      for(uint32_t i = first; i < last; i++)
-        scratch += static_cast<size_t>(m_blocks[m_edges[m_edgeOrder[i]].reducedBlock].size) * static_cast<size_t>(de);
-      m_edgeScaled.resize(scratch);
-      m_scaledAt.resize(last - first);
-      scratch = 0;
+      // Each link's block times the inverse, kept with those of the other eliminated blocks whose pairs are
+      // waiting (see applyPendingPairs()).
+      if(m_edgeScaled.size() >= kPendingValues)
+        applyPendingPairs();
+      size_t scratch = m_edgeScaled.size();
+      {
+        size_t needed = scratch;
+        for(uint32_t i = first; i < last; i++)
+          needed += static_cast<size_t>(m_blocks[m_edges[m_edgeOrder[i]].reducedBlock].size) * static_cast<size_t>(de);
+        m_edgeScaled.resize(needed);
+      }
       for(uint32_t i = first; i < last; i++) {
         const Edge &edge = m_edges[m_edgeOrder[i]];
         const BlockInfo &info = m_blocks[edge.reducedBlock];
-        m_scaledAt[i - first] = static_cast<uint32_t>(scratch);
+        m_scaledAt[i] = static_cast<uint32_t>(scratch);
         if(info.size == 6 && de == 3) {
           const Eigen::Map<const Block63T> W(m_edgeValues.data() + edge.values);
           Eigen::Map<Block63T> T(m_edgeScaled.data() + scratch);
@@ -385,8 +481,10 @@ namespace Ravl2
           const double rowsAfter = static_cast<double>(m_batch.rows + added);
           const auto columnsAfter = m_batch.columns + static_cast<size_t>(de);
           if(!m_batch.links.empty()
-             && (rowsAfter * rowsAfter * static_cast<double>(columnsAfter) > kBatchSpread * (m_batch.ownWork + own) || columnsAfter > kBatchColumns))
+             && (rowsAfter * rowsAfter * static_cast<double>(columnsAfter) > kBatchSpread * (m_batch.ownWork + own) || columnsAfter > kBatchColumns)) {
+            applyPendingPairs();// the pairs of blocks before this batch come off first, as they always have
             flushEliminationBatch();
+          }
           if(m_batch.rowOf.size() < m_blocks.size())
             m_batch.rowOf.resize(m_blocks.size(), 0);
           // Y = W L^-T, from H = L L^T (the damped block).
@@ -412,30 +510,14 @@ namespace Ravl2
           continue;
         }
       }
-      // Take the eliminated block's effect off every pair of blocks linked to it.
-      for(uint32_t i = first; i < last; i++) {
-        const Edge &edgeA = m_edges[m_edgeOrder[i]];
-        const BlockInfo &a = m_blocks[edgeA.reducedBlock];
-        const double *scaledA = m_edgeScaled.data() + m_scaledAt[i - first];
-        for(uint32_t j = first; j < last; j++) {
-          const Edge &edgeB = m_edges[m_edgeOrder[j]];
-          const BlockInfo &b = m_blocks[edgeB.reducedBlock];
-          if(a.offset < b.offset)
-            continue;// The matrix is symmetric: only blocks on or below the diagonal are kept.
-          Eigen::Index stride = 0;
-          double *values = pairValues(m_reduced, a, b, stride);
-          if(a.size == 6 && b.size == 6 && de == 3) {
-            const Eigen::Map<const Block63T> T(scaledA);
-            const Eigen::Map<const Block63T> W(m_edgeValues.data() + edgeB.values);
-            Eigen::Map<Block66T, 0, StridedT>(values, StridedT(stride)).noalias() -= T * W.transpose();
-          } else {
-            const Eigen::Map<const DynamicT> T(scaledA, a.size, de);
-            const Eigen::Map<const DynamicT> W(m_edgeValues.data() + edgeB.values, b.size, de);
-            Eigen::Map<Eigen::MatrixXd, 0, StridedT>(values, a.size, b.size, StridedT(stride)).noalias() -= T * W.transpose();
-          }
-        }
-      }
+      // Its effect comes off every pair of blocks linked to it, with those of the blocks after it, a chunk at a
+      // time. A sparse system's pairs come off at once: finding their slots may grow the store.
+      m_pending.push_back(static_cast<uint32_t>(e));
+      m_pendingPairs += static_cast<size_t>(last - first) * static_cast<size_t>(last - first + 1) / 2;
+      if(!m_dense)
+        applyPendingPairs();
     }
+    applyPendingPairs();
     if(!m_batch.links.empty())
       flushEliminationBatch();
     if(m_ni > 0) {
