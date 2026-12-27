@@ -345,6 +345,33 @@ namespace Ravl2::DebugDisplay
         }
       }
 
+      //! Before a 3D item: :Up=+Z (which way is drawn up), :Hide=a,b and :Show=a,b (items by name).
+      static void view3D(const std::string &channel, const std::string &controls)
+      {
+        auto cmd = std::make_shared<SetView3D>(channel);
+        if(auto uv = getControlValue(controls, ":Up=")) {
+          cmd->up = parseUpAxis(*uv);
+          if(!cmd->up)
+            SPDLOG_WARN("DebugDisplay: invalid :Up value '{}' (+Y, -Y, +Z or -Z); ignored", *uv);
+        }
+        const auto names = [&](std::string_view key, std::vector<std::string> &out) {
+          auto v = getControlValue(controls, key);
+          if(!v)
+            return;
+          size_t at = 0;
+          while(at <= v->size()) {
+            const size_t comma = std::min(v->find(',', at), v->size());
+            if(comma > at)
+              out.push_back(v->substr(at, comma - at));
+            at = comma + 1;
+          }
+        };
+        names(":Hide=", cmd->hide);
+        names(":Show=", cmd->show);
+        if(cmd->up || !cmd->hide.empty() || !cmd->show.empty())
+          DebugDisplay::enqueue(cmd);
+      }
+
       //! After a 3D item: :Fit=keep (0 to 1) fits the view to the middle 'keep' of the positions on each axis.
       static void fit3D(const std::string &channel, const std::string &controls)
       {
@@ -468,23 +495,26 @@ namespace Ravl2::DebugDisplay
               DebugDisplay::enqueue(cmd);
             } else if(auto *mesh = dynamic_cast<SetMesh3D *>(cmd.get())) {
               // A mesh in the channel's 3D view. :Name=n replaces the mesh of that name (default "mesh");
-              // :Color=#RRGGBBAA or r,g,b,a colours it.
+              // :Color=#RRGGBBAA or r,g,b,a colours it. With points and lines too: :Up=, :Hide=, :Show=, :Fit=.
               mesh->channel = parsed2->channel;
               name3D(parsed2->controls, mesh->name, mesh->colour);
+              view3D(parsed2->channel, parsed2->controls);
               DebugDisplay::enqueue(cmd);
               fit3D(parsed2->channel, parsed2->controls);
             } else if(auto *pc3d = dynamic_cast<SetPointCloud3D *>(cmd.get())) {
-              // Points in the channel's 3D view: :Name=n (default "points"), :Color=, :Fit=.
+              // Points in the channel's 3D view: :Name=n (default "points"), :Color=, :Up=, :Hide=, :Show=, :Fit=.
               pc3d->channel = parsed2->channel;
               name3D(parsed2->controls, pc3d->name, pc3d->colour);
+              view3D(parsed2->channel, parsed2->controls);
               DebugDisplay::enqueue(cmd);
               fit3D(parsed2->channel, parsed2->controls);
             } else if(auto *lines = dynamic_cast<SetLines3D *>(cmd.get())) {
-              // Lines in the channel's 3D view: :Name=n (default "lines"), :Color=, :Closed=1, :Fit=.
+              // Lines in the channel's 3D view: :Name=n (default "lines"), :Color=, :Closed=1, :Up=, :Hide=, :Show=, :Fit=.
               lines->channel = parsed2->channel;
               name3D(parsed2->controls, lines->name, lines->colour);
               if(auto cv = getControlValue(parsed2->controls, ":Closed="))
                 lines->closed = UrlControls::iequals(*cv, "true") || *cv == "1";
+              view3D(parsed2->channel, parsed2->controls);
               DebugDisplay::enqueue(cmd);
               fit3D(parsed2->channel, parsed2->controls);
             } else if(auto *plotCmd = dynamic_cast<AddSeriesData *>(cmd.get())) {

@@ -4,7 +4,9 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "Ravl2/Geometry/Range.hh"
 #include "Ravl2/Display/ISceneNode.hh"
@@ -26,6 +28,19 @@ namespace Ravl2::DebugDisplay
     //! The smallest box holding every position; none when empty.
     [[nodiscard]] std::optional<Range<float, 3>> bounds() const;
   };
+
+  //! @brief Which way is drawn up in a 3D view: the grid lies across it. +Y, the default, suits graphics; -Y suits
+  //! camera frames (OpenCV's: x right, y down, z ahead); +Z suits maps and robots.
+  enum class UpAxis { PlusY, MinusY, PlusZ, MinusZ };
+
+  //! "+Y", "-Y", "+Z" or "-Z".
+  [[nodiscard]] const char *toString(UpAxis up) noexcept;
+
+  //! From "+Y", "-Y", "+Z", "-Z" (or "Y", "Z"), in either case; none for anything else.
+  [[nodiscard]] std::optional<UpAxis> parseUpAxis(std::string_view text) noexcept;
+
+  //! @brief The rotation from world coordinates to the view's, whose +Y is up: x stays x, and the up axis goes to y.
+  [[nodiscard]] Eigen::Matrix3f upRotation(UpAxis up) noexcept;
 
   //! @brief The bgfx views the 3D views draw in: below ImGui's (255) so their textures are drawn before it reads
   //! them, and given back when a view goes. GUI thread only.
@@ -84,7 +99,21 @@ namespace Ravl2::DebugDisplay
     //! The items, by name.
     [[nodiscard]] const std::map<std::string, Scene3DItem> &items() const { return mItems; }
 
-    //! The smallest box holding every item; none when there are none.
+    //! Show or hide an item, by name. A name that has no item yet is remembered, so an item sent later under it
+    //! starts hidden; replacing an item keeps it as it was. Hidden items are neither drawn nor fitted.
+    void setVisible(const std::string &name, bool visible);
+
+    //! False if the item of that name is hidden.
+    [[nodiscard]] bool visible(const std::string &name) const { return !mHidden.contains(name); }
+
+    //! Which way is drawn up. The camera, grid and fit work in the view's coordinates (upRotation(up()) of the
+    //! world's), so the grid lies across the up axis.
+    [[nodiscard]] UpAxis up() const noexcept { return mUp; }
+
+    //! Choose which way is drawn up; the camera keeps looking at the same point of the world.
+    void setUp(UpAxis up);
+
+    //! The smallest box holding every shown item, in world coordinates; none when there are none.
     [[nodiscard]] std::optional<Range<float, 3>> bounds() const;
 
     //! @brief The box holding the middle 'keep' (0 to 1) of every item's positions, axis by axis: from the
@@ -100,8 +129,8 @@ namespace Ravl2::DebugDisplay
     //! direction, and size the grid to them. Does nothing without items.
     void fitCamera();
 
-    //! Point the camera at the middle of 'box' from far enough to see it, keeping its direction, and size the grid
-    //! to it.
+    //! Point the camera at the middle of 'box' (world coordinates) from far enough to see it, keeping its
+    //! direction, and size the grid to it.
     void fitCamera(const Range<float, 3> &box);
 
     //! Set the camera's near and far planes just around the items and the grid, from where the camera is.
@@ -125,6 +154,8 @@ namespace Ravl2::DebugDisplay
 
   private:
     std::map<std::string, Scene3DItem> mItems;
+    std::set<std::string> mHidden;
+    UpAxis mUp = UpAxis::PlusY;
     std::map<std::string, unsigned> mVersions;//!< Each item's version, so only changed items are uploaded again.
     unsigned mLastVersion = 0;
     std::string mNotDrawn;

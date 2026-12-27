@@ -7,6 +7,7 @@
 #include <string>
 #include "Ravl2/3D/TriMesh.hh"
 #include "Ravl2/Geometry/Range.hh"
+#include "Ravl2/Display/Viewport3DNode.hh"
 #include "Ravl2/Display/IRenderCommand.hh"
 
 namespace Ravl2::DebugDisplay
@@ -38,6 +39,18 @@ namespace Ravl2::DebugDisplay
     std::optional<float> keep;           //!< 0 to 1; 1 fits everything.
     std::optional<Range<float, 3>> box;  //!< Fit this box instead of the items.
     explicit FitView3D(std::string ch) : channel(std::move(ch)) {}
+    void apply(ChannelRegistry &channels) override;
+  };
+
+  //! @brief Choose which way is drawn up in a channel's 3D view (see UpAxis), and show or hide its items by name.
+  //! From a URL, :Up=+Z with a mesh, points or lines sets the way up before they're shown, and :Hide=a,b hides
+  //! items (:Show=a,b shows them).
+  struct SetView3D : public IRenderCommand {
+    std::string channel;
+    std::optional<UpAxis> up;
+    std::vector<std::string> hide;
+    std::vector<std::string> show;
+    explicit SetView3D(std::string ch) : channel(std::move(ch)) {}
     void apply(ChannelRegistry &channels) override;
   };
 

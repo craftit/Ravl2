@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <vector>
+#include <fmt/format.h>
 #include <spdlog/spdlog.h>
 
 #pragma GCC diagnostic push
@@ -65,10 +66,27 @@ namespace Ravl2::DebugDisplay::Ui
         // A 3D view: what it shows, and fitting the camera to it. The 2D controls below don't apply.
         ImGui::SeparatorText("3D view");
         if(auto *vp3d = dynamic_cast<Viewport3DNode *>(ch.sceneContent.get())) {
+          // Each item with a box to show or hide it.
           for(const auto &[name, item] : vp3d->items()) {
             const char *kind = item.kind == Scene3DItem::Kind::Triangles ? "triangles" : (item.kind == Scene3DItem::Kind::Points ? "points" : "lines");
             const size_t count = item.kind == Scene3DItem::Kind::Triangles ? item.indices.size() / 3 : (item.kind == Scene3DItem::Kind::Lines ? item.indices.size() / 2 : item.positions.size());
-            ImGui::Text("%s: %zu %s, %zu vertices", name.c_str(), count, kind, item.positions.size());
+            bool shown = vp3d->visible(name);
+            const std::string label = fmt::format("{}: {} {}, {} vertices##item_{}", name, count, kind, item.positions.size(), name);
+            if(ImGui::Checkbox(label.c_str(), &shown)) {
+              vp3d->setVisible(name, shown);
+              invalidated.store(true, std::memory_order_release);
+            }
+          }
+          // Which way is up.
+          const UpAxis ups[] = {UpAxis::PlusY, UpAxis::MinusY, UpAxis::PlusZ, UpAxis::MinusZ};
+          if(ImGui::BeginCombo("Up", toString(vp3d->up()))) {
+            for(UpAxis u : ups) {
+              if(ImGui::Selectable(toString(u), u == vp3d->up())) {
+                vp3d->setUp(u);
+                invalidated.store(true, std::memory_order_release);
+              }
+            }
+            ImGui::EndCombo();
           }
           if(const auto box = vp3d->bounds()) {
             ImGui::Text("x %.4g to %.4g", double(box->min(0)), double(box->max(0)));

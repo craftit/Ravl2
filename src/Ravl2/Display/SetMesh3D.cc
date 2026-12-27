@@ -68,6 +68,17 @@ namespace Ravl2::DebugDisplay
     SPDLOG_DEBUG("DebugDisplay: mesh '{}' ({} vertices, {} faces) on channel '{}'", name, mesh.vertices().size(), mesh.faces().size(), channel);
   }
 
+  void SetView3D::apply(ChannelRegistry &channels)
+  {
+    Viewport3DNode &vp = viewport3D(channels.getOrCreateChannel(channel));
+    if(up)
+      vp.setUp(*up);
+    for(const auto &name : hide)
+      vp.setVisible(name, false);
+    for(const auto &name : show)
+      vp.setVisible(name, true);
+  }
+
   void FitView3D::apply(ChannelRegistry &channels)
   {
     Viewport3DNode &vp = viewport3D(channels.getOrCreateChannel(channel));

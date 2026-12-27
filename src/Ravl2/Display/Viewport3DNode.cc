@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <map>
 #include <cmath>
 #include <numbers>
@@ -200,6 +201,7 @@ namespace Ravl2::DebugDisplay
     GpuItem grid;
     float gridCellSize = 0;
     int gridHalfCells = -1;
+    UpAxis gridUp = UpAxis::PlusY;
 
     ~Gpu()
     {
@@ -258,10 +260,68 @@ namespace Ravl2::DebugDisplay
     return true;
   }
 
+  const char *toString(UpAxis up) noexcept
+  {
+    switch(up) {
+      case UpAxis::PlusY: return "+Y";
+      case UpAxis::MinusY: return "-Y";
+      case UpAxis::PlusZ: return "+Z";
+      case UpAxis::MinusZ: return "-Z";
+    }
+    return "+Y";
+  }
+
+  std::optional<UpAxis> parseUpAxis(std::string_view text) noexcept
+  {
+    std::string t;
+    for(char c : text)
+      t += char(std::toupper(static_cast<unsigned char>(c)));
+    if(t == "+Y" || t == "Y")
+      return UpAxis::PlusY;
+    if(t == "-Y")
+      return UpAxis::MinusY;
+    if(t == "+Z" || t == "Z")
+      return UpAxis::PlusZ;
+    if(t == "-Z")
+      return UpAxis::MinusZ;
+    return std::nullopt;
+  }
+
+  Eigen::Matrix3f upRotation(UpAxis up) noexcept
+  {
+    // Rows are the view's x, y (up) and z in world coordinates; each a right-handed turn about x.
+    Eigen::Matrix3f r;
+    switch(up) {
+      case UpAxis::PlusY: r << 1, 0, 0, 0, 1, 0, 0, 0, 1; break;
+      case UpAxis::MinusY: r << 1, 0, 0, 0, -1, 0, 0, 0, -1; break;
+      case UpAxis::PlusZ: r << 1, 0, 0, 0, 0, 1, 0, -1, 0; break;
+      case UpAxis::MinusZ: r << 1, 0, 0, 0, 0, -1, 0, 1, 0; break;
+    }
+    return r;
+  }
+
+  void Viewport3DNode::setVisible(const std::string &name, bool show)
+  {
+    if(show)
+      mHidden.erase(name);
+    else
+      mHidden.insert(name);
+  }
+
+  void Viewport3DNode::setUp(UpAxis up)
+  {
+    // The same world point stays the target.
+    const Eigen::Vector3f world = upRotation(mUp).transpose() * camera.target;
+    mUp = up;
+    camera.target = upRotation(mUp) * world;
+  }
+
   std::optional<Range<float, 3>> Viewport3DNode::bounds() const
   {
     std::optional<Range<float, 3>> all;
     for(const auto &[name, item] : mItems) {
+      if(mHidden.contains(name))
+        continue;
       const auto b = item.bounds();
       if(!b)
         continue;
@@ -283,7 +343,8 @@ namespace Ravl2::DebugDisplay
     keep = std::max(keep, 0.0f);
     std::array<std::vector<float>, 3> along;
     for(const auto &[name, item] : mItems)
-      for(const auto &p : item.positions)
+      if(!mHidden.contains(name))
+        for(const auto &p : item.positions)
         if(p.allFinite())
           for(unsigned i = 0; i < 3; ++i)
             along[i].push_back(p[i]);
@@ -314,8 +375,10 @@ namespace Ravl2::DebugDisplay
 
   void Viewport3DNode::fitCamera(const Range<float, 3> &box)
   {
-    const Eigen::Vector3f size = box.size();
-    camera.target = box.center();
+    // The box in the view's coordinates: the up rotations only swap and negate axes, so it stays a box.
+    const Eigen::Matrix3f r = upRotation(mUp);
+    const Eigen::Vector3f size = r.cwiseAbs() * box.size();
+    camera.target = r * box.center();
     // A scene of one point has no size: show a little around it (a thousandth of its distance from the origin,
     // or a unit at the origin) rather than a view too small for floats to tell the camera from its target.
     const float extent = 0.5f * size.norm();
@@ -337,7 +400,7 @@ namespace Ravl2::DebugDisplay
     // The grid is centred on the origin; reach is how far from the target anything is.
     float reach = camera.target.norm() + float(gridHalfCells) * gridCellSize * std::numbers::sqrt2_v<float>;
     if(const auto box = bounds())
-      reach = std::max(reach, (box->center() - camera.target).norm() + 0.5f * box->size().norm());
+      reach = std::max(reach, (upRotation(mUp) * box->center() - camera.target).norm() + 0.5f * box->size().norm());
     camera.nearZ = std::max(camera.distance - reach, camera.distance * 1e-3f);
     camera.farZ = camera.distance + reach;
   }
@@ -402,15 +465,17 @@ namespace Ravl2::DebugDisplay
       if(at == gpu.items.end() || at->second.first != version)
         gpu.items.insert_or_assign(name, std::pair<unsigned, GpuItem>(version, GpuItem(item)));
     }
-    if(gpu.gridCellSize != gridCellSize || gpu.gridHalfCells != gridHalfCells) {
+    if(gpu.gridCellSize != gridCellSize || gpu.gridHalfCells != gridHalfCells || gpu.gridUp != mUp) {
       Scene3DItem lines;
       lines.kind = Scene3DItem::Kind::Lines;
       const float extent = float(gridHalfCells) * gridCellSize;
       for(int i = -gridHalfCells; i <= gridHalfCells; ++i) {
         const float at = float(i) * gridCellSize;
-        // A line along z at this x, and one along x at this z; the axes in colour (x red, z blue). IM_COL32 order.
+        // A line along the view's z at this x, and one along x at this z; the axes in colour, by the world axis
+        // each is (x red, y green, z blue): the view's z is the world's z with y up, its y with z up. IM_COL32 order.
         const uint32_t plain = i % 10 == 0 ? 0xff9a9a9au : 0xff5a5a5au;
-        const uint32_t lineAlongZ = i == 0 ? 0xffdc8040u : plain;// at x = 0: the z axis
+        const bool zUp = mUp == UpAxis::PlusZ || mUp == UpAxis::MinusZ;
+        const uint32_t lineAlongZ = i == 0 ? (zUp ? 0xff40c040u : 0xffdc8040u) : plain;// at x = 0: the z (or y) axis
         const uint32_t lineAlongX = i == 0 ? 0xff4040dcu : plain;// at z = 0: the x axis
         for(const auto &[a, b, c] : {std::tuple {Eigen::Vector3f(at, 0, -extent), Eigen::Vector3f(at, 0, extent), lineAlongZ},
                                      std::tuple {Eigen::Vector3f(-extent, 0, at), Eigen::Vector3f(extent, 0, at), lineAlongX}}) {
@@ -425,6 +490,7 @@ namespace Ravl2::DebugDisplay
       gpu.grid = GpuItem(lines);
       gpu.gridCellSize = gridCellSize;
       gpu.gridHalfCells = gridHalfCells;
+      gpu.gridUp = mUp;
     }
 
     const bgfx::ViewId view = *viewId;
@@ -440,7 +506,10 @@ namespace Ravl2::DebugDisplay
     bgfx::touch(view);
 
     const uint64_t common = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS;
-    auto submit = [&](const GpuItem &item) {
+    // The items in world coordinates, turned into the view's; the grid is in the view's already.
+    Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
+    model.topLeftCorner<3, 3>() = upRotation(mUp);
+    auto submit = [&](const GpuItem &item, bool world) {
       if(!bgfx::isValid(item.vertices))
         return;
       // Triangles and lines are drawn by their indices: none (every face left out) draws nothing.
@@ -459,11 +528,14 @@ namespace Ravl2::DebugDisplay
       if(bgfx::isValid(item.indices))
         bgfx::setIndexBuffer(item.indices);
       bgfx::setState(state);
+      if(world)
+        bgfx::setTransform(model.data());
       bgfx::submit(view, program);
     };
-    submit(gpu.grid);
+    submit(gpu.grid, false);
     for(const auto &[name, entry] : gpu.items)
-      submit(entry.second);
+      if(!mHidden.contains(name))
+        submit(entry.second, true);
     flipY = bgfx::getCaps()->originBottomLeft;
     return gpu.colour.idx;
 #else

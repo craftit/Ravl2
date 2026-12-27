@@ -523,6 +523,98 @@ namespace Ravl2::DebugDisplay
     CHECK(vp->camera.distance < 10.0f);// the point at 1000 left out
   }
 
+  TEST_CASE("3D items can be hidden by name, and hidden items aren't fitted")
+  {
+    ChannelRegistry channels;
+    SetView3D early("hide");
+    early.hide = {"later"};// a name with no item yet
+    early.apply(channels);
+    SetPointCloud3D near("hide");
+    near.positions = {Eigen::Vector3f(0, 0, 0), Eigen::Vector3f(1, 1, 1)};
+    near.apply(channels);
+    SetPointCloud3D far("hide");
+    far.name = "later";
+    far.positions = {Eigen::Vector3f(500, 0, 0)};
+    far.apply(channels);
+    auto *vp = dynamic_cast<Viewport3DNode *>(channels.getOrCreateChannel("hide").sceneContent.get());
+    REQUIRE(vp != nullptr);
+    CHECK_FALSE(vp->visible("later"));
+    CHECK(vp->visible("points"));
+    CHECK(vp->bounds()->max(0) == 1.0f);
+    far.apply(channels);// replaced, still hidden
+    CHECK_FALSE(vp->visible("later"));
+
+    SetView3D show("hide");
+    show.show = {"later"};
+    show.hide = {"points"};
+    show.apply(channels);
+    CHECK(vp->visible("later"));
+    CHECK(vp->bounds()->min(0) == 500.0f);
+    FitView3D("hide").apply(channels);
+    CHECK((vp->camera.target - Eigen::Vector3f(500, 0, 0)).norm() < 1e-3f);
+  }
+
+  TEST_CASE("A 3D view's up axis turns the world so that axis is drawn up")
+  {
+    CHECK(parseUpAxis("+z") == UpAxis::PlusZ);
+    CHECK(parseUpAxis("Z") == UpAxis::PlusZ);
+    CHECK(parseUpAxis("-Y") == UpAxis::MinusY);
+    CHECK_FALSE(parseUpAxis("up").has_value());
+    const std::pair<UpAxis, Eigen::Vector3f> cases[] = {{UpAxis::PlusY, Eigen::Vector3f::UnitY()}, {UpAxis::MinusY, -Eigen::Vector3f::UnitY()}, {UpAxis::PlusZ, Eigen::Vector3f::UnitZ()}, {UpAxis::MinusZ, -Eigen::Vector3f::UnitZ()}};
+    for(const auto &[up, axis] : cases) {
+      const Eigen::Matrix3f r = upRotation(up);
+      CHECK(std::abs(r.determinant() - 1.0f) < 1e-6f);// a turn, not a mirror
+      CHECK((r * axis - Eigen::Vector3f::UnitY()).norm() < 1e-6f);
+      CHECK((r * Eigen::Vector3f::UnitX() - Eigen::Vector3f::UnitX()).norm() < 1e-6f);
+      CHECK(parseUpAxis(toString(up)) == up);
+    }
+
+    // A point cloud standing on z = 0, up z: fitted in the view's coordinates, and every point in view.
+    ChannelRegistry channels;
+    SetView3D zUp("up");
+    zUp.up = UpAxis::PlusZ;
+    zUp.apply(channels);
+    SetPointCloud3D cloud("up");
+    for(int i = 0; i < 8; ++i)
+      cloud.positions.emplace_back(float(i & 1) * 4.0f, float((i >> 1) & 1) * 2.0f, float(i >> 2) * 10.0f);
+    cloud.apply(channels);
+    auto *vp = dynamic_cast<Viewport3DNode *>(channels.getOrCreateChannel("up").sceneContent.get());
+    REQUIRE(vp != nullptr);
+    CHECK(vp->up() == UpAxis::PlusZ);
+    CHECK((vp->camera.target - Eigen::Vector3f(2, 5, -1)).norm() < 1e-5f);// world (2, 1, 5)
+    vp->setDepthRange();
+    for(const auto &p : cloud.positions) {
+      const Eigen::Vector3f ndc = toNdc(vp->camera, upRotation(UpAxis::PlusZ) * p);
+      CHECK(std::abs(ndc.x()) <= 1.0f);
+      CHECK(std::abs(ndc.y()) <= 1.0f);
+      CHECK(ndc.z() > 0.0f);
+      CHECK(ndc.z() < 1.0f);
+    }
+    // The tallest points are drawn above the lowest (screen y up in NDC).
+    CHECK(toNdc(vp->camera, upRotation(UpAxis::PlusZ) * Eigen::Vector3f(0, 0, 10)).y() > toNdc(vp->camera, upRotation(UpAxis::PlusZ) * Eigen::Vector3f(0, 0, 0)).y());
+    // Changing the way up keeps the camera on the same world point.
+    vp->setUp(UpAxis::MinusY);
+    CHECK((upRotation(UpAxis::MinusY).transpose() * vp->camera.target - Eigen::Vector3f(2, 1, 5)).norm() < 1e-5f);
+  }
+
+  TEST_CASE("The way up and hidden items are taken by display:// URLs")
+  {
+    setHeadless(true);
+    setWindowClosedForTests(false);
+    ChannelRegistry earlier;
+    applyQueuedForTests(earlier);
+    PointSet<float, 3> cloud({toPoint<float>(0, 0, 0), toPoint<float>(1, 1, 1)});
+    CHECK(ioSave("display://upScene:Up=+Z:Hide=path,other", cloud));
+    ChannelRegistry channels;
+    CHECK(applyQueuedForTests(channels) == 2);// the view's settings, then the points
+    auto *vp = dynamic_cast<Viewport3DNode *>(channels.getOrCreateChannel("upScene").sceneContent.get());
+    REQUIRE(vp != nullptr);
+    CHECK(vp->up() == UpAxis::PlusZ);
+    CHECK_FALSE(vp->visible("path"));
+    CHECK_FALSE(vp->visible("other"));
+    CHECK(vp->visible("points"));
+  }
+
   TEST_CASE("Meshes are taken by display:// URLs")
   {
     setHeadless(true);
