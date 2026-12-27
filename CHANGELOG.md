@@ -26,6 +26,9 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- `startManyViews()`: documented that `poses` and `points` are sized by the sightings given (one past the largest
+  view or track number seen), not by the caller's own counts; a track numbered past every one seen has no entry.
+  Its own test read past the end of `points` that way (it showed when its scene was made smaller).
 - `SegmentExtrema`, `SegmentExtremaLinear`: about 4% (Matas) and 9% (linear) faster on ride footage, with the
   same output: regions with holes are traced with a flat set of edges, and the linear flood's neighbour loop is
   unrolled.

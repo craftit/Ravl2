@@ -3,6 +3,7 @@
 #include <cmath>
 #include <numbers>
 #include <random>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "Ravl2/3D/PinholeCamera0.hh"
 #include "Ravl2/LeastSquares/ManyViewStart.hh"
@@ -119,13 +120,21 @@ namespace
     return scene;
   }
 
+  // Unoptimised builds run these scenes about 80 times slower (Eigen at -O0: 1 to 6 minutes a test), so they take
+  // fewer and smaller ones; optimised builds run every scene.
+#ifdef NDEBUG
+  constexpr bool kSmall = false;
+#else
+  constexpr bool kSmall = true;
+#endif
+
   const PinholeCamera0<double> phone(975.0, Point<double, 2>(360.0, 640.0), IndexRange<2>({{0, 719}, {0, 1279}}));
 }// namespace
 
 TEST_CASE("startManyViews recovers a small object's views exactly from clean tracks, in the documented frame and scale")
 {
   std::mt19937 rng(4);
-  HeldObject scene = makeHeldObject(phone, 9, 60.0, 200, 0.0, 0.0, rng);
+  HeldObject scene = makeHeldObject(phone, 9, 60.0, kSmall ? 100 : 200, 0.0, 0.0, rng);
   // The last view sees only 10 of its tracks: too few for the core, so it is posed from the points.
   std::vector<TrackPoint> seen;
   size_t inLast = 0;
@@ -150,7 +159,9 @@ TEST_CASE("startManyViews recovers a small object's views exactly from clean tra
   Vector<double, 3> centre = Vector<double, 3>::Zero();
   Vector<double, 3> trueCentre = Vector<double, 3>::Zero();
   size_t placed = 0;
-  for(size_t t = 0; t < scene.points.size(); t++)
+  // Sized by the tracks seen: one past the largest track number in the sightings.
+  REQUIRE(start.points.size() <= scene.points.size());
+  for(size_t t = 0; t < start.points.size(); t++)
     if(start.points[t]) {
       centre += *start.points[t];
       trueCentre += scene.poses[0].transform(scene.points[t]);
@@ -161,7 +172,7 @@ TEST_CASE("startManyViews recovers a small object's views exactly from clean tra
   trueCentre /= double(placed);
   CHECK(std::abs(centre.norm() - 1.0) < 1e-9);
   const double scale = trueCentre.norm();
-  for(size_t t = 0; t < scene.points.size(); t++)
+  for(size_t t = 0; t < start.points.size(); t++)
     if(start.points[t])
       CHECK((*start.points[t] * scale - scene.poses[0].transform(scene.points[t])).norm() < 1e-4);
   // The twin is the depth-reversed fit: clearly worse.
@@ -178,7 +189,10 @@ TEST_CASE("startManyViews finds the turn of a small object within 10 degrees wit
   size_t jumpedTracks = 0;
   size_t rightLeftOut = 0;
   size_t rightCount = 0;
-  for(unsigned seed = 1; seed <= 6; seed++) {
+  // Unoptimised: seeds 1 and 2. The shares below are counted over a few dozen sightings, too few in one scene
+  // (seed 1 alone leaves out 10.4% of the right sightings; seed 2 alone keeps 2 of 36 random ones).
+  const unsigned seeds = kSmall ? 2 : 6;
+  for(unsigned seed = 1; seed <= seeds; seed++) {
     std::mt19937 rng(seed);
     const HeldObject scene = makeHeldObject(phone, 10, 50.0, 200, 0.3, 0.3, rng);
     ManyViewOptions options;
@@ -219,7 +233,7 @@ TEST_CASE("startManyViews finds the turn of a small object within 10 degrees wit
       }
   }
   CAPTURE(within, toldApartWrong, randomKept, randomCount, bothPiecesKept, jumpedTracks, rightLeftOut, rightCount);
-  CHECK(within >= 5);
+  CHECK(within >= int(seeds) - 1);
   CHECK(toldApartWrong == 0);
   CHECK(randomKept * 20 < randomCount);
   // Both pieces of a jumped track kept: 7.4% of 379 jumped tracks over seeds 1 to 30 (10% over these six).
@@ -232,7 +246,7 @@ TEST_CASE("startManyViews reaches the right turn where a core of many views but 
 {
   // Scenes as above that it answered 106, 55 and 67 degrees off (the last two told apart): their cores had 9 or
   // 10 views and 13 to 26 tracks, a third of them wrong, and views posed from a short arc's shape came out turned.
-  for(const unsigned seed : {212u, 247u, 307u}) {
+  for(const unsigned seed : kSmall ? std::vector<unsigned> {212u} : std::vector<unsigned> {212u, 247u, 307u}) {
     CAPTURE(seed);
     std::mt19937 rng(seed);
     const HeldObject scene = makeHeldObject(phone, 10, 50.0, 200, 0.3, 0.3, rng);
@@ -250,7 +264,7 @@ TEST_CASE("startManyViews reaches the right turn where a core of many views but 
 TEST_CASE("startManyViews is repeatable with a seed, and refuses views that share too few tracks")
 {
   std::mt19937 make(9);
-  const HeldObject scene = makeHeldObject(phone, 8, 40.0, 150, 0.5, 0.2, make);
+  const HeldObject scene = makeHeldObject(phone, 8, 40.0, kSmall ? 60 : 150, 0.5, 0.2, make);
   auto run = [&](unsigned seed) {
     std::mt19937 rng(seed);
     ManyViewOptions options;

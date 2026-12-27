@@ -100,9 +100,11 @@ namespace Ravl2
   //! What startManyViews() found.
   struct ManyViewStart {
     ManyViewStatus status = ManyViewStatus::TooFewViews;
-    //! Each view's pose, world to camera, by view number; empty for a view that couldn't be posed.
+    //! Each view's pose, world to camera, by view number; empty for a view that couldn't be posed. One past the
+    //! largest view number in the sightings given: a view numbered higher was never seen, and has no entry.
     std::vector<std::optional<Isometry3<double>>> poses;
-    //! Each track's point, by track number; empty for a track that couldn't be placed.
+    //! Each track's point, by track number; empty for a track that couldn't be placed. One past the largest track
+    //! number in the sightings given: check the size before indexing by tracks of your own.
     std::vector<std::optional<Point<double, 3>>> points;
     std::vector<bool> inliers;//!< For each sighting given: does it agree with the answer?
     double rmsError = 0;//!< Of the agreeing sightings, pixels.
