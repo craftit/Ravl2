@@ -25,6 +25,7 @@
 #include "Ravl2/Display/SetPointCloud3D.hh"
 #include "Ravl2/Display/SetVolume3D.hh"
 #include "Ravl2/Display/SetMesh3D.hh"
+#include "Ravl2/Display/SetLines3D.hh"
 #include "Ravl2/3D/VoxelGrid.hh"
 #include "Ravl2/Display/AddSeriesData.hh"
 #include "Ravl2/Display/ClearPlot.hh"
@@ -226,6 +227,17 @@ namespace Ravl2::DebugDisplay
       return std::make_shared<SetVolume3D>(std::string {}, clone(volume.voxels()));
     }
 
+    // Converter: PolyLine<float,3> -> SetLines3D, a path through its points (:Closed=1 closes it). Points that
+    // aren't finite are kept, so the path's points keep their numbers; the view leaves them out of its fit.
+    std::shared_ptr<IRenderCommand> makeCmdFromPolyLine3f(const Ravl2::PolyLine<float, 3> &line)
+    {
+      auto cmd = std::make_shared<SetLines3D>(std::string {});
+      cmd->positions.reserve(line.size());
+      for(const auto &p : line)
+        cmd->positions.emplace_back(p[0], p[1], p[2]);
+      return cmd;
+    }
+
     // Converter: a mesh -> SetMesh3D (copied).
     std::shared_ptr<IRenderCommand> makeCmdFromTriMesh(const TriMesh<float> &mesh)
     {
@@ -238,6 +250,7 @@ namespace Ravl2::DebugDisplay
       [[maybe_unused]] bool okVolume = registerConversion(makeCmdFromF32Volume, 1.0f);
       [[maybe_unused]] bool okVoxels = registerConversion(makeCmdFromVoxelVolume, 1.0f);
       [[maybe_unused]] bool okMesh = registerConversion(makeCmdFromTriMesh, 1.0f);
+      [[maybe_unused]] bool okLines = registerConversion(makeCmdFromPolyLine3f, 1.0f);
       [[maybe_unused]] bool ok1 = registerConversion(makeCmdFromU8Array, 1.0f);
       [[maybe_unused]] bool ok2 = registerConversion(makeCmdFromF32Array, 0.95f);
       [[maybe_unused]] bool ok3 = registerConversion(makeCmdFromRGB8Array, 1.0f);
@@ -316,6 +329,36 @@ namespace Ravl2::DebugDisplay
       static bool hasControl(const std::string &controls, std::string_view flag)
       {
         return UrlControls::hasFlag(controls, flag);
+      }
+
+      //! The 3D items' :Name= and :Color= controls.
+      static void name3D(const std::string &controls, std::string &name, std::optional<uint32_t> &colour)
+      {
+        if(auto nv = getControlValue(controls, ":Name="))
+          name = *nv;
+        if(auto colv = getControlValue(controls, ":Color=")) {
+          uint32_t rgba {};
+          if(parseColorRgba(*colv, rgba))
+            colour = rgba;
+          else
+            SPDLOG_WARN("DebugDisplay: invalid :Color spec '{}', keeping default", *colv);
+        }
+      }
+
+      //! After a 3D item: :Fit=keep (0 to 1) fits the view to the middle 'keep' of the positions on each axis.
+      static void fit3D(const std::string &channel, const std::string &controls)
+      {
+        auto fv = getControlValue(controls, ":Fit=");
+        if(!fv)
+          return;
+        auto fit = std::make_shared<FitView3D>(channel);
+        try {
+          fit->keep = std::stof(*fv);
+        } catch(...) {
+          SPDLOG_WARN("DebugDisplay: invalid :Fit value '{}'; fitting everything", *fv);
+          fit->keep = 1.0f;
+        }
+        DebugDisplay::enqueue(fit);
       }
 
       std::optional<StreamOutputPlan> probe(const ProbeOutputContext &ctx) override
@@ -427,20 +470,23 @@ namespace Ravl2::DebugDisplay
               // A mesh in the channel's 3D view. :Name=n replaces the mesh of that name (default "mesh");
               // :Color=#RRGGBBAA or r,g,b,a colours it.
               mesh->channel = parsed2->channel;
-              if(auto nv = getControlValue(parsed2->controls, ":Name="))
-                mesh->name = *nv;
-              if(auto colv = getControlValue(parsed2->controls, ":Color=")) {
-                uint32_t rgba {};
-                if(parseColorRgba(*colv, rgba))
-                  mesh->colour = rgba;
-                else
-                  SPDLOG_WARN("DebugDisplay: invalid :Color spec '{}', keeping default", *colv);
-              }
+              name3D(parsed2->controls, mesh->name, mesh->colour);
               DebugDisplay::enqueue(cmd);
+              fit3D(parsed2->channel, parsed2->controls);
             } else if(auto *pc3d = dynamic_cast<SetPointCloud3D *>(cmd.get())) {
-              // Default 3D routing: set channel from URL and enqueue
+              // Points in the channel's 3D view: :Name=n (default "points"), :Color=, :Fit=.
               pc3d->channel = parsed2->channel;
+              name3D(parsed2->controls, pc3d->name, pc3d->colour);
               DebugDisplay::enqueue(cmd);
+              fit3D(parsed2->channel, parsed2->controls);
+            } else if(auto *lines = dynamic_cast<SetLines3D *>(cmd.get())) {
+              // Lines in the channel's 3D view: :Name=n (default "lines"), :Color=, :Closed=1, :Fit=.
+              lines->channel = parsed2->channel;
+              name3D(parsed2->controls, lines->name, lines->colour);
+              if(auto cv = getControlValue(parsed2->controls, ":Closed="))
+                lines->closed = UrlControls::iequals(*cv, "true") || *cv == "1";
+              DebugDisplay::enqueue(cmd);
+              fit3D(parsed2->channel, parsed2->controls);
             } else if(auto *plotCmd = dynamic_cast<AddSeriesData *>(cmd.get())) {
               // Handle plot series data with URL controls
               plotCmd->channel = parsed2->channel;

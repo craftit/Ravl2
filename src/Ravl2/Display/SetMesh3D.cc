@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <spdlog/spdlog.h>
 #include "Ravl2/Display/SetMesh3D.hh"
 #include "Ravl2/Display/Channel.hh"
@@ -69,6 +70,12 @@ namespace Ravl2::DebugDisplay
 
   void FitView3D::apply(ChannelRegistry &channels)
   {
-    viewport3D(channels.getOrCreateChannel(channel)).fitCamera();
+    Viewport3DNode &vp = viewport3D(channels.getOrCreateChannel(channel));
+    if(keep)
+      vp.fitKeep = std::isfinite(*keep) ? std::clamp(*keep, 0.0f, 1.0f) : 1.0f;
+    if(box)
+      vp.fitCamera(*box);
+    else
+      vp.fitCamera();
   }
 }// namespace Ravl2::DebugDisplay

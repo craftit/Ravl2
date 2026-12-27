@@ -1,6 +1,7 @@
 #include "Ravl2/Display/Viewport3DNode.hh"
 
 #include <algorithm>
+#include <array>
 #include <map>
 #include <cmath>
 #include <numbers>
@@ -275,13 +276,46 @@ namespace Ravl2::DebugDisplay
     return all;
   }
 
+  std::optional<Range<float, 3>> Viewport3DNode::bounds(float keep) const
+  {
+    if(!(keep < 1.0f))
+      return bounds();
+    keep = std::max(keep, 0.0f);
+    std::array<std::vector<float>, 3> along;
+    for(const auto &[name, item] : mItems)
+      for(const auto &p : item.positions)
+        if(p.allFinite())
+          for(unsigned i = 0; i < 3; ++i)
+            along[i].push_back(p[i]);
+    const size_t n = along[0].size();
+    if(n == 0)
+      return std::nullopt;
+    // The quantiles, rounded outwards to whole positions.
+    const float lose = 0.5f * (1.0f - keep) * float(n - 1);
+    const auto lo = size_t(std::floor(lose));
+    const size_t hi = std::max(lo, n - 1 - size_t(std::floor(lose)));
+    Eigen::Vector3f low;
+    Eigen::Vector3f high;
+    for(unsigned i = 0; i < 3; ++i) {
+      auto &v = along[i];
+      std::nth_element(v.begin(), v.begin() + std::ptrdiff_t(lo), v.end());
+      low[i] = v[lo];
+      std::nth_element(v.begin() + std::ptrdiff_t(lo), v.begin() + std::ptrdiff_t(hi), v.end());
+      high[i] = v[hi];
+    }
+    return Range<float, 3>(Point<float, 3>(low), Point<float, 3>(high));
+  }
+
   void Viewport3DNode::fitCamera()
   {
-    const auto box = bounds();
-    if(!box)
-      return;
-    const Eigen::Vector3f size = box->size();
-    camera.target = box->center();
+    if(const auto box = bounds(fitKeep))
+      fitCamera(*box);
+  }
+
+  void Viewport3DNode::fitCamera(const Range<float, 3> &box)
+  {
+    const Eigen::Vector3f size = box.size();
+    camera.target = box.center();
     // A scene of one point has no size: show a little around it (a thousandth of its distance from the origin,
     // or a unit at the origin) rather than a view too small for floats to tell the camera from its target.
     const float extent = 0.5f * size.norm();

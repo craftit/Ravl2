@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include "Ravl2/3D/TriMesh.hh"
+#include "Ravl2/Geometry/Range.hh"
 #include "Ravl2/Display/IRenderCommand.hh"
 
 namespace Ravl2::DebugDisplay
@@ -28,9 +29,14 @@ namespace Ravl2::DebugDisplay
     void apply(ChannelRegistry &channels) override;
   };
 
-  //! Fit a channel's 3D view to what it shows.
+  //! @brief Fit a channel's 3D view to what it shows, or to a box.
+  //! 'keep', when given, sets the view's fitKeep first (here and for later fits, the window's Fit button too):
+  //! the middle 'keep' of the positions on each axis, so a few stray points don't shrink the rest to a dot.
+  //! From a URL, :Fit=0.98 sends one after the mesh, points or lines it comes with.
   struct FitView3D : public IRenderCommand {
     std::string channel;
+    std::optional<float> keep;           //!< 0 to 1; 1 fits everything.
+    std::optional<Range<float, 3>> box;  //!< Fit this box instead of the items.
     explicit FitView3D(std::string ch) : channel(std::move(ch)) {}
     void apply(ChannelRegistry &channels) override;
   };

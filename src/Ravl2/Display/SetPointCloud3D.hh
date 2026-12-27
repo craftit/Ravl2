@@ -11,10 +11,13 @@
 namespace Ravl2::DebugDisplay
 {
 
-  //! Command to set/replace a channel's 3D point cloud: the view's item "points", one pixel each, white unless
-  //! coloured.
+  //! @brief Show points in a channel's 3D view, one pixel each, under a name (URL :Name=, default "points"):
+  //! sending more under the same name replaces them, so several clouds can be shown side by side. White unless
+  //! coloured, per point or all alike (URL :Color=#RRGGBBAA).
   struct SetPointCloud3D : public IRenderCommand {
     std::string channel;                            //!< Target channel name (filled by sink)
+    std::string name = "points";                    //!< The view's item to set.
+    std::optional<uint32_t> colour;                 //!< All points' colour, IM_COL32 packing; default white.
     std::vector<Eigen::Vector3f> positions;         //!< Points in world space
     std::optional<std::vector<uint32_t>> colorsAbgr;//!< Optional per-vertex color (ABGR packed)
 

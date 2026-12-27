@@ -49,7 +49,10 @@ Use the preconfigured Ninja build directory at the project root: `cmake-build-de
   from the scene each frame
 - `OrbitCamera`: orbit/pan/dolly with view/projection matrix math (depth converted for OpenGL's clip space)
 - Shaders `shaders/mesh3d/` compiled by shaderc into C arrays (GLSL, ESSL, SPIR-V, Metal) at build time
-- `SetMesh3D` (`TriMesh<float>`, `display://...:Name=..:Color=..`), `SetPointCloud3D` (drawn), `FitView3D`
+- `SetMesh3D` (`TriMesh<float>`, `display://...:Name=..:Color=..`), `SetPointCloud3D` (`PointSet<float, 3>`,
+  named and coloured the same way), `SetLines3D` (`PolyLine<float, 3>` as a path, `:Closed=1`; or segments, for
+  camera outlines), `FitView3D` (all, the middle fraction on each axis so strays are left out, or a given box;
+  `:Fit=0.98` on any of them)
 - `Grid3DOverlay`: the CPU-projected grid, now only where there are no 3D shaders
 
 ## Remaining Work

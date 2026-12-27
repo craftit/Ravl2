@@ -19,6 +19,8 @@
 #include "Ravl2/Display/SetVolume3D.hh"
 #include "Ravl2/Display/SetMesh3D.hh"
 #include "Ravl2/Display/SetPointCloud3D.hh"
+#include "Ravl2/Display/SetLines3D.hh"
+#include "Ravl2/Geometry/PolyLine.hh"
 #include "Ravl2/Display/Viewport3DNode.hh"
 #include "Ravl2/3D/MeshShapes.hh"
 #include "Ravl2/3D/VoxelGrid.hh"
@@ -409,6 +411,116 @@ namespace Ravl2::DebugDisplay
     CHECK(vp->items().at("points").positions.size() == 2);
     CHECK(vp->lastPointCount == 2u);
     CHECK(vp->bounds()->max(2) == 3.0f);
+  }
+
+  TEST_CASE("Several named point clouds share a 3D view")
+  {
+    ChannelRegistry channels;
+    SetPointCloud3D first("clouds");
+    first.positions = {Eigen::Vector3f(0, 0, 0)};
+    first.apply(channels);
+    SetPointCloud3D second("clouds");
+    second.name = "piece2";
+    second.colour = 0xff00ff00u;
+    second.positions = {Eigen::Vector3f(1, 0, 0), Eigen::Vector3f(2, 0, 0)};
+    second.apply(channels);
+    auto *vp = dynamic_cast<Viewport3DNode *>(channels.getOrCreateChannel("clouds").sceneContent.get());
+    REQUIRE(vp != nullptr);
+    CHECK(vp->items().size() == 2);
+    CHECK(vp->items().at("points").colour == 0xffffffffu);
+    CHECK(vp->items().at("piece2").colour == 0xff00ff00u);
+    CHECK(vp->items().at("piece2").positions.size() == 2);
+  }
+
+  TEST_CASE("Lines in a 3D view: a path, a closed path, and given segments")
+  {
+    ChannelRegistry channels;
+    SetLines3D path("lines");
+    path.positions = {Eigen::Vector3f(0, 0, 0), Eigen::Vector3f(1, 0, 0), Eigen::Vector3f(1, 1, 0)};
+    path.apply(channels);
+    auto *vp = dynamic_cast<Viewport3DNode *>(channels.getOrCreateChannel("lines").sceneContent.get());
+    REQUIRE(vp != nullptr);
+    const Scene3DItem &open = vp->items().at("lines");
+    CHECK(open.kind == Scene3DItem::Kind::Lines);
+    CHECK(open.indices == std::vector<uint32_t> {0, 1, 1, 2});
+    CHECK(open.colour == 0xffffffffu);
+
+    path.closed = true;
+    path.apply(channels);
+    CHECK(vp->items().at("lines").indices == std::vector<uint32_t> {0, 1, 1, 2, 2, 0});
+
+    // Given pairs; one refers to a position there isn't, and is left out.
+    SetLines3D segments("lines");
+    segments.name = "outline";
+    segments.colour = 0xff0000ffu;
+    segments.addSegment(Eigen::Vector3f(0, 0, 0), Eigen::Vector3f(0, 0, 1));
+    segments.indices.insert(segments.indices.end(), {1u, 7u});
+    segments.apply(channels);
+    CHECK(vp->items().size() == 2);
+    CHECK(vp->items().at("outline").indices == std::vector<uint32_t> {0, 1});
+    CHECK(vp->items().at("outline").colour == 0xff0000ffu);
+  }
+
+  TEST_CASE("A fit can leave out stray points, or fit a given box")
+  {
+    // A cloud filling the unit cube, and two strays far away.
+    ChannelRegistry channels;
+    SetPointCloud3D cloud("fit");
+    for(int i = 0; i < 1000; ++i)
+      cloud.positions.emplace_back(float(i % 10) / 9.0f, float((i / 10) % 10) / 9.0f, float(i / 100) / 9.0f);
+    cloud.positions.emplace_back(1e4f, -1e4f, 1e4f);
+    cloud.positions.emplace_back(-1e4f, 1e4f, -1e4f);
+    cloud.apply(channels);
+    auto *vp = dynamic_cast<Viewport3DNode *>(channels.getOrCreateChannel("fit").sceneContent.get());
+    REQUIRE(vp != nullptr);
+    CHECK(vp->camera.distance > 1e4f);// all of it, by default
+
+    const auto middle = vp->bounds(0.98f);
+    REQUIRE(middle.has_value());
+    for(unsigned i = 0; i < 3; ++i) {
+      CHECK(middle->min(i) == 0.0f);
+      CHECK(middle->max(i) == 1.0f);
+    }
+    CHECK(vp->bounds(1.0f)->max(0) == 1e4f);
+
+    FitView3D keep("fit");
+    keep.keep = 0.98f;
+    keep.apply(channels);
+    CHECK((vp->camera.target - Eigen::Vector3f(0.5f, 0.5f, 0.5f)).norm() < 1e-5f);
+    CHECK(vp->camera.distance < 3.0f);
+    CHECK(vp->fitKeep == 0.98f);
+    vp->camera.target = Eigen::Vector3f(5, 5, 5);
+    FitView3D("fit").apply(channels);// keeps the view's fitKeep
+    CHECK((vp->camera.target - Eigen::Vector3f(0.5f, 0.5f, 0.5f)).norm() < 1e-5f);
+
+    FitView3D box("fit");
+    box.box = Range<float, 3>(toPoint<float>(10, 10, 10), toPoint<float>(12, 12, 12));
+    box.apply(channels);
+    CHECK((vp->camera.target - Eigen::Vector3f(11, 11, 11)).norm() < 1e-5f);
+  }
+
+  TEST_CASE("Points and lines are taken by display:// URLs, with names, colours and a fit")
+  {
+    setHeadless(true);
+    setWindowClosedForTests(false);
+    ChannelRegistry earlier;
+    applyQueuedForTests(earlier);
+    PointSet<float, 3> cloud({toPoint<float>(0, 0, 0), toPoint<float>(1, 1, 1), toPoint<float>(1000, 0, 0)});
+    CHECK(ioSave("display://urlScene:Name=piece:Color=#00ff00ff", cloud));
+    PolyLine<float, 3> path(std::vector<Point<float, 3>> {toPoint<float>(0, 0, 0), toPoint<float>(1, 0, 0), toPoint<float>(1, 1, 0)});
+    CHECK(ioSave("display://urlScene:Name=path:Color=#ff0000ff:Closed=1:Fit=0.5", path));
+    ChannelRegistry channels;
+    CHECK(applyQueuedForTests(channels) == 3);// the points, the lines and the fit
+    auto *vp = dynamic_cast<Viewport3DNode *>(channels.getOrCreateChannel("urlScene").sceneContent.get());
+    REQUIRE(vp != nullptr);
+    REQUIRE(vp->items().contains("piece"));
+    CHECK(vp->items().at("piece").colour == 0xff00ff00u);
+    REQUIRE(vp->items().contains("path"));
+    CHECK(vp->items().at("path").kind == Scene3DItem::Kind::Lines);
+    CHECK(vp->items().at("path").indices.size() == 6);
+    CHECK(vp->items().at("path").colour == 0xff0000ffu);
+    CHECK(vp->fitKeep == 0.5f);
+    CHECK(vp->camera.distance < 10.0f);// the point at 1000 left out
   }
 
   TEST_CASE("Meshes are taken by display:// URLs")

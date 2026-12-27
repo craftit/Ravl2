@@ -44,6 +44,7 @@ add_library(Ravl2Display
     AddPolylineOverlay2D.cc AddPolylineOverlay2D.hh
     SetPointCloud3D.cc SetPointCloud3D.hh
     SetMesh3D.cc SetMesh3D.hh
+    SetLines3D.cc SetLines3D.hh
     AddSeriesData.hh
     ClearPlot.hh
 

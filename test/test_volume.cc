@@ -595,7 +595,7 @@ namespace Ravl2
         Array<uint8_t, 2> mask({120, 160});
         for(int r = 0; r < 120; r++)
           for(int c = 0; c < 160; c++) {
-            depth[r][c] = (r * 5 + c * 3) % 23 == 0 ? 0 : uint16_t(330 + (r * r * 7 + c * c * 3 + r * c) % 97);
+            depth[r][c] = uint16_t((r * 5 + c * 3) % 23 == 0 ? 0 : 330 + (r * r * 7 + c * c * 3 + r * c) % 97);
             mask[r][c] = depth[r][c] != 0 && depth[r][c] < 380 ? 255 : 0;
           }
         tsdf.fuse(camera, depth, options);

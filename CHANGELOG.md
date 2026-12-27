@@ -631,6 +631,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Display 3D views: lines (`SetLines3D.hh`; `ioSave("display://walk:Name=path:Color=#ff0000ff", polyLine3)` draws a
+  `PolyLine<float, 3>` as a path, `:Closed=1` closes it; segments for camera outlines); point clouds under names
+  (`:Name=`, `:Color=`, several side by side; the default name is still "points"); fits that leave out strays
+  (`FitView3D::keep`, `Viewport3DNode::fitKeep` and `bounds(keep)`: the middle fraction of the positions on each
+  axis; URL `:Fit=0.98`), or fit a given box (`FitView3D::box`).
 - Repeatable and fast numerics (`Numerics.hh`): `setDefaultNumerics()`, and `SparseLM::setNumerics()`. Repeatable,
   the default, is as before (the same bits on every run of a build). Fast factorises a dense reduced system with
   code built for AVX2 and FMA where the processor has them: 2.4 times as fast at 3,588 unknowns (0.99 s to 0.41 s),

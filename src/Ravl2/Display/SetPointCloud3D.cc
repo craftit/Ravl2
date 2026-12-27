@@ -18,10 +18,10 @@ namespace Ravl2::DebugDisplay
     item.positions = positions;
     if(colorsAbgr && colorsAbgr->size() == positions.size())
       item.colours = *colorsAbgr;
-    item.colour = 0xffffffffu;
-    vp3d.setItem("points", std::move(item));
+    item.colour = colour.value_or(0xffffffffu);
+    vp3d.setItem(name, std::move(item));
     vp3d.lastPointCount = positions.size();
-    SPDLOG_DEBUG("DebugDisplay: Applied SetPointCloud3D with {} points on channel '{}'", positions.size(), channel);
+    SPDLOG_DEBUG("DebugDisplay: Applied SetPointCloud3D '{}' with {} points on channel '{}'", name, positions.size(), channel);
   }
 
 }// namespace Ravl2::DebugDisplay

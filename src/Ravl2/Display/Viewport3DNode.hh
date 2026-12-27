@@ -87,9 +87,22 @@ namespace Ravl2::DebugDisplay
     //! The smallest box holding every item; none when there are none.
     [[nodiscard]] std::optional<Range<float, 3>> bounds() const;
 
-    //! Point the camera at the middle of the items from far enough to see them all, keeping its direction, and
-    //! size the grid to them. Does nothing without items.
+    //! @brief The box holding the middle 'keep' (0 to 1) of every item's positions, axis by axis: from the
+    //! (1 - keep) / 2 quantile to the (1 + keep) / 2. With keep 1, bounds(). None when there are no positions.
+    [[nodiscard]] std::optional<Range<float, 3>> bounds(float keep) const;
+
+    //! @brief How much of the items fitCamera() fits: the middle fitKeep of the positions on each axis (see
+    //! bounds(float)), so a few stray points far away don't shrink the rest to a dot. 1, the default, fits all.
+    //! Set by FitView3D (URL :Fit=0.98). Strays are still drawn.
+    float fitKeep = 1.0f;
+
+    //! Point the camera at the middle of the items (as fitKeep says) from far enough to see them, keeping its
+    //! direction, and size the grid to them. Does nothing without items.
     void fitCamera();
+
+    //! Point the camera at the middle of 'box' from far enough to see it, keeping its direction, and size the grid
+    //! to it.
+    void fitCamera(const Range<float, 3> &box);
 
     //! Set the camera's near and far planes just around the items and the grid, from where the camera is.
     void setDepthRange();

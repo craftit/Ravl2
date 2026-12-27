@@ -410,6 +410,18 @@ Factorising alone, one core (dragon, 2026-12-27, loaded; fastest of 5):
 | 3,588 | 0.99 s | 0.41 s | 0.27 s |
 | 6,000 | 4.7 s | 1.8 s | 1.2 s |
 
+Whole solves, `benchmarkCeres` and `benchmarkCeres --fast` (dragon at rest, 2026-12-27, one core,
+`OPENBLAS_NUM_THREADS=1`), time per iteration:
+
+| Problem | Repeatable | Fast | Ceres dense Schur | Ceres sparse Schur |
+|---|---|---|---|---|
+| 15 poses, 300 points (78 unknowns) | 0.68 ms | 0.68 ms | 0.99 ms | 1.03 ms |
+| 50 poses, 1,500 points (288) | 5.48 ms | 5.27 ms | 7.26 ms | 7.52 ms |
+| 600 poses, 20,000 points (3,588) | 729 ms (36.5 s) | 385 ms (19.3 s) | 777 ms | 335 ms |
+
+The final costs are the same in both modes to every digit shown. Small systems gain nothing: forming them,
+not factorising, is the time.
+
 Fast's results agree with Repeatable's to rounding: on a 40-pose bundle adjustment with wrong matches, the same
 iterations, points within 1e-14 and the cost within 1e-11 (the test "SparseLM's fast numerics agree with its
 repeatable numerics"). LAPACK would be faster still, but OpenBLAS starts threads of its own unless told not to,
