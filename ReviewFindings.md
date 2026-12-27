@@ -198,9 +198,14 @@ smaller fixes (video decoder recovery, two-view start, 3D view input, threads, r
 - [x] **VID-16** `FfmpegMultiStreamIterator.cc` `queueFrame()` — when a replaced decoder had to seek back a second
   time, other streams' frames queued since the first seek were decoded and queued again (audio 189 to 191 frames
   for 188, times going back). *(verified; the test now has an audio track and fails without the fix)*
-- [ ] **VID-17** `FfmpegMultiStreamIterator.cc` `seekForRecovery()` — in a file without timestamps, frames
-  decoded again are timed from the time asked for, not the keyframe the demuxer landed on. `seek()` estimates
-  the same way; such files rarely seek well. Open, low.
+- [x] **VID-17** `FfmpegMultiStreamIterator.cc` `seekForRecovery()` — in a file without timestamps, frames
+  decoded again would be timed from the time asked for, not the keyframe the demuxer landed on. Checked: it can't
+  happen, since the formats that seek give timestamps (AVI's demuxer gives each frame's index) and raw streams,
+  which don't, can't seek (`seek()` fails on them). Found instead, on raw H.264 with `simulateDecoderFailure()`:
+  without a seek the failed decoder's frames are lost (as documented), and the frames after them came out early
+  by as many as were lost (frame 26 at frame 10's time). Fixed: packets without timestamps carry their time in
+  decoding order through the replacement decoder (`AV_CODEC_FLAG_COPY_OPAQUE`), and the first frame after the gap
+  takes it. *(verified; a test of failures after 3, 14 and 25 packets, which fails without it)*
 - [x] **LSQ-1** `SparseLM` — with `finalLinearisation` off, `heldAtBounds()` describes the state before the last
   step (the final one isn't linearised): documented, and tested.
 - [x] **LSQ-2** `SparseLM::clearBounds(block)` cleared every block's holds: now only that block's.

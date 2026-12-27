@@ -2,6 +2,7 @@
 // Tests for FFmpeg video and audio output.
 //
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -447,6 +448,54 @@ namespace Ravl2::Video
     for([[maybe_unused]] const auto &frame : stream)
       ++count;
     CHECK(count == 40);
+  }
+
+  TEST_CASE("Raw H.264 without timestamps keeps its frames' times after its decoder fails", "[Video]")
+  {
+    // The file can't seek, so a failed decoder's frames, and those up to the next keyframe, are lost. The frames
+    // after them used to be timed as though none were: frame n then came out at time n - (frames lost).
+    const std::string path = std::string(RAVL_SOURCE_DIR) + "/../data/brightness_ramp.h264";
+    auto open = [&]() {
+      FfmpegMediaContainer::FileOptions options;
+      options.hardwareDecode = false;
+      options.deliverRgb = true;
+      auto container = FfmpegMediaContainer::openFile(path, options);
+      REQUIRE(container.isSuccess());
+      return std::dynamic_pointer_cast<FfmpegMediaContainer>(container.value());
+    };
+    auto green = [](StreamIterator &it) {
+      auto *rgb = dynamic_cast<FrameData<Array<PixelRGB8, 2>> *>(it.currentFrame().get());
+      REQUIRE(rgb);
+      return int(rgb->data()(rgb->data().range(0).min(), rgb->data().range(1).min()).get<ImageChannel::Green>());
+    };
+    // Each frame's picture and time, read plainly: the picture says which frame it is.
+    std::vector<int> pictures;
+    {
+      auto it = open()->createIterator(std::size_t(0)).value();
+      while(it->currentFrame()) {
+        pictures.push_back(green(*it));
+        if(!it->next().isSuccess())
+          break;
+      }
+    }
+    REQUIRE(pictures.size() == 40);
+    for(const long after : {3L, 14L, 25L}) {
+      INFO("fails after " << after << " packets");
+      auto container = open();
+      container->simulateDecoderFailure(after);
+      auto it = container->createIterator(std::size_t(0)).value();
+      std::size_t read = 0;
+      while(it->currentFrame()) {
+        const auto n = std::size_t(std::ranges::find(pictures, green(*it)) - pictures.begin());
+        REQUIRE(n < pictures.size());
+        CHECK(it->currentFrame()->timestamp() == MediaTime(std::int64_t(n) * 40000));
+        ++read;
+        if(!it->next().isSuccess())
+          break;
+      }
+      CHECK(read > 20);
+      CHECK(read < 40);// some were lost
+    }
   }
 
   TEST_CASE("A RavlIO video stream can be read again from the start", "[Video][IO]")

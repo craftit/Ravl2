@@ -55,6 +55,8 @@
       hint `"hwDecode"`). If the hardware decoder fails part way through (the GPU busy or lost), the stream goes on
       with the software decoder: the file is decoded again from the keyframe before the failure, and frames
       already delivered are not delivered again, so none is lost or repeated. (`simulateDecoderFailure()` tests it.)
+      A file that can't seek (raw H.264, for one) goes on from the next keyframe instead, losing the frames
+      between; frames without timestamps after the gap keep their own times (from their packets' durations).
     - Seeks by time go through the demuxer's own index, decoding forward from the keyframe before the target
       (further back in open-GOP video, where frames shown before a keyframe are stored after it)
     - Decoding ahead on a background thread: `ReadAheadIterator` (`ReadAheadIterator.hh`, RavlIO load hint

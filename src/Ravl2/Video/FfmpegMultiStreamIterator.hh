@@ -294,6 +294,17 @@ namespace Ravl2::Video
     //! previous frame's time plus its duration.
     std::vector<int64_t> m_nextFrameTime;
 
+    //! For each stream, the time (in the stream's time base) of its next packet without a timestamp, in decoding
+    //! order: the sum of the earlier ones' durations. Given to the packet as its opaque value, which a replaced
+    //! decoder passes on to the frame (AV_CODEC_FLAG_COPY_OPAQUE).
+    std::vector<int64_t> m_packetTime;
+    //! For each stream: its decoder was replaced without going back (the file can't seek), so the frames held by the
+    //! old one and those up to the next keyframe are lost. The next frame without a timestamp takes its packet's time
+    //! (m_packetTime) rather than following on from the last one, so the frames after the gap keep their times.
+    std::vector<bool> m_resyncTime;
+    //! The time frameTime() last gave, in its stream's time base.
+    int64_t m_frameTimeGiven = 0;
+
     //! Counts frames into the presentation queue, to keep equal times in decoding order.
     uint64_t m_queueSequence = 0;
 

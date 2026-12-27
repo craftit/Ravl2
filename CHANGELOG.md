@@ -396,6 +396,9 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- Video: in a file without timestamps that can't seek (raw H.264), the frames after a failed decoder's lost frames
+  came out early by as many frames as were lost; they now keep their own times. (Needs FFmpeg 6 or later;
+  before that it is as it was.)
 - Video: when a decoder replaced part way through a file had to go back twice to find a frame it could decode
   from, the other streams' frames (audio) came out twice.
 - `chiSquareGate()` is safe to call from several threads (it used `std::lgamma`, which writes a global).

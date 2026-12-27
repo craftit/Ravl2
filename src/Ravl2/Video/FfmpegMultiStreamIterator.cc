@@ -466,6 +466,8 @@ namespace Ravl2::Video
       // Initialise frame ID counter for this stream
       m_nextFrameIds.push_back(0);
       m_nextFrameTime.push_back(0);
+      m_packetTime.push_back(0);
+      m_resyncTime.push_back(false);
     }
 
     // Update StreamIterator's stream index to the first stream
@@ -980,6 +982,8 @@ namespace Ravl2::Video
       // Frames without a timestamp follow on from the seek target (an estimate: such files have no times to go by).
       if (stream)
         m_nextFrameTime[i] = av_rescale_q(std::max<int64_t>(target, 0), AVRational {1, AV_TIME_BASE}, stream->time_base);
+      m_packetTime[i] = m_nextFrameTime[i];
+      m_resyncTime[i] = false;
     }
 
     // Read the first frame at the new position. Running off the end is a failure, not a successful seek.
@@ -1194,6 +1198,8 @@ namespace Ravl2::Video
       id = 0;
     }
     std::fill(m_nextFrameTime.begin(), m_nextFrameTime.end(), 0);
+    std::fill(m_packetTime.begin(), m_packetTime.end(), 0);
+    std::fill(m_resyncTime.begin(), m_resyncTime.end(), false);
 
 #ifndef NDEBUG
     // Reset timestamp validation after reset
@@ -1471,6 +1477,22 @@ namespace Ravl2::Video
       m_sentFrom[localIndex] = std::min(m_sentFrom[localIndex], av_rescale_q(sent, m_streams[localIndex]->time_base, AVRational {1, AV_TIME_BASE}));
     }
 
+    // A video packet without a timestamp: its time in decoding order, for a replaced decoder to pass on to its frame
+    // (see m_resyncTime). Others carry none.
+    if (codecContext->codec_type == AVMEDIA_TYPE_VIDEO && localIndex < m_packetTime.size())
+    {
+      packet->opaque = nullptr;
+      if (packet->pts == AV_NOPTS_VALUE && packet->dts == AV_NOPTS_VALUE)
+      {
+        const AVStream *stream = m_streams[localIndex];
+        int64_t duration = packet->duration;
+        if (duration <= 0 && stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.den > 0)
+          duration = av_rescale_q(1, av_inv_q(stream->avg_frame_rate), stream->time_base);
+        packet->opaque = reinterpret_cast<void *>(static_cast<uintptr_t>(m_packetTime[localIndex]) + 1);// 0 is none
+        m_packetTime[localIndex] += std::max<int64_t>(duration, 0);
+      }
+    }
+
     // FfmpegMediaContainer::simulateDecoderFailure(): this video packet's decode fails.
     if (codecContext->codec_type == AVMEDIA_TYPE_VIDEO && ffmpegContainer().m_simulatedFailureAfter.load() >= 0
         && ffmpegContainer().m_simulatedFailureAfter.fetch_sub(1) == 0)
@@ -1574,8 +1596,12 @@ namespace Ravl2::Video
     AVFramePtr reference(av_frame_clone(frame));// a reference to the decoder's buffers, not a copy
     if (!reference)
       return nullptr;
-    const int64_t following = m_nextFrameTime[localIndex];// what frameTime() goes on from, for convertPending()
+    // What frameTime() goes on from, for convertPending() to time the frame the same way again: for a frame without a
+    // timestamp, the time it was given (which may not follow on from the previous frame's, after lost frames).
+    int64_t following = m_nextFrameTime[localIndex];
     const MediaTime time = frameTime(frame, localIndex);
+    if (decodedTimestamp(frame) == AV_NOPTS_VALUE)
+      following = m_frameTimeGiven;
     return std::make_shared<PendingVideoFrame>(id, time, localIndex, following,
                                                std::shared_ptr<AVFrame>(reference.release(), [](AVFrame *f) { av_frame_free(&f); }));
   }
@@ -1609,6 +1635,14 @@ namespace Ravl2::Video
     int64_t time = m_nextFrameTime[localIndex];
     if(const int64_t framePts = decodedTimestamp(frame); framePts != AV_NOPTS_VALUE)
       time = framePts;
+    else if(localIndex < m_resyncTime.size() && m_resyncTime[localIndex] && frame->opaque != nullptr)
+    {
+      // The first frame after frames were lost: its packet's time. A replaced decoder starts at a keyframe, and in
+      // a closed group of pictures nothing decoded after it is shown before it, so its decoding time is its own.
+      time = static_cast<int64_t>(reinterpret_cast<uintptr_t>(frame->opaque) - 1);
+      m_resyncTime[localIndex] = false;
+    }
+    m_frameTimeGiven = time;
     m_nextFrameTime[localIndex] = time + duration;
     return MediaTime(av_rescale_q(time, stream->time_base, AVRational {1, AV_TIME_BASE}));
   }
@@ -2334,7 +2368,12 @@ namespace Ravl2::Video
       return false;
     m_codecContexts[localIndex] = replacement;
     if (container.isLiveDevice() || !canSeek())
-      return true;// goes on from the next keyframe
+    {
+      // Goes on from the next keyframe; frames without timestamps after the gap take their packets' times.
+      if (localIndex < m_resyncTime.size())
+        m_resyncTime[localIndex] = true;
+      return true;
+    }
 
     // Decode this stream again from a keyframe at or before the last frame delivered from it, or if none has been
     // since the queue was cleared, its earliest frame queued or sent to the decoder (or failing that the failed
@@ -2400,7 +2439,10 @@ namespace Ravl2::Video
     flushAllCodecs();
     // Frames without a timestamp follow on from where decoding starts again.
     if (localIndex < m_nextFrameTime.size())
+    {
       m_nextFrameTime[localIndex] = target;
+      m_packetTime[localIndex] = target;
+    }
     return true;
   }
 

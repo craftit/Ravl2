@@ -45,6 +45,11 @@ namespace Ravl2::Video
       if (!codecContext)
         return nullptr;
       codecContext->thread_count = std::max(0, threads);
+#ifdef AV_CODEC_FLAG_COPY_OPAQUE
+      // Each frame carries its packet's opaque value: for frames without timestamps, the time the iterator gave the
+      // packet, which places the first frame after the frames lost with the failed decoder.
+      codecContext->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
+#endif
       if (avcodec_parameters_to_context(codecContext, stream->codecpar) < 0 || avcodec_open2(codecContext, codec, nullptr) < 0)
       {
         avcodec_free_context(&codecContext);
