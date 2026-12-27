@@ -94,6 +94,16 @@ namespace Ravl2::DebugDisplay
     // This represents the view (pan/zoom) state, not owned by scene nodes.
     ScaleTranslate<float, 2> view2D = ScaleTranslate<float, 2>::identity();
 
+    //! The last fit of the image to the window: the view it set, and the content's size then. While view2D is
+    //! still that view (the user hasn't zoomed or panned), the image is fitted again when the window's size
+    //! changes (docked, tiled, resized).
+    struct Fit2D {
+      ScaleTranslate<float, 2> view;
+      float width = 0;
+      float height = 0;
+    };
+    std::optional<Fit2D> lastFit2D;
+
     // Display normalization settings for float images (per-view)
     NormalizationSettings norm = {};
 

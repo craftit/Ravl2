@@ -1,4 +1,5 @@
 #include "Ravl2/Display/Ui/ControlsPanel.hh"
+#include "Ravl2/Display/Ui/Dockspace.hh"
 
 #include <algorithm>
 #include <cmath>
@@ -33,6 +34,19 @@ namespace Ravl2::DebugDisplay::Ui
   {
     (void)fbw;
     (void)fbh;
+    // The layout: windows tiled into one (the default), or left where they're put.
+    bool tile = tiling();
+    if(ImGui::Checkbox("Tile windows", &tile)) {
+      setTiling(tile);
+      invalidated.store(true, std::memory_order_release);
+    }
+    ImGui::SameLine();
+    if(ImGui::Button("Tile now")) {
+      setTiling(true);
+      retile();
+      invalidated.store(true, std::memory_order_release);
+    }
+
     // Collect channel names for selection
     static int selectedChannel = 0;
     std::vector<std::string> chNames;

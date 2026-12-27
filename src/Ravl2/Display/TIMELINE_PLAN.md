@@ -65,6 +65,9 @@ the picture and camera follow; click the path and the timeline jumps there.
 **Tests**: the time, ranges, stepping and rows headless; dragging the cursor and the arrow keys under ImGui with
 bgfx's Noop renderer, as `test/Display_Input3D_tests.cc` drives the 3D view.
 
+The display's windows are tiled into one layout (`Ui/Dockspace.hh`), so the picture, the map and the Timeline
+no longer cover each other.
+
 ## Phase 2: things that follow the time (about 2 days)
 
 - **Image sequences** (`imageSequence`): a channel given times and a RavlIO input stream

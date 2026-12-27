@@ -631,6 +631,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Display windows tiled into one layout, without title bars: Controls on the left, the Timeline along the bottom,
+  the channels in the rest, made again when a window appears. A tick box in the Controls panel turns tiling off (windows
+  then stay where they're put) and "Tile now" makes the layout again; the triangle in a window's corner gives back
+  its title bar, to pull it out. Images are fitted again when their window changes size, unless zoomed or panned.
+  Timeline rows share a left edge, so their cursors line up, and are lower, with their names inside.
 - Display timeline (`Timeline.hh`): one current time shared by the display (`setTime()`, `currentTime()`,
   `onTimeChanged()`), and a Timeline window of rows against it: values with limits (outside them drawn orange),
   named spans and events (`timelineValues()`, `timelineSpans()`, `timelineEvents()`). A cursor to drag or click,

@@ -9,6 +9,7 @@
 #include <implot.h>
 
 #include "Ravl2/Display/TimelineState.hh"
+#include "Ravl2/Display/Ui/Dockspace.hh"
 
 namespace Ravl2::DebugDisplay::Ui::Timeline
 {
@@ -106,6 +107,7 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
     ImGuiIO &io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(0.0f, fbh * 0.66f), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(fbw, fbh * 0.3f), ImGuiCond_FirstUseEver);
+    noteWindow("Timeline", DockedKind::Timeline);// along the bottom of the tiled layout
     const bool open = ImGui::Begin("Timeline");
     const double before = timeline.time();
     const bool wasPlaying = timeline.playing();
@@ -171,16 +173,19 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
       const ImVec2 avail = ImGui::GetContentRegionAvail();
       ImGui::BeginChild("##rows", ImVec2(std::max(100.0f, avail.x - readoutWidth), 0.0f));
       const auto &rows = timeline.rows();
+      // The rows' plot areas share a left edge (labels of different widths moved them), so times line up.
+      const bool aligned = ImPlot::BeginAlignedPlots("##rowsAligned");
       for(size_t i = 0; i < rows.size(); ++i) {
         const TimelineRow &row = rows[i];
         const bool values = row.kind == TimelineRow::Kind::Values;
         const bool last = i + 1 == rows.size();
-        const float height = (values ? 70.0f : 34.0f) + (last ? 24.0f : 0.0f);
+        // Values need room for a curve; spans and events, a band.
+        const float height = (values ? 56.0f : 26.0f) + (last ? 24.0f : 0.0f);
         ImGui::PushID(int(i));
         if(ImPlot::BeginPlot("##row", ImVec2(-1.0f, height), ImPlotFlags_CanvasOnly)) {
           const ImPlotAxisFlags xFlags = last ? ImPlotAxisFlags_None : ImPlotAxisFlags_NoTickLabels;
           const ImPlotAxisFlags yFlags = values ? ImPlotAxisFlags_AutoFit : (ImPlotAxisFlags_NoTickLabels | ImPlotAxisFlags_NoTickMarks | ImPlotAxisFlags_NoGridLines | ImPlotAxisFlags_Lock);
-          ImPlot::SetupAxes(nullptr, row.name.c_str(), xFlags, yFlags);
+          ImPlot::SetupAxes(nullptr, nullptr, xFlags, yFlags);
           ImPlot::SetupAxisLinks(ImAxis_X1, &view.start, &view.end);
           if(!values)
             ImPlot::SetupAxisLimits(ImAxis_Y1, 0.0, 1.0, ImPlotCond_Always);
@@ -188,6 +193,16 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
             case TimelineRow::Kind::Values: drawValues(row); break;
             case TimelineRow::Kind::Spans: drawSpans(row); break;
             case TimelineRow::Kind::Events: drawEvents(row); break;
+          }
+          // The row's name, in its top left corner (a rotated axis label didn't fit low rows).
+          {
+            ImDrawList *dl = ImPlot::GetPlotDrawList();
+            const ImVec2 at(ImPlot::GetPlotPos().x + 4.0f, ImPlot::GetPlotPos().y + 1.0f);
+            const ImVec2 size = ImGui::CalcTextSize(row.name.c_str());
+            ImPlot::PushPlotClipRect();
+            dl->AddRectFilled(at, ImVec2(at.x + size.x + 4.0f, at.y + size.y), IM_COL32(20, 20, 20, 170));
+            dl->AddText(ImVec2(at.x + 2.0f, at.y), IM_COL32(230, 230, 230, 255), row.name.c_str());
+            ImPlot::PopPlotClipRect();
           }
           // The cursor, to drag; a click elsewhere (not a pan) puts it there.
           double t = timeline.time();
@@ -200,6 +215,8 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
         }
         ImGui::PopID();
       }
+      if(aligned)
+        ImPlot::EndAlignedPlots();
       ImGui::EndChild();
       ImGui::SameLine();
       ImGui::BeginChild("##readout", ImVec2(0.0f, 0.0f));
@@ -214,7 +231,7 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
       ImGui::EndChild();
     }
     ImGui::End();
-    timeline.advance(io.DeltaTime);// playing goes on with the window collapsed
+    timeline.advance(double(io.DeltaTime));// playing goes on with the window collapsed
     if(timeline.time() != before || timeline.playing() != wasPlaying)
       invalidated.store(true, std::memory_order_release);
   }

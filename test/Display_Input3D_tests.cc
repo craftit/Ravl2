@@ -8,6 +8,8 @@
 #include "Ravl2/3D/MeshShapes.hh"
 #include "Ravl2/Display/DebugDisplay.hh"
 #include "Ravl2/Display/SetMesh3D.hh"
+#include "Ravl2/Display/SetBaseImage2D.hh"
+#include <imgui_internal.h>
 #include "Ravl2/Display/Viewport3DNode.hh"
 #include "Ravl2/Display/Ui/ChannelWindows.hh"
 
@@ -111,6 +113,30 @@ namespace Ravl2::DebugDisplay
       frame();// ImGui may hand the event on a frame later
       frame();
       CHECK(view.camera.distance < distance);
+
+      // An image is fitted to its window, and fitted again when the window changes size; not once the user has
+      // zoomed or panned.
+      SetBaseImage2D<float> image("picture");
+      image.width = 200;
+      image.height = 100;
+      image.data.assign(200 * 100, 0.5f);
+      image.apply(channels);
+      ChannelState &pic = channels.getOrCreateChannel("picture");
+      auto resize = [&](float w, float h) {
+        ImGui::SetWindowSize("picture", ImVec2(w, h));
+        frame();
+        frame();
+      };
+      resize(500, 400);
+      const float first = pic.view2D.scaleVector()[0];
+      CHECK(first > 1.0f);// fills the window's width
+      resize(300, 400);
+      const float second = pic.view2D.scaleVector()[0];
+      CHECK(second < first);// fitted again, smaller
+      CHECK(second * 200.0f <= 300.0f);
+      pic.view2D = ScaleTranslate<float, 2>(toVector<float>(3, 3), toVector<float>(0, 0));// the user zooms
+      resize(500, 400);
+      CHECK(pic.view2D.scaleVector()[0] == 3.0f);// left as the user had it
     }
   }
 }// namespace Ravl2::DebugDisplay

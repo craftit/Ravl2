@@ -28,6 +28,7 @@
 #include "Ravl2/Display/Image2DNodeBase.hh"
 #include "Ravl2/Display/CompositeNode.hh"
 #include "Ravl2/Display/Viewport3DNode.hh"
+#include "Ravl2/Display/Ui/Dockspace.hh"
 #include "Ravl2/Display/SetMesh3D.hh"
 #include <algorithm>
 #include <cmath>
@@ -77,6 +78,7 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
                                  ImGuiCond_FirstUseEver);
         ++windowIndex;
       }
+      noteWindow(ch.name, DockedKind::Channel);// tiled into the layout when new
       // Disable scrollbars to avoid interaction with image pan/zoom.
       ImGuiWindowFlags wflags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
       if(!ImGui::Begin(ch.name.c_str(), nullptr, wflags)) {
@@ -237,11 +239,15 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
 
 #if defined(RAVL2_WITH_BGFX)
           if(imageNode && imageNode->width > 0 && imageNode->height > 0 && imageNode->textureHandleIdx != UINT16_MAX) {
-            // Fit when asked, and once when the channel's first image arrives.
-            if(doFit || !ch.flags.fitted2D) {
+            // Fit when asked, once when the channel's first image arrives, and again when the window's size
+            // changes while the view is still the last fit's (not zoomed or panned since).
+            const float contentW = cRect.w;
+            const float contentH = cRect.h - toolbarHeight;
+            const auto &last = ch.lastFit2D;
+            const bool stillFitted = last && ch.view2D.scaleVector() == last->view.scaleVector() && ch.view2D.translation() == last->view.translation();
+            const bool resized = last && (last->width != contentW || last->height != contentH);
+            if(doFit || !ch.flags.fitted2D || (stillFitted && resized)) {
               ch.flags.fitted2D = true;
-              const float contentW = cRect.w;
-              const float contentH = cRect.h - toolbarHeight;
               if(contentW > 1.0f && contentH > 1.0f) {
                 const float imgWf = static_cast<float>(imageNode->width);
                 const float imgHf = static_cast<float>(imageNode->height);
@@ -251,6 +257,7 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
                 ch.view2D = ScaleTranslate<float, 2>(toVector<float>(sFit, sFit),
                                                      toVector<float>((contentW - imgWf * sFit) * 0.5f,
                                                                      toolbarHeight + (contentH - imgHf * sFit) * 0.5f));
+                ch.lastFit2D = ChannelState::Fit2D {ch.view2D, contentW, contentH};
                 invalidated.store(true, std::memory_order_release);
               }
             }

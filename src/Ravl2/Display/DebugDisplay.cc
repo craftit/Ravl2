@@ -541,6 +541,7 @@ namespace Ravl2::DebugDisplay
               // Only move windows from their title bars to avoid accidental drags while panning images.
               ImGuiIO &io = ImGui::GetIO();
               io.ConfigWindowsMoveFromTitleBarOnly = true;
+              io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;// windows tiled into one layout (Ui/Dockspace.hh)
               g_imguiInitialized = true;
               SPDLOG_INFO("DebugDisplay: Dear ImGui initialized (bgfx backend via ImguiBgfxBridge)");
 
