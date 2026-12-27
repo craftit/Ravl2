@@ -28,6 +28,8 @@
 #include "Ravl2/Display/Ui/ChannelWindows.hh"
 #include "Ravl2/Display/Ui/StatusBar.hh"
 #include "Ravl2/Display/Ui/Plots.hh"
+#include "Ravl2/Display/Ui/Timeline.hh"
+#include "Ravl2/Display/Timeline.hh"
 #include "Ravl2/Display/InputController2D.hh"
 
 #if defined(RAVL2_WITH_BGFX)
@@ -346,6 +348,7 @@ namespace Ravl2::DebugDisplay
     std::unordered_map<std::string, SDL_FRect> g_contentRects; // per-channel window content rect (screen space)
     std::string g_hoveredChannel;                              // top-most hovered channel window name (if any)
     std::string g_hoveredImageChannel;                         // top-most hovered image item (channel) this frame
+    Ui::Timeline::View g_timelineView;                         // what the Timeline window shows of the time
 
     // ImGui state
     bool g_imguiInitialized = false;
@@ -968,6 +971,9 @@ namespace Ravl2::DebugDisplay
 
         Ui::ChannelWindows::build(fbw, fbh, g_channels, g_lastRects, g_imageOrigins, g_contentRects, g_invalidated, g_hoveredChannel, g_hoveredImageChannel);
 
+        // The timeline, when it has rows; then those who asked are told if the time moved.
+        Ui::Timeline::build(g_channels.timeline, g_timelineView, static_cast<float>(fbw), static_cast<float>(fbh), g_invalidated);
+
         // Bottom status bar with live inspector info
         Ui::StatusBar::build(g_lastRects, g_imageOrigins, g_channels);
 
@@ -1043,6 +1049,7 @@ namespace Ravl2::DebugDisplay
         // Drain commands and run one UI/render tick
         drainCommandsOnce(kMaxCommandsPerTick);
         runImGuiFrame();
+        publishTime(g_channels.timeline);
         renderFallbackIfNeeded();
         renderNonImguiBgfxIfEnabled();
 
@@ -1191,6 +1198,7 @@ namespace Ravl2::DebugDisplay
       cmd.reset();
       applied++;
     }
+    publishTime(channels.timeline);
     return applied;
   }
 

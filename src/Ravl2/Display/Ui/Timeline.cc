@@ -1,0 +1,221 @@
+#include "Ravl2/Display/Ui/Timeline.hh"
+
+#include <algorithm>
+#include <array>
+#include <functional>
+#include <string>
+#include <vector>
+#include <imgui.h>
+#include <implot.h>
+
+#include "Ravl2/Display/TimelineState.hh"
+
+namespace Ravl2::DebugDisplay::Ui::Timeline
+{
+  namespace
+  {
+    const ImVec4 kCursor(1.0f, 0.82f, 0.25f, 1.0f);
+    const ImVec4 kWarning(1.0f, 0.55f, 0.1f, 1.0f);
+    const ImVec4 kEvent(0.45f, 0.75f, 1.0f, 1.0f);
+    const ImVec4 kLimit(1.0f, 0.55f, 0.1f, 0.35f);
+
+    //! A span's colour, by its name, so each name keeps one.
+    ImU32 spanColour(const std::string &name)
+    {
+      static constexpr std::array<ImU32, 8> palette = {IM_COL32(76, 114, 176, 200), IM_COL32(221, 132, 82, 200), IM_COL32(85, 168, 104, 200), IM_COL32(196, 78, 82, 200),
+                                                       IM_COL32(129, 114, 179, 200), IM_COL32(147, 120, 96, 200), IM_COL32(218, 139, 195, 200), IM_COL32(140, 140, 140, 200)};
+      return palette[std::hash<std::string> {}(name) % palette.size()];
+    }
+
+    void drawValues(const TimelineRow &row)
+    {
+      const int n = int(row.times.size());
+      ImPlotSpec line;
+      line.LineColor = ImVec4(0.8f, 0.8f, 0.85f, 1.0f);
+      ImPlot::PlotLine("##values", row.times.data(), row.values.data(), n, line);
+      // The limits, faint, and the values outside them in the warning colour.
+      std::vector<double> limits;
+      if(row.min)
+        limits.push_back(*row.min);
+      if(row.max)
+        limits.push_back(*row.max);
+      if(!limits.empty()) {
+        ImPlotSpec lim;
+        lim.LineColor = kLimit;
+        lim.Flags = ImPlotInfLinesFlags_Horizontal;
+        ImPlot::PlotInfLines("##limits", limits.data(), int(limits.size()), lim);
+        std::vector<double> xs;
+        std::vector<double> ys;
+        for(size_t i = 0; i < row.values.size(); ++i)
+          if(row.outside(i)) {
+            xs.push_back(row.times[i]);
+            ys.push_back(row.values[i]);
+          }
+        ImPlotSpec bad;
+        bad.Marker = ImPlotMarker_Circle;
+        bad.MarkerSize = 2.5f;
+        bad.MarkerFillColor = kWarning;
+        bad.MarkerLineColor = kWarning;
+        ImPlot::PlotScatter("##outside", xs.data(), ys.data(), int(xs.size()), bad);
+      }
+    }
+
+    void drawSpans(const TimelineRow &row)
+    {
+      ImDrawList *dl = ImPlot::GetPlotDrawList();
+      ImPlot::PushPlotClipRect();
+      for(size_t i = 0; i < row.times.size(); ++i) {
+        const ImVec2 a = ImPlot::PlotToPixels(row.times[i], 1.0);
+        const ImVec2 b = ImPlot::PlotToPixels(row.ends[i], 0.0);
+        const std::string &name = row.labels.empty() ? row.name : row.labels[i];
+        dl->AddRectFilled(a, b, spanColour(name));
+        const ImVec2 size = ImGui::CalcTextSize(name.c_str());
+        if(b.x - a.x > size.x + 6.0f)
+          dl->AddText(ImVec2(a.x + 3.0f, (a.y + b.y - size.y) * 0.5f), IM_COL32_WHITE, name.c_str());
+      }
+      ImPlot::PopPlotClipRect();
+    }
+
+    void drawEvents(const TimelineRow &row)
+    {
+      ImPlotSpec spec;
+      spec.LineColor = kEvent;
+      ImPlot::PlotInfLines("##events", row.times.data(), int(row.times.size()), spec);
+      if(row.labels.empty())
+        return;
+      // Names where there's room: not within a label's width of the last drawn.
+      ImDrawList *dl = ImPlot::GetPlotDrawList();
+      ImPlot::PushPlotClipRect();
+      float lastEnd = -1e30f;
+      for(size_t i = 0; i < row.times.size(); ++i) {
+        const ImVec2 at = ImPlot::PlotToPixels(row.times[i], 0.5);
+        const ImVec2 size = ImGui::CalcTextSize(row.labels[i].c_str());
+        if(at.x + 3.0f < lastEnd)
+          continue;
+        dl->AddText(ImVec2(at.x + 3.0f, at.y - size.y * 0.5f), ImGui::GetColorU32(kEvent), row.labels[i].c_str());
+        lastEnd = at.x + 3.0f + size.x + 8.0f;
+      }
+      ImPlot::PopPlotClipRect();
+    }
+  }// namespace
+
+  void build(TimelineState &timeline, View &view, float fbw, float fbh, std::atomic_bool &invalidated)
+  {
+    if(timeline.rows().empty())
+      return;
+    ImGuiIO &io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, fbh * 0.66f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(fbw, fbh * 0.3f), ImGuiCond_FirstUseEver);
+    const bool open = ImGui::Begin("Timeline");
+    const double before = timeline.time();
+    const bool wasPlaying = timeline.playing();
+    if(open) {
+      const auto [lo, hi] = timeline.range();
+      if(view.fit || !(view.start < view.end)) {
+        view.start = lo;
+        view.end = hi;
+        view.fit = false;
+      }
+
+      // Buttons: to the start, a step back, play, a step on, to the end; the speed, the time, and fitting.
+      if(ImGui::Button("|<"))
+        timeline.setTime(lo);
+      ImGui::SameLine();
+      if(ImGui::Button("<"))
+        timeline.step(-1);
+      ImGui::SameLine();
+      if(ImGui::Button(timeline.playing() ? "Pause" : "Play"))
+        timeline.setPlaying(!timeline.playing());
+      ImGui::SameLine();
+      if(ImGui::Button(">"))
+        timeline.step(1);
+      ImGui::SameLine();
+      if(ImGui::Button(">|"))
+        timeline.setTime(hi);
+      ImGui::SameLine();
+      static constexpr std::array<double, 7> speeds = {0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 10.0};
+      ImGui::SetNextItemWidth(70.0f);
+      const std::string speedText = std::to_string(timeline.speed).substr(0, 4) + "x";
+      if(ImGui::BeginCombo("##speed", speedText.c_str())) {
+        for(double s : speeds) {
+          const std::string label = std::to_string(s).substr(0, 4) + "x";
+          if(ImGui::Selectable(label.c_str(), s == timeline.speed))
+            timeline.speed = s;
+        }
+        ImGui::EndCombo();
+      }
+      ImGui::SameLine();
+      ImGui::Text("t = %.3f", timeline.time());
+      ImGui::SameLine();
+      if(ImGui::Button("Fit"))
+        view.fit = true;
+      ImGui::SameLine();
+      ImGui::TextDisabled("drag or click: set the time   arrows: step   space: play   wheel: zoom");
+
+      // Keys, while this window has the focus.
+      if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !io.WantTextInput) {
+        if(ImGui::IsKeyPressed(ImGuiKey_RightArrow))
+          timeline.step(1);
+        if(ImGui::IsKeyPressed(ImGuiKey_LeftArrow))
+          timeline.step(-1);
+        if(ImGui::IsKeyPressed(ImGuiKey_Home, false))
+          timeline.setTime(lo);
+        if(ImGui::IsKeyPressed(ImGuiKey_End, false))
+          timeline.setTime(hi);
+        if(ImGui::IsKeyPressed(ImGuiKey_Space, false))
+          timeline.setPlaying(!timeline.playing());
+      }
+
+      // The rows, on one time axis, and the readout beside them.
+      constexpr float readoutWidth = 240.0f;
+      const ImVec2 avail = ImGui::GetContentRegionAvail();
+      ImGui::BeginChild("##rows", ImVec2(std::max(100.0f, avail.x - readoutWidth), 0.0f));
+      const auto &rows = timeline.rows();
+      for(size_t i = 0; i < rows.size(); ++i) {
+        const TimelineRow &row = rows[i];
+        const bool values = row.kind == TimelineRow::Kind::Values;
+        const bool last = i + 1 == rows.size();
+        const float height = (values ? 70.0f : 34.0f) + (last ? 24.0f : 0.0f);
+        ImGui::PushID(int(i));
+        if(ImPlot::BeginPlot("##row", ImVec2(-1.0f, height), ImPlotFlags_CanvasOnly)) {
+          const ImPlotAxisFlags xFlags = last ? ImPlotAxisFlags_None : ImPlotAxisFlags_NoTickLabels;
+          const ImPlotAxisFlags yFlags = values ? ImPlotAxisFlags_AutoFit : (ImPlotAxisFlags_NoTickLabels | ImPlotAxisFlags_NoTickMarks | ImPlotAxisFlags_NoGridLines | ImPlotAxisFlags_Lock);
+          ImPlot::SetupAxes(nullptr, row.name.c_str(), xFlags, yFlags);
+          ImPlot::SetupAxisLinks(ImAxis_X1, &view.start, &view.end);
+          if(!values)
+            ImPlot::SetupAxisLimits(ImAxis_Y1, 0.0, 1.0, ImPlotCond_Always);
+          switch(row.kind) {
+            case TimelineRow::Kind::Values: drawValues(row); break;
+            case TimelineRow::Kind::Spans: drawSpans(row); break;
+            case TimelineRow::Kind::Events: drawEvents(row); break;
+          }
+          // The cursor, to drag; a click elsewhere (not a pan) puts it there.
+          double t = timeline.time();
+          bool held = false;
+          if(ImPlot::DragLineX(0, &t, kCursor, 2.0f, ImPlotDragToolFlags_None, nullptr, nullptr, &held))
+            timeline.setTime(t);
+          if(!held && ImPlot::IsPlotHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < 16.0f)
+            timeline.setTime(ImPlot::GetPlotMousePos().x);
+          ImPlot::EndPlot();
+        }
+        ImGui::PopID();
+      }
+      ImGui::EndChild();
+      ImGui::SameLine();
+      ImGui::BeginChild("##readout", ImVec2(0.0f, 0.0f));
+      for(const auto &reading : timeline.readout()) {
+        if(reading.outside)
+          ImGui::TextColored(kWarning, "%s: %s", reading.row.c_str(), reading.text.c_str());
+        else if(reading.text.empty())
+          ImGui::TextDisabled("%s: -", reading.row.c_str());
+        else
+          ImGui::Text("%s: %s", reading.row.c_str(), reading.text.c_str());
+      }
+      ImGui::EndChild();
+    }
+    ImGui::End();
+    timeline.advance(io.DeltaTime);// playing goes on with the window collapsed
+    if(timeline.time() != before || timeline.playing() != wasPlaying)
+      invalidated.store(true, std::memory_order_release);
+  }
+}// namespace Ravl2::DebugDisplay::Ui::Timeline

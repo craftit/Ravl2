@@ -1,0 +1,199 @@
+#include "Ravl2/Display/TimelineState.hh"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numeric>
+#include <fmt/format.h>
+
+namespace Ravl2::DebugDisplay
+{
+  void TimelineRow::sortByTime()
+  {
+    if(std::is_sorted(times.begin(), times.end()))
+      return;
+    std::vector<size_t> order(times.size());
+    std::iota(order.begin(), order.end(), size_t(0));
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return times[a] < times[b]; });
+    auto permute = [&](auto &v) {
+      if(v.size() != order.size())
+        return;
+      auto copy = v;
+      for(size_t i = 0; i < order.size(); ++i)
+        v[i] = std::move(copy[order[i]]);
+    };
+    permute(times);
+    permute(ends);
+    permute(values);
+    permute(labels);
+  }
+
+  void TimelineState::setRow(TimelineRow row)
+  {
+    row.sortByTime();
+    mStepTimes.reset();
+    for(auto &r : mRows) {
+      if(r.name == row.name) {
+        r = std::move(row);
+        return;
+      }
+    }
+    mRows.push_back(std::move(row));
+  }
+
+  bool TimelineState::removeRow(const std::string &name)
+  {
+    const auto removed = std::erase_if(mRows, [&](const TimelineRow &r) { return r.name == name; });
+    mStepTimes.reset();
+    return removed > 0;
+  }
+
+  void TimelineState::setRange(double start, double end)
+  {
+    if(!(std::isfinite(start) && std::isfinite(end)))
+      return;
+    mRange = std::pair(std::min(start, end), std::max(start, end));
+  }
+
+  std::pair<double, double> TimelineState::range() const
+  {
+    if(mRange)
+      return *mRange;
+    double lo = std::numeric_limits<double>::infinity();
+    double hi = -std::numeric_limits<double>::infinity();
+    for(const auto &row : mRows) {
+      for(double t : row.times)
+        if(std::isfinite(t)) {
+          lo = std::min(lo, t);
+          hi = std::max(hi, t);
+        }
+      for(double t : row.ends)
+        if(std::isfinite(t))
+          hi = std::max(hi, t);
+    }
+    if(!(lo <= hi))
+      return {0.0, 1.0};
+    if(lo == hi)
+      return {lo - 0.5, hi + 0.5};
+    return {lo, hi};
+  }
+
+  void TimelineState::setTime(double t)
+  {
+    if(!std::isfinite(t) || t == mTime)
+      return;
+    mTime = t;
+    mChanged = true;
+  }
+
+  const std::vector<double> &TimelineState::stepTimes() const
+  {
+    if(!mStepTimes) {
+      std::vector<double> all;
+      for(const auto &row : mRows)
+        if(row.kind != TimelineRow::Kind::Spans)
+          for(double t : row.times)
+            if(std::isfinite(t))
+              all.push_back(t);
+      std::sort(all.begin(), all.end());
+      all.erase(std::unique(all.begin(), all.end()), all.end());
+      mStepTimes = std::move(all);
+    }
+    return *mStepTimes;
+  }
+
+  bool TimelineState::step(int direction)
+  {
+    const auto [lo, hi] = range();
+    const auto &times = stepTimes();
+    double to = mTime;
+    if(times.empty()) {
+      to = mTime + (direction > 0 ? 1.0 : -1.0) * (hi - lo) / 100.0;
+    } else if(direction > 0) {
+      const auto at = std::upper_bound(times.begin(), times.end(), mTime);
+      if(at == times.end())
+        return false;
+      to = *at;
+    } else {
+      const auto at = std::lower_bound(times.begin(), times.end(), mTime);
+      if(at == times.begin())
+        return false;
+      to = *std::prev(at);
+    }
+    to = std::clamp(to, lo, hi);
+    if(to == mTime)
+      return false;
+    setTime(to);
+    return true;
+  }
+
+  void TimelineState::setPlaying(bool play)
+  {
+    if(play && !mPlaying) {
+      const auto [lo, hi] = range();
+      if(mTime >= hi || mTime < lo)
+        setTime(lo);// from the start again
+    }
+    mPlaying = play;
+  }
+
+  void TimelineState::advance(double seconds)
+  {
+    if(!mPlaying || !(seconds > 0))
+      return;
+    const auto [lo, hi] = range();
+    double to = std::max(mTime, lo) + seconds * speed;
+    if(to >= hi) {
+      to = hi;
+      mPlaying = false;
+    }
+    setTime(to);
+  }
+
+  bool TimelineState::takeChanged()
+  {
+    return std::exchange(mChanged, false);
+  }
+
+  std::vector<TimelineReading> TimelineState::readout() const
+  {
+    std::vector<TimelineReading> out;
+    out.reserve(mRows.size());
+    for(const auto &row : mRows) {
+      TimelineReading reading {row.name, {}, false};
+      const auto &times = row.times;
+      switch(row.kind) {
+        case TimelineRow::Kind::Values: {
+          if(times.empty())
+            break;
+          // The sample nearest the time.
+          auto at = std::lower_bound(times.begin(), times.end(), mTime);
+          if(at == times.end() || (at != times.begin() && mTime - *std::prev(at) <= *at - mTime))
+            at = std::prev(at);
+          const auto i = size_t(at - times.begin());
+          reading.text = fmt::format("{:.4g}", row.values[i]);
+          reading.outside = row.outside(i);
+          break;
+        }
+        case TimelineRow::Kind::Spans:
+          for(size_t i = 0; i < times.size(); ++i)
+            if(times[i] <= mTime && mTime <= row.ends[i]) {
+              reading.text = row.labels.empty() ? std::string("in") : row.labels[i];
+              break;
+            }
+          break;
+        case TimelineRow::Kind::Events: {
+          // The last at or before the time.
+          const auto at = std::upper_bound(times.begin(), times.end(), mTime);
+          if(at == times.begin())
+            break;
+          const auto i = size_t(std::prev(at) - times.begin());
+          reading.text = fmt::format("{} at {:.2f}", row.labels.empty() ? std::string("event") : row.labels[i], times[i]);
+          break;
+        }
+      }
+      out.push_back(std::move(reading));
+    }
+    return out;
+  }
+}// namespace Ravl2::DebugDisplay

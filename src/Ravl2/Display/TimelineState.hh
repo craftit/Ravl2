@@ -1,0 +1,98 @@
+//! @file
+//! @brief The display's timeline: the current time, and rows of signals against time.
+
+#pragma once
+
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace Ravl2::DebugDisplay
+{
+  //! @brief One row of the timeline: values at times, named spans, or named moments.
+  struct TimelineRow {
+    enum class Kind { Values, Spans, Events };
+    std::string name;
+    Kind kind = Kind::Values;
+    std::vector<double> times; //!< Values and events: their times. Spans: their starts. Sorted by time.
+    std::vector<double> ends;  //!< Spans: their ends.
+    std::vector<double> values;//!< Values: one per time.
+    std::vector<std::string> labels;//!< Spans and events: one per time, or none.
+    std::optional<double> min;  //!< Values below are drawn in the warning colour.
+    std::optional<double> max;  //!< Values above are drawn in the warning colour.
+
+    //! True if value i is outside the limits.
+    [[nodiscard]] bool outside(size_t i) const
+    {
+      return (min && values[i] < *min) || (max && values[i] > *max);
+    }
+
+    //! Sort the samples by time (keeping each value and label with its time).
+    void sortByTime();
+  };
+
+  //! @brief What a row shows at the current time, for the readout.
+  struct TimelineReading {
+    std::string row;
+    std::string text;   //!< The value, the span's name, or the last event: empty for nothing there.
+    bool outside = false;//!< A value outside the row's limits.
+  };
+
+  //! @brief The timeline: the current time, its range, the rows, and playing.
+  //! Owned by the display's channel registry and used on the GUI thread only (commands change it there).
+  //! @threadsafe No.
+  class TimelineState
+  {
+  public:
+    //! Add a row, or replace the row of the same name (which keeps its place). Sorts its samples by time.
+    void setRow(TimelineRow row);
+
+    //! Remove a row; false if there was none of that name.
+    bool removeRow(const std::string &name);
+
+    //! The rows, in the order they were first given.
+    [[nodiscard]] const std::vector<TimelineRow> &rows() const { return mRows; }
+
+    //! Set the range shown and stepped through; otherwise it's that of the rows.
+    void setRange(double start, double end);
+
+    //! The range: as set, or from the first to the last time in the rows; [0, 1] with nothing.
+    [[nodiscard]] std::pair<double, double> range() const;
+
+    //! The current time.
+    [[nodiscard]] double time() const { return mTime; }
+
+    //! Set the current time (not limited to the range).
+    void setTime(double t);
+
+    //! @brief Step to the next (direction > 0) or previous time any value or event row has, so one step is one
+    //! sample (one picture). With none, a hundredth of the range. Stays within the range; false if it didn't move.
+    bool step(int direction);
+
+    //! The times steps go to: every value's and event's time, sorted, each once.
+    [[nodiscard]] const std::vector<double> &stepTimes() const;
+
+    //! Playing: the time moves on at 'speed' seconds a second.
+    [[nodiscard]] bool playing() const { return mPlaying; }
+    void setPlaying(bool play);
+    double speed = 1.0;
+
+    //! Move the time on by 'seconds' of wall time when playing; stops at the end of the range.
+    void advance(double seconds);
+
+    //! True if the time changed since the last call; for telling those who asked.
+    bool takeChanged();
+
+    //! What each row shows at the current time.
+    [[nodiscard]] std::vector<TimelineReading> readout() const;
+
+  private:
+    std::vector<TimelineRow> mRows;
+    std::optional<std::pair<double, double>> mRange;
+    double mTime = 0.0;
+    bool mPlaying = false;
+    bool mChanged = false;
+    mutable std::optional<std::vector<double>> mStepTimes;
+  };
+}// namespace Ravl2::DebugDisplay

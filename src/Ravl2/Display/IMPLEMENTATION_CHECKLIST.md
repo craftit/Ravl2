@@ -77,7 +77,10 @@ Use the preconfigured Ninja build directory at the project root: `cmake-build-de
 
 ## Deferred / Stretch
 
-- [ ] Phase 7f: Timeline widget (scrubber linked to 2D/3D frame display)
+- [x] Phase 7f, part 1: the timeline (`Timeline.hh`): one current time, rows of values, spans and events, the
+  Timeline window; see `TIMELINE_PLAN.md`
+- [ ] Phase 7f, part 2: things that follow the time (image sequences from RavlIO streams, pose tracks, timed
+  points), picking, and hidden data said on screen
 - [ ] Phase 7g: Waterfall display (2D texture accumulation with colormaps)
 - [ ] Phase 8: Persistence (docking layout save/restore, JSON config)
 - [ ] Phase 9: Audio (SDL2 PCM playback viewer)

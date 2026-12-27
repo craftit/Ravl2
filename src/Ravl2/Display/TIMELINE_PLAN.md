@@ -1,0 +1,102 @@
+# Timeline: one current time shared by the display's views
+
+> **Status: phase 1 done (2026-12-27): `Timeline.hh`, `TimelineState.hh`, `Ui/Timeline.cc`.** Replaces phase 7f of `PHASE7_TIMESERIES_PLAN.md`. Asked for by EnkiVision, from a
+> throwaway web page for a 143 s walk (713 pictures, ~100,000 points, a camera path, signals per picture), where
+> linking a 3D map, the picture, a timeline and a few lines of text to one moment showed map faults in minutes.
+
+## Using it
+
+Three ideas: **one current time**, **timeline rows** (signals against time), and **things that follow the
+time** (a picture, a camera). Each is one call, in `Ravl2/Display/Timeline.hh`:
+
+```cpp
+namespace dd = Ravl2::DebugDisplay;
+dd::initDisplay();
+
+// Timeline rows: a value at each time, named spans, single moments.
+dd::timelineValues("speed m/s", times, speed, {.max = 1.5f});   // values above 1.5 drawn orange
+dd::timelineValues("matches", times, links, {.min = 20.0f});    // below 20 drawn orange
+dd::timelineSpans("piece", starts, ends, names);
+dd::timelineEvents("loop closed", loopTimes);
+
+// Things that follow the time.
+auto video = openInputStream<Array<PixelRGB8, 2>>("walk.mp4");  // any RavlIO image stream: video, numbered files...
+dd::imageSequence("picture", times, video);              // shows the frame at the time
+dd::poseTrack("map", "camera", times, cameraToWorld);   // the path, and the camera's outline at the time
+ioSave("display://map:Name=points:PointSize=2", points); // anything else, as before
+
+// The time: set it, read it, or be told when the user moves it.
+dd::setTime(12.5);
+double now = dd::currentTime();
+dd::onTimeChanged([](double t) { SPDLOG_INFO("at {:.2f} s", t); });
+```
+
+The window then has a timeline panel with a cursor: dragging it, the arrow keys (one picture a press) or play
+move the time, and the picture, the camera and a readout of each row's value follow. Every call is
+thread-safe and returns at once; times are seconds (or frame numbers: 0, 1, 2...).
+
+## What it is for
+
+Stepping through a recording and seeing everything at one moment: the picture, where the camera was, the
+signals around it, and which values are doubtful. Moving any of them moves the others: drag the timeline and
+the picture and camera follow; click the path and the timeline jumps there.
+
+## Phase 1: the time and the timeline panel (about 2 days)
+
+**The current time.** One per display, in seconds (a frame index is a time too: 0, 1, 2...).
+- `setTime(t)`, `currentTime()` and `onTimeChanged(callback)`, as in the example. Callbacks run on the GUI
+  thread, so they must be quick (post to the program's own queue).
+- The range is that of everything given a time, unless set (`setTimeRange()`).
+- Stepping (arrow keys) goes to the next or previous time anything has (a picture, a pose, a row's sample),
+  so one key press is one picture.
+- Play and pause, at a chosen speed; playing stops at the end.
+
+**The timeline panel** (`Ui/Timeline.cc`, ImPlot, one shared time axis):
+- A cursor to drag; zoom and pan with the mouse; a button to fit all.
+- Rows, named, drawn in the order given (`timelineValues`, `timelineSpans`, `timelineEvents`; sending a row
+  again under its name replaces it):
+  - *values*: a line or bars, with optional limits; samples outside them are drawn in the warning colour
+    (orange), so bad stretches stand out;
+  - *intervals*: coloured spans with names (pieces of a walk, gaps, floors);
+  - *events*: single moments with names.
+- A readout under it: each row's value or interval at the cursor, out-of-limit values in orange. This is the
+  page's "few lines of text for that moment".
+
+**Tests**: the time, ranges, stepping and rows headless; dragging the cursor and the arrow keys under ImGui with
+bgfx's Noop renderer, as `test/Display_Input3D_tests.cc` drives the 3D view.
+
+## Phase 2: things that follow the time (about 2 days)
+
+- **Image sequences** (`imageSequence`): a channel given times and a RavlIO input stream
+  (`openInputStream<ImageT>(url)`), so anything Ravl2 reads in sequence works: video files, numbered image
+  files, and the formats added later. Frame *n* is read at stream position *n* (video seeks with
+  `seekToIndex()`). Times can be left out for a `TimedImage` stream (each frame's own time) or a plain index.
+  Streams that can't seek (live cameras) show the latest frame instead of following the cursor.
+- **Numbered image files as a stream** (an IO format, useful beyond the display): `pic/{}.jpg` read as a
+  sequence, frame *n* from file *n*, so a folder of pictures plays like a video. It shows the picture nearest the cursor.
+  Pictures are read on a worker thread, with a small cache and the next few read ahead, so a long recording isn't
+  held in memory and dragging doesn't stall the window.
+- **Pose tracks in 3D** (`poseTrack`): a camera pose per time (camera to world) drawn as one camera outline at
+  the cursor, with the path itself as lines.
+- **Points with times**: a point cloud given a time per point can show only those within a window around the
+  cursor (a slider). The points are sorted by time when sent, so those shown are one run of the buffer.
+
+## Phase 3: picking and notes (about 1 day)
+
+- **Clicking in 3D**: the nearest path vertex or point within a few pixels gives its item and index, shown in
+  the readout; a pose track's or timed point's sets the time.
+- **Hidden data said on screen**: the 3D view says what's hidden ("2 items hidden", points outside a time
+  window), so a hidden ceiling doesn't look like missing points.
+
+## Later, separately
+
+- E: points coloured by a named value through a colour map, with a range and a key.
+- F: a view from straight above without perspective, a scale bar, and a height band.
+- G: two results compared, side by side or swapped with a key (named items and show/hide cover part of it).
+- Saving the whole view to a file that opens later without the program.
+
+## Testing on real data
+
+EnkiVision's walk view (713 pictures, ~99,000 points with a time and three values each, the camera poses, and an
+earlier map to compare) is on dragon, and stays there: Charles's office footage, not for the repository. A
+program in scratch reads it there. The repository gets a synthetic example (`examples/exTimeline.cc`).

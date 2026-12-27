@@ -9,6 +9,7 @@
 
 #include <SDL2/SDL.h>
 
+#include "Ravl2/Display/TimelineState.hh"
 #include "Ravl2/Display/SetVolume3D.hh"
 #include "Ravl2/Display/ISceneNode.hh"
 #include "Ravl2/Geometry/ScaleTranslate.hh"
@@ -179,6 +180,9 @@ namespace Ravl2::DebugDisplay
       std::scoped_lock lk(m_mutex);
       for(auto &kv : m_channels) fn(kv.second);
     }
+
+    //! The timeline (Timeline.hh): its time and rows. GUI thread only, as the commands that change it are.
+    TimelineState timeline;
 
   private:
     std::unordered_map<std::string, ChannelState> m_channels;

@@ -26,6 +26,7 @@ add_library(Ravl2Display
     Ui/ChannelWindows.cc Ui/ChannelWindows.hh
     Ui/StatusBar.cc Ui/StatusBar.hh
     Ui/Plots.cc Ui/Plots.hh
+    Ui/Timeline.cc Ui/Timeline.hh
 
     # Scene nodes and controllers
     InputController2D.cc InputController2D.hh
@@ -45,6 +46,8 @@ add_library(Ravl2Display
     SetPointCloud3D.cc SetPointCloud3D.hh
     SetMesh3D.cc SetMesh3D.hh
     SetLines3D.cc SetLines3D.hh
+    TimelineState.cc TimelineState.hh
+    Timeline.cc Timeline.hh
     AddSeriesData.hh
     ClearPlot.hh
 
