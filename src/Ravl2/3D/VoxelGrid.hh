@@ -225,9 +225,14 @@ namespace Ravl2
       }
       return;// the workers join as they go
     }
-    // The camera's internal frame is (row, col, depth); see PinholeCamera0.
+    // The camera's internal frame is (row, col, depth); see PinholeCamera0. Each line of voxels along the third
+    // axis is projected in one pass (so the compiler can vectorise it), then fn is called for those in view.
+    // Every step is written out, one rounding each, so it gives the same bits on any machine where the calling file
+    // is built without fused multiply-adds (-ffp-contract=off, as DepthFusion.cc is).
     const Matrix<float, 3, 3> &R = camera.R();
-    const Vector<float, 3> step = R.col(2) * frame.mVoxelSize;
+    const Vector<float, 3> &t = camera.t();
+    const float vs = frame.mVoxelSize;
+    const float sx = R(0, 2) * vs, sy = R(1, 2) * vs, sz = R(2, 2) * vs;
     const float cx = camera.cx();
     const float cy = camera.cy();
     const float fx = camera.fx();
@@ -236,20 +241,51 @@ namespace Ravl2
     const auto rowMax = float(image.max(0));
     const auto colMin = float(image.min(1));
     const auto colMax = float(image.max(1));
+    const int k0 = range[2].min();
+    const auto n = size_t(range[2].size());
+#if defined(__x86_64__) && !defined(__SSE4_1__)
+    const float roundMagic = 12582912.0f;// 1.5 * 2^23
+#endif
+    std::vector<float> zs(n);
+    std::vector<int> rows(n), cols(n);
+    std::vector<uint8_t> inView(n);
     for(int i : range[0]) {
       for(int j : range[1]) {
-        Vector<float, 3> at = R * frame.centre(Index<3>(i, j, range[2].min())) + camera.t();
-        for(int k : range[2]) {
-          const float z = at[2];
-          if(z >= minDepth) {
-            const float inv = 1.0f / z;
-            const float row = std::nearbyint(cx + fx * at[0] * inv);
-            const float col = std::nearbyint(cy + fy * at[1] * inv);
-            if(row >= rowMin && row <= rowMax && col >= colMin && col <= colMax)
-              fn(Index<3>(i, j, k), Index<2>(int(row), int(col)), z);
-          }
-          at += step;
+        const Point<float, 3> c = frame.centre(Index<3>(i, j, k0));
+        const float px = R(0, 0) * c[0] + R(0, 1) * c[1] + R(0, 2) * c[2] + t[0];
+        const float py = R(1, 0) * c[0] + R(1, 1) * c[1] + R(1, 2) * c[2] + t[1];
+        const float pz = R(2, 0) * c[0] + R(2, 1) * c[1] + R(2, 2) * c[2] + t[2];
+        float *const zp = zs.data();
+        int *const rp = rows.data();
+        int *const cp = cols.data();
+        uint8_t *const vp = inView.data();
+        const int nq = int(n);
+        for(int q = 0; q < nq; q++) {
+          const float fq = float(q);
+          const float x = px + fq * sx;
+          const float y = py + fq * sy;
+          const float z = pz + fq * sz;
+          const float inv = 1.0f / z;
+          // Nearest, halves to even, as std::nearbyint in the default rounding mode, but without a library call
+          // where the processor has no rounding instruction (x86-64 before SSE4.1), so it vectorises there too.
+          // Exact for |v| < 2^22; larger values stay far outside any image.
+#if defined(__x86_64__) && !defined(__SSE4_1__)
+          const float row = (cx + fx * x * inv + roundMagic) - roundMagic;
+          const float col = (cy + fy * y * inv + roundMagic) - roundMagic;
+#else
+          const float row = std::nearbyint(cx + fx * x * inv);
+          const float col = std::nearbyint(cy + fy * y * inv);
+#endif
+          const bool in = (z >= minDepth) & (row >= rowMin) & (row <= rowMax) & (col >= colMin) & (col <= colMax);
+          zp[q] = z;
+          // Only in-view values are converted (others could be out of int's range).
+          rp[q] = int(in ? row : 0.0f);
+          cp[q] = int(in ? col : 0.0f);
+          vp[q] = in ? 1 : 0;
         }
+        for(int q = 0; q < nq; q++)
+          if(vp[q] != 0)
+            fn(Index<3>(i, j, k0 + q), Index<2>(rp[q], cp[q]), zp[q]);
       }
     }
   }

@@ -325,6 +325,14 @@ smaller fixes (video decoder recovery, two-view start, 3D view input, threads, r
   convention-consistent position (a half turn of the image moves them by 1 pixel); EnkiVision calibrates from them.
   Confirmed by EnkiVision on a rendered board: +0.47 to +0.50 with 4.6.0, +0.48 to +0.49 with 4.13.0
   (`CharucoDetector::detectBoard`); `cv::cornerSubPix` from the same corners is within 0.01, so it's the ChArUco path.
+- [ ] **IMP-18** Same bytes on every machine beyond depth fusion. Eigen's arm64 (NEON) kernels use fused
+  multiply-adds and their own order of sums whatever `-ffp-contract` says, so Eigen products (`R * x`, `dot`,
+  `normalized`) round differently on Apple silicon and x86-64; Apple clang also fuses `a * b + c` by default. Depth
+  fusion now writes its arithmetic out and builds without contraction (`3D/CMakeLists.txt`), and its bytes match
+  across machines (checked by hash in `test_volume.cc`). Elsewhere (cameras' projections, `SparseLM`, the
+  essential matrix fits) results match only to rounding. Where a routine should match exactly, do the same: write
+  out its sums, and turn off contraction for its file. A global `-ffp-contract=off` alone costs 5-7% on the Mac
+  and isn't enough.
 
 ## Pending checks and follow-ups (2026-11-30)
 

@@ -20,8 +20,10 @@
 //!
 //! Thread safety: a TsdfVolume or ViewCounts may be read from several threads at once, but not while a view is
 //! being added. Adding a view shares its voxels between threads itself (DepthFusionOptions::mThreads): on 17
-//! million voxels, 82 ms a view on one thread, 12 ms on 8, 7 ms on all of a 32-thread machine. The result is the
-//! same, byte for byte, on any number.
+//! million voxels and a 640x480 view, about 36 ms a view on one thread and 6 ms on 8 (Ryzen 7950X, or Apple M1
+//! Pro). The result is the same, byte for byte, on any number of threads, and on any machine: x86-64 and arm64
+//! builds give the same bytes for the same inputs (the arithmetic is written out step by step, without Eigen's
+//! vector kernels or fused multiply-adds).
 
 #pragma once
 

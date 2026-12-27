@@ -559,6 +559,67 @@ namespace Ravl2
     CHECK(seen > range.elements() / 4);
   }
 
+  TEST_CASE("Depth fusion and view counts give the same bytes on any machine")
+  {
+    // Inputs that are exact everywhere: poses as float bit patterns (each R and t is a camera at about 0.4 m looking
+    // at the origin, internal frame), integer depth images. The hashes were taken on arm64 (Apple clang) and match
+    // x86-64 (GCC): a change to the arithmetic that alters them changes saved volumes, so say so in the CHANGELOG.
+    static constexpr float poses[3][12] = {
+      {0x1.da872cp-3f, 0x1.2593d2p-4f, -0x1.f0b684p-1f, -0x1.2e9cdap-2f, 0x1.e921dep-1f, 0x0p+0f, -0x1.da872cp-1f, -0x1.2593d2p-2f, -0x1.f0b684p-3f, 0x0p+0f, 0x0p+0f, 0x1.a634bep-2f},
+      {-0x1.07c3ccp-2f, 0x1.e8b0c6p-3f, -0x1.df668ap-1f, -0x1.5bf2a4p-1f, -0x1.7799eep-1f, 0x0p+0f, 0x1.5fafbap-1f, -0x1.45cb3p-1f, -0x1.678ce8p-2f, 0x0p+0f, 0x0p+0f, 0x1.b573f8p-2f},
+      {-0x1.962e4cp-4f, -0x1.be8be6p-2f, -0x1.c9f25cp-1f, 0x1.f3411p-1f, -0x1.c61fbep-3f, 0x0p+0f, 0x1.962e4cp-3f, 0x1.be8be6p-1f, -0x1.c9f25cp-2f, 0x0p+0f, 0x0p+0f, 0x1.c9f25cp-2f}};
+    auto hash = [](std::uint64_t h, const auto &voxels) {
+      for(const auto &value : voxels) {
+        unsigned char bytes[sizeof(value)];
+        std::memcpy(bytes, &value, sizeof(value));
+        for(unsigned char b : bytes)
+          h = (h ^ b) * 0x100000001b3ull;// FNV-1a
+      }
+      return h;
+    };
+    const VoxelFrame frame{toPoint<float>(-0.128f, -0.128f, -0.128f), 0.004f};
+    const IndexRange<3> range({64, 64, 64});
+    for(const bool byAngle : {false, true}) {
+      CAPTURE(byAngle);
+      TsdfVolume tsdf(frame, range);
+      ViewCounts counts(frame, range);
+      DepthFusionOptions options;
+      options.mTruncation = 0.01f;
+      options.mWeightByViewAngle = byAngle;
+      options.mWeightByDepthNoise = byAngle;
+      for(const auto &pose : poses) {
+        Matrix<float, 3, 3> R;
+        R << pose[0], pose[1], pose[2], pose[3], pose[4], pose[5], pose[6], pose[7], pose[8];
+        const PinholeCamera0<float> camera(60.0f, 80.0f, 150.0f, 150.0f, R, toVector<float>(pose[9], pose[10], pose[11]), IndexRange<2>({120, 160}));
+        Array<uint16_t, 2> depth({120, 160});
+        Array<uint8_t, 2> mask({120, 160});
+        for(int r = 0; r < 120; r++)
+          for(int c = 0; c < 160; c++) {
+            depth[r][c] = (r * 5 + c * 3) % 23 == 0 ? 0 : uint16_t(330 + (r * r * 7 + c * c * 3 + r * c) % 97);
+            mask[r][c] = depth[r][c] != 0 && depth[r][c] < 380 ? 255 : 0;
+          }
+        tsdf.fuse(camera, depth, options);
+        counts.addMask(camera, mask, 0.05f, options.mThreads);
+        counts.addDepth(camera, depth, 0.005f, options);
+      }
+      std::uint64_t fused = 0xcbf29ce484222325ull;
+      fused = hash(fused, tsdf.meanDistance().voxels());
+      fused = hash(fused, tsdf.weights().voxels());
+      fused = hash(fused, tsdf.views().voxels());
+      std::uint64_t counted = 0xcbf29ce484222325ull;
+      counted = hash(counted, counts.maskViews().voxels());
+      counted = hash(counted, counts.inMask().voxels());
+      counted = hash(counted, counts.depthViews().voxels());
+      counted = hash(counted, counts.seenPast().voxels());
+      size_t seen = 0;
+      for(const auto v : tsdf.views().voxels())
+        seen += v > 0 ? 1u : 0u;
+      CHECK(seen > range.elements() / 10);
+      CHECK(fused == (byAngle ? 0xcc7d5c3b54aaa97full : 0xff35fac7b2d991f6ull));
+      CHECK(counted == 0xe69188939d688077ull);
+    }
+  }
+
   TEST_CASE("Views count voxels in silhouettes and seen past")
   {
     const float radius = 0.05f;

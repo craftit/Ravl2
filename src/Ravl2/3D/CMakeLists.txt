@@ -27,6 +27,12 @@ add_library (Ravl2x3D
 
 add_library(ravl2::Ravl2x3D ALIAS Ravl2x3D)
 
+# Depth fusion gives the same bytes on every machine: no fused multiply-adds (Apple clang on arm64, and GCC or
+# clang where the target has FMA, would otherwise fuse a*b+c, rounding once where other machines round twice).
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+  set_source_files_properties(DepthFusion.cc PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+endif()
+
 target_link_libraries(Ravl2x3D PRIVATE RAVL2_options RAVL2_warnings)
 target_link_libraries(Ravl2x3D PUBLIC Ravl2Core Ravl2Geometry)
 

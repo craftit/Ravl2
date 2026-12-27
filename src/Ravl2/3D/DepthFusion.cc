@@ -37,13 +37,27 @@ namespace Ravl2
           Vector<float, 3> c, up, down, left, right;
           if(!point(row, col, c) || !point(row - 1, col, up) || !point(row + 1, col, down) || !point(row, col - 1, left) || !point(row, col + 1, right))
             continue;
-          const Vector<float, 3> n = Vector<float, 3>(down - up).cross(Vector<float, 3>(right - left));
-          const float len = n.norm() * c.norm();
+          // Written out, not through Eigen, whose vector kernels round differently on different processors.
+          const float a0 = down[0] - up[0], a1 = down[1] - up[1], a2 = down[2] - up[2];
+          const float b0 = right[0] - left[0], b1 = right[1] - left[1], b2 = right[2] - left[2];
+          const float n0 = a1 * b2 - a2 * b1, n1 = a2 * b0 - a0 * b2, n2 = a0 * b1 - a1 * b0;
+          const float len = std::sqrt(n0 * n0 + n1 * n1 + n2 * n2) * std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
           if(len > 0)
-            weights[row][col] = std::abs(n.dot(c)) / len;
+            weights[row][col] = std::abs(n0 * c[0] + n1 * c[1] + n2 * c[2]) / len;
         }
       }
       return weights;
+    }
+
+    //! Each pixel's reading in world units (NaN for none), so the voxels' loop needn't convert it again.
+    template <typename DepthT>
+    Array<float, 2> depthInMetres(const Array<DepthT, 2> &depth, float scale, float offset)
+    {
+      Array<float, 2> ret(depth.range(), uninitialised);
+      for(int r : depth.range(0))
+        for(int c : depth.range(1))
+          ret[r][c] = depthOf(depth[r][c], scale, offset);
+      return ret;
     }
 
     void increment(uint16_t &count)
@@ -76,31 +90,45 @@ namespace Ravl2
       angleWeights = viewAngleWeights(camera, depth, options);
     const float trunc = options.mTruncation;
     const float scale = options.depthScale<DepthT>();
-    auto &mean = mDistance.voxels();
-    auto &weight = mWeight.voxels();
-    auto &views = mViews.voxels();
-    projectVoxels(frame(), range(), camera, depth.range(), options.mMinDepth, [&](const Index<3> &v, const Index<2> &pixel, float z) {
-      const float d = depthOf(depth[pixel], scale, options.mDepthOffset);
+    // Raw addresses and strides, held in locals so the loop doesn't reload them through the arrays.
+    struct Raw3 {
+      std::ptrdiff_t s0, s1, s2;
+      [[nodiscard]] std::ptrdiff_t at(const Index<3> &v) const { return v[0] * s0 + v[1] * s1 + v[2] * s2; }
+    };
+    auto raw3 = [](const auto &a) { return Raw3{a.stride(0), a.stride(1), a.stride(2)}; };
+    float *const meanP = mDistance.voxels().origin_address();
+    float *const weightP = mWeight.voxels().origin_address();
+    uint16_t *const viewsP = mViews.voxels().origin_address();
+    const Raw3 meanS = raw3(mDistance.voxels()), weightS = raw3(mWeight.voxels()), viewsS = raw3(mViews.voxels());
+    // Each reading in world units (NaN for none), once per pixel rather than once per voxel.
+    const Array<float, 2> metres = depthInMetres(depth, scale, options.mDepthOffset);
+    const float *const depthP = metres.origin_address();
+    const std::ptrdiff_t depthS0 = metres.stride(0), depthS1 = metres.stride(1);
+    const float *const angleP = options.mWeightByViewAngle ? angleWeights.origin_address() : nullptr;
+    const std::ptrdiff_t angleS0 = options.mWeightByViewAngle ? angleWeights.stride(0) : 0, angleS1 = options.mWeightByViewAngle ? angleWeights.stride(1) : 0;
+    const bool byAngle = options.mWeightByViewAngle, byNoise = options.mWeightByDepthNoise;
+    projectVoxels(frame(), range(), camera, depth.range(), options.mMinDepth, [=](const Index<3> &v, const Index<2> &pixel, float z) {
+      const float d = depthP[pixel[0] * depthS0 + pixel[1] * depthS1];
       const float sdf = d - z;
       if(!(sdf > -trunc))
         return;// No reading, or behind the surface by more than the truncation: not seen.
       float w = 1.0f;
-      if(options.mWeightByViewAngle) {
-        w = angleWeights[pixel];
+      if(byAngle) {
+        w = angleP[pixel[0] * angleS0 + pixel[1] * angleS1];
         if(!(w > 0))
           return;
       }
-      if(options.mWeightByDepthNoise) {
+      if(byNoise) {
         if(!(d > 0))
           return;
         w /= d * d;
       }
       const float value = std::min(sdf, trunc);
-      float &m = mean[v];
-      float &total = weight[v];
+      float &m = meanP[meanS.at(v)];
+      float &total = weightP[weightS.at(v)];
       m = total > 0 ? (m * total + w * value) / (total + w) : value;
       total += w;
-      increment(views[v]);
+      increment(viewsP[viewsS.at(v)]);
     }, options.mThreads);
   }
 
@@ -156,8 +184,10 @@ namespace Ravl2
     const float scale = options.depthScale<DepthT>();
     auto &views = mDepthViews.voxels();
     auto &past = mSeenPast.voxels();
+    // Each reading in world units (NaN for none), once per pixel rather than once per voxel.
+    const Array<float, 2> metres = depthInMetres(depth, scale, options.mDepthOffset);
     projectVoxels(frame(), range(), camera, depth.range(), options.mMinDepth, [&](const Index<3> &v, const Index<2> &pixel, float z) {
-      const float d = depthOf(depth[pixel], scale, options.mDepthOffset);
+      const float d = metres[pixel];
       if(std::isnan(d))
         return;
       increment(views[v]);

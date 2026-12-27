@@ -26,6 +26,13 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- `TsdfVolume::fuse()`, `ViewCounts`: about 1.5x faster on Apple M1 and 2.2x on x86-64 (17 million voxels,
+  640x480 views: 52 to 35 ms a view on M1, 80 to 36 ms on a Ryzen 7950X, one thread), and now the same bytes on
+  arm64 and x86-64 for the same inputs (before, Eigen's arm64 kernels and fused multiply-adds made them differ at
+  rounding). Each line of voxels is projected in one vectorised pass, each position computed from the line's
+  start rather than by adding a step, so a few voxels near a pixel edge take the neighbouring pixel (732 of 13.8
+  million on a 24-view test; mean distances change by at most 0.9 mm there). **Data compatibility:** volumes and
+  view counts fused now differ from those fused before at that level, so saved results won't match byte for byte.
 - `startManyViews()`: documented that `poses` and `points` are sized by the sightings given (one past the largest
   view or track number seen), not by the caller's own counts; a track numbered past every one seen has no entry.
   Its own test read past the end of `points` that way (it showed when its scene was made smaller). New:
