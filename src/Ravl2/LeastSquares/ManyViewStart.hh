@@ -87,6 +87,11 @@ namespace Ravl2
     //! Solutions whose views' turns differ by less than this (degrees) count as the same.
     double twinAngle = 10.0;
     int iterations = 50;//!< The most iterations of each bundle adjustment.
+    //! The caller's view and track counts, to size the result's poses and points by: views and tracks numbered
+    //! past every sighting then have entries, empty. 0 (the default): one past the largest number in the
+    //! sightings. A count below a number in the sightings throws std::invalid_argument.
+    size_t views = 0;
+    size_t tracks = 0;
   };
 
   //! Why startManyViews() did or did not give a start.
@@ -100,11 +105,13 @@ namespace Ravl2
   //! What startManyViews() found.
   struct ManyViewStart {
     ManyViewStatus status = ManyViewStatus::TooFewViews;
-    //! Each view's pose, world to camera, by view number; empty for a view that couldn't be posed. One past the
-    //! largest view number in the sightings given: a view numbered higher was never seen, and has no entry.
+    //! Each view's pose, world to camera, by view number; empty for a view that couldn't be posed. Sized by
+    //! ManyViewOptions::views if given, else one past the largest view number in the sightings given (a view
+    //! numbered higher was never seen, and has no entry).
     std::vector<std::optional<Isometry3<double>>> poses;
-    //! Each track's point, by track number; empty for a track that couldn't be placed. One past the largest track
-    //! number in the sightings given: check the size before indexing by tracks of your own.
+    //! Each track's point, by track number; empty for a track that couldn't be placed. Sized by
+    //! ManyViewOptions::tracks if given, else one past the largest track number in the sightings given: give the
+    //! count, or check the size, before indexing by tracks of your own.
     std::vector<std::optional<Point<double, 3>>> points;
     std::vector<bool> inliers;//!< For each sighting given: does it agree with the answer?
     double rmsError = 0;//!< Of the agreeing sightings, pixels.
@@ -129,6 +136,8 @@ namespace Ravl2
   namespace detail
   {
     [[nodiscard]] ManyViewStart startManyViews(std::span<const TrackPoint> normalised, double focal, const ManyViewOptions &options, uint64_t seed);
+    //! Throws std::invalid_argument if a sighting's view or track is outside ManyViewOptions::views or tracks.
+    void checkCounts(std::span<const TrackPoint> seen, const ManyViewOptions &options);
   }
 
   //! @brief A start from many views, from normalised image points (x / z, y / z) and the focal length that turns
@@ -146,6 +155,7 @@ namespace Ravl2
   [[nodiscard]] ManyViewStart startManyViews(const CameraT &camera, std::span<const TrackPoint> seen, const ManyViewOptions &options, RngT &rng)
   {
     using CamRealT = typename CameraT::ValueT;
+    detail::checkCounts(seen, options);// Before any sighting is left out.
     std::vector<TrackPoint> normalised;
     std::vector<size_t> used;
     normalised.reserve(seen.size());

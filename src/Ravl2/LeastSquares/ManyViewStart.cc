@@ -5,6 +5,8 @@
 #include <limits>
 #include <numbers>
 #include <numeric>
+#include <stdexcept>
+#include <fmt/format.h>
 #include "Ravl2/3D/Triangulate.hh"
 #include "Ravl2/LeastSquares/ManyViewStart.hh"
 #include "Ravl2/LeastSquares/PoseFromPoints.hh"
@@ -525,7 +527,7 @@ namespace Ravl2
 
   namespace detail
   {
-    ManyViewStart startManyViews(std::span<const TrackPoint> normalised, double focal, const ManyViewOptions &options, uint64_t seed)
+    static ManyViewStart startManyViewsBySightings(std::span<const TrackPoint> normalised, double focal, const ManyViewOptions &options, uint64_t seed)
     {
       ManyViewStart result;
       result.inliers.assign(normalised.size(), false);
@@ -721,6 +723,30 @@ namespace Ravl2
       };
       express(answer, result.poses, &result.points);
       express(other, result.twinPoses, nullptr);
+      return result;
+    }
+
+    void checkCounts(std::span<const TrackPoint> seen, const ManyViewOptions &options)
+    {
+      for(const TrackPoint &tp : seen) {
+        if(options.views != 0 && tp.view >= options.views)
+          throw std::invalid_argument(fmt::format("startManyViews: a sighting in view {}, with ManyViewOptions::views {}", tp.view, options.views));
+        if(options.tracks != 0 && tp.track >= options.tracks)
+          throw std::invalid_argument(fmt::format("startManyViews: a sighting of track {}, with ManyViewOptions::tracks {}", tp.track, options.tracks));
+      }
+    }
+
+    ManyViewStart startManyViews(std::span<const TrackPoint> normalised, double focal, const ManyViewOptions &options, uint64_t seed)
+    {
+      checkCounts(normalised, options);
+      ManyViewStart result = startManyViewsBySightings(normalised, focal, options, seed);
+      // Sized by the caller's counts where given: views and tracks past every sighting have empty entries.
+      if(options.views != 0) {
+        result.poses.resize(options.views);
+        result.twinPoses.resize(options.views);
+      }
+      if(options.tracks != 0)
+        result.points.resize(options.tracks);
       return result;
     }
   }// namespace detail

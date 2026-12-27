@@ -3,6 +3,7 @@
 #include <cmath>
 #include <numbers>
 #include <random>
+#include <stdexcept>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "Ravl2/3D/PinholeCamera0.hh"
@@ -285,13 +286,35 @@ TEST_CASE("startManyViews is repeatable with a seed, and refuses views that shar
   // A sighting that can't be used (not finite) is left out, and the inliers still index the sightings given.
   std::vector<TrackPoint> withBad = scene.seen;
   withBad.insert(withBad.begin(), TrackPoint {0, 0, Point<double, 2>(std::nan(""), 1.0)});
+  // Sized by the caller's counts, here past every view and track seen: the same answer, and empty entries after.
   std::mt19937 rngBad(3);
   ManyViewOptions options;
   options.sigma = 0.5;
+  options.views = a.poses.size() + 2;
+  options.tracks = a.points.size() + 5;
   const ManyViewStart c = startManyViews(phone, std::span<const TrackPoint>(withBad), options, rngBad);
   REQUIRE(c.inliers.size() == withBad.size());
   CHECK(!c.inliers[0]);
   CHECK(std::vector<bool>(c.inliers.begin() + 1, c.inliers.end()) == a.inliers);
+  REQUIRE(c.poses.size() == options.views);
+  REQUIRE(c.twinPoses.size() == options.views);
+  REQUIRE(c.points.size() == options.tracks);
+  for(size_t t = 0; t < c.points.size(); t++) {
+    CHECK(c.points[t].has_value() == (t < a.points.size() && a.points[t].has_value()));
+    if(t < a.points.size() && a.points[t])
+      CHECK(*c.points[t] == *a.points[t]);
+  }
+  CHECK(!c.poses[a.poses.size()]);
+
+  // A sighting outside the counts given is refused, even one that would be left out.
+  ManyViewOptions tooFew;
+  tooFew.tracks = a.points.size() - 1;
+  std::mt19937 rngFew(1);
+  CHECK_THROWS_AS(startManyViews(phone, std::span<const TrackPoint>(scene.seen), tooFew, rngFew), std::invalid_argument);
+  std::vector<TrackPoint> behind = {TrackPoint {9, 0, Point<double, 2>(std::nan(""), 1.0)}};
+  ManyViewOptions fewViews;
+  fewViews.views = 8;
+  CHECK_THROWS_AS(startManyViews(phone, std::span<const TrackPoint>(behind), fewViews, rngFew), std::invalid_argument);
 
   // Three views only: no core of four.
   std::vector<TrackPoint> three;
@@ -299,5 +322,11 @@ TEST_CASE("startManyViews is repeatable with a seed, and refuses views that shar
     if(tp.view < 3)
       three.push_back(tp);
   std::mt19937 rng(1);
-  CHECK(startManyViews(phone, std::span<const TrackPoint>(three), ManyViewOptions(), rng).status == ManyViewStatus::TooFewViews);
+  ManyViewOptions counted;
+  counted.views = 8;
+  counted.tracks = 150;
+  const ManyViewStart refused = startManyViews(phone, std::span<const TrackPoint>(three), counted, rng);
+  CHECK(refused.status == ManyViewStatus::TooFewViews);
+  CHECK(refused.poses.size() == 8);// Sized as asked on every return.
+  CHECK(refused.points.size() == 150);
 }
