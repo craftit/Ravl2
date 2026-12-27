@@ -26,6 +26,9 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- `SegmentExtrema`, `SegmentExtremaLinear`: about 4% (Matas) and 9% (linear) faster on ride footage, with the
+  same output: regions with holes are traced with a flat set of edges, and the linear flood's neighbour loop is
+  unrolled.
 - **The IMU filter's covariance after each measurement** (`Estimation/ImuModel.hh`): it is now carried to the
   new estimate, which makes it the invariant filter's (to first order). Before, the filter gained information on
   its heading that nothing measured: on a robot standing still, the heading ended far outside its covariance

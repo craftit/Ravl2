@@ -225,27 +225,53 @@ namespace Ravl2
         int currentLevel = seedLevel;
         uint8_t direction = 0;
 
-        while(true) {
-          bool descended = false;
-          for(; direction < 4; ++direction) {
-            const uint32_t neighbour = static_cast<uint32_t>(std::ptrdiff_t(current) + neighbours[direction]);
-            if((cells[neighbour].mState & kAccessible) != 0)
-              continue;
-            cells[neighbour].mState |= kAccessible;
-            const int neighbourLevel = static_cast<int>(cells[neighbour].mValue);
-            if(neighbourLevel < currentLevel) {
-              enqueue(current, currentLevel, uint8_t(direction + 1));
-              components.push_back({neighbourLevel, 0});
-              current = neighbour;
-              currentLevel = neighbourLevel;
-              direction = 0;
-              descended = true;
-              break;
-            }
-            enqueue(neighbour, neighbourLevel, 0);
+        // Look at one neighbour; true if the flood descended into it (it is then the current pixel).
+        const auto explore = [&](uint8_t neighbourDirection) {
+          const uint32_t neighbour = static_cast<uint32_t>(std::ptrdiff_t(current) + neighbours[neighbourDirection]);
+          if((cells[neighbour].mState & kAccessible) != 0)
+            return false;
+          cells[neighbour].mState |= kAccessible;
+          const int neighbourLevel = static_cast<int>(cells[neighbour].mValue);
+          if(neighbourLevel < currentLevel) {
+            enqueue(current, currentLevel, uint8_t(neighbourDirection + 1));
+            components.push_back({neighbourLevel, 0});
+            current = neighbour;
+            currentLevel = neighbourLevel;
+            return true;
           }
-          if(descended)
-            continue;
+          enqueue(neighbour, neighbourLevel, 0);
+          return false;
+        };
+        while(true) {
+          // The neighbours from the one a boundary entry resumes at, in order, unrolled.
+          switch(direction) {
+            case 0:
+              if(explore(0)) {
+                direction = 0;
+                continue;
+              }
+              [[fallthrough]];
+            case 1:
+              if(explore(1)) {
+                direction = 0;
+                continue;
+              }
+              [[fallthrough]];
+            case 2:
+              if(explore(2)) {
+                direction = 0;
+                continue;
+              }
+              [[fallthrough]];
+            case 3:
+              if(explore(3)) {
+                direction = 0;
+                continue;
+              }
+              [[fallthrough]];
+            default:
+              break;
+          }
 
           int labelledNeighbours = 0;
           for(const auto neighbourOffset : neighbours) {

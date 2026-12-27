@@ -20,7 +20,7 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
-#include <unordered_set>
+#include <bit>
 #include <vector>
 #include <spdlog/spdlog.h>
 #include "Ravl2/Index.hh"
@@ -32,6 +32,101 @@ namespace Ravl2
 {
 
   //! Shared region records, threshold selection, and output generation for extrema extractors.
+  namespace detail
+  {
+    //! @brief A set of crack edges for tracing one region's boundary: open addressing in one reused table.
+    //! @details Edges are kept relative to a centre (the region's seed), so any two within 2^30 of it fit one
+    //! 64-bit key. Only insertion and lookup; nothing is iterated, so the order of the table never shows.
+    class CrackEdgeSet
+    {
+    public:
+      //! Empty the set and size it for about `expected` edges, keyed relative to `centre`.
+      void reset(const Index<2> &centre, size_t expected)
+      {
+        mCentre = centre;
+        size_t capacity = 16;
+        while(capacity < expected * 2)
+          capacity *= 2;
+        mSlots.assign(capacity, kEmpty);
+        setShift(capacity);
+        mCount = 0;
+      }
+
+      //! Add an edge; true if it was not there already.
+      bool insert(const CrackC &edge)
+      {
+        if((mCount + 1) * 2 > mSlots.size())
+          grow();
+        return insertKey(key(edge));
+      }
+
+      [[nodiscard]] bool contains(const CrackC &edge) const
+      {
+        const uint64_t k = key(edge);
+        const size_t mask = mSlots.size() - 1;
+        for(size_t slot = hashOf(k);; slot = (slot + 1) & mask) {
+          if(mSlots[slot] == k)
+            return true;
+          if(mSlots[slot] == kEmpty)
+            return false;
+        }
+      }
+
+    private:
+      static constexpr uint64_t kEmpty = ~uint64_t(0);// Never a key: a key's top bit is clear.
+      static constexpr int64_t kBias = int64_t(1) << 30;
+
+      [[nodiscard]] uint64_t key(const CrackC &edge) const
+      {
+        const int64_t row = int64_t(edge.at()[0]) - mCentre[0] + kBias;
+        const int64_t col = int64_t(edge.at()[1]) - mCentre[1] + kBias;
+        assert(row >= 0 && row < 2 * kBias && col >= 0 && col < 2 * kBias);
+        return (uint64_t(row) << 33) | (uint64_t(col) << 2) | uint64_t(edge.crackCode());
+      }
+
+      [[nodiscard]] size_t hashOf(uint64_t k) const
+      {
+        return size_t((k * 0x9E3779B97F4A7C15ull) >> mShift);
+      }
+
+      void setShift(size_t capacity)
+      {
+        mShift = 64 - unsigned(std::countr_zero(capacity));
+      }
+
+      bool insertKey(uint64_t k)
+      {
+        const size_t mask = mSlots.size() - 1;
+        for(size_t slot = hashOf(k);; slot = (slot + 1) & mask) {
+          if(mSlots[slot] == k)
+            return false;
+          if(mSlots[slot] == kEmpty) {
+            mSlots[slot] = k;
+            ++mCount;
+            return true;
+          }
+        }
+      }
+
+      void grow()
+      {
+        std::vector<uint64_t> old(mSlots.size() * 2, kEmpty);
+        old.swap(mSlots);
+        setShift(mSlots.size());
+        mCount = 0;
+        for(const uint64_t k : old) {
+          if(k != kEmpty)
+            insertKey(k);
+        }
+      }
+
+      std::vector<uint64_t> mSlots;
+      Index<2> mCentre {};
+      size_t mCount = 0;
+      unsigned mShift = 60;
+    };
+  }// namespace detail
+
   class SegmentExtremaCore
   {
   public:
@@ -327,6 +422,10 @@ namespace Ravl2
     std::vector<std::pair<int, int>> mLevelMargins;//!< Working space for thresholds(): (level, margin).
 
     std::vector<HistStackC> histStack;
+
+    // Working space for traceRegionBoundary(), which is otherwise const: edges seen, and edges output.
+    mutable detail::CrackEdgeSet mSeenEdges;
+    mutable detail::CrackEdgeSet mOutputEdgeSet;
   };
 
   //! Matas sorted-pixel traversal state and region-generation implementation.
@@ -921,10 +1020,10 @@ namespace Ravl2
 
     std::vector<CrackC> outputEdges;
     outputEdges.reserve(size_t(perimeter));
-    std::unordered_set<CrackC> seenEdges;
-    seenEdges.reserve(size_t(perimeter));
-    std::unordered_set<CrackC> outputEdgeSet;
-    outputEdgeSet.reserve(size_t(perimeter));
+    auto &seenEdges = mSeenEdges;
+    seenEdges.reset(seed, size_t(perimeter));
+    auto &outputEdgeSet = mOutputEdgeSet;
+    outputEdgeSet.reset(seed, size_t(perimeter));
     int64_t totalArea = outerArea + initialHoleArea;
     for(const auto &edge : outer.edges()) {
       outputEdges.push_back(edge);
@@ -933,7 +1032,7 @@ namespace Ravl2
     }
     for(const auto &hole : initialHoles) {
       for(const auto &edge : hole.edges()) {
-        if(seenEdges.insert(edge).second && outputEdgeSet.insert(edge).second)
+        if(seenEdges.insert(edge) && outputEdgeSet.insert(edge))
           outputEdges.push_back(edge);
       }
     }
@@ -1017,7 +1116,7 @@ namespace Ravl2
         for(const auto &edge : contour.edges()) {
           if(outputEdges.size() >= size_t(perimeter))
             return false;
-          if(outputEdgeSet.insert(edge).second)
+          if(outputEdgeSet.insert(edge))
             outputEdges.push_back(edge);
         }
       }

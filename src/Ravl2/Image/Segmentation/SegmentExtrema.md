@@ -119,6 +119,28 @@ Session progress (Matas, boundary, rejection off): 11.69 → 17.11 frames/s (abo
 | `e4d8608`, `515e723` | ROI outputs confined to the ROI, ROI-edge rejection, non-overlap check, no full label clear per ROI call. |
 | `b49211a`, `7cff7a0` | `SegmentExtremaER`: Euler tracking via a 1-bit labelled bitmap and 512-entry table; written-range history clears. |
 
+## Ride footage (2026-12-27)
+
+EnkiVision sent 15 frames of bike-ride footage (1920×1080 luma, kept off the repository: they show people and
+number plates) and timed both polarities, one thread, minimum size 120, margin 10, against OpenCV's MSER. On these
+the linear class is the faster one, unlike on the MP4 clip: on dragon, Matas with border rejection 107 ms a frame,
+linear with rejection 82, OpenCV 83 (frood: 178, 151, 143).
+
+- A maximum size of 40,000 px (as OpenCV was given) changes nothing with border rejection on: every region over
+  it touches the frame's edge. The same 7,237 regions and the same time.
+- The linear flood mispredicts about two branches a pixel, about half its time; no line stands out.
+- The first call on an extractor faults in about 190 MB (linear) or 260 MB (Matas), mostly the region map, sized
+  for half the pixels; later calls reuse it.
+- Changes kept (output identical, all reference checksums above unchanged): hole tracing uses a flat
+  open-addressing set of crack edges, reused between regions, instead of two `std::unordered_set`s (one allocation
+  an edge, and a hash in which (16, 0) and (0, 1) collide): about 4% of both classes. The linear flood's four-way
+  neighbour loop is unrolled through a `switch` on the direction it resumes at: about 5% more of the linear class.
+  Together, on dragon at rest (fastest of 3, mean of 15 frames, both polarities): linear with rejection 75.3 ->
+  68.2 ms (OpenCV 75.4), Matas with rejection 98.6 -> 95.0, Matas without 126.0 -> 119.8.
+- Tried and dropped: copying the image without the value-limit test and counting levels in four tables (about 1%).
+- `newRegion()` is 6% of the linear class, most of it zeroing recycled histograms; zeroing on first write instead
+  would put a test in every pixel's update. Not tried.
+
 ## Tried and not adopted
 
 | Idea | Result |
@@ -138,7 +160,8 @@ Session progress (Matas, boundary, rejection off): 11.69 → 17.11 frames/s (abo
 - **IMP-14 (8):** stop histogram updates after the last useful level (risk of changing margins; histogram traffic
   measured as cheap).
 - **IMP-14 (9, 10):** checkpoints and perimeter-check merge in the linear class; low value unless that class is kept.
-- **Tracer follow-ups:** replace hole-search hash sets, avoid rereading corner pixels (about 2% of time with rejection).
+- **Tracer follow-up:** avoid rereading corner pixels (about 2% of time with rejection). The hole-search hash sets
+  were replaced on 2026-12-27.
 - **1-bit labelled bitmap in the Matas pass:** deferred, expected gain within noise.
 - **ER selection rules (IMP-15):** need a repeatability dataset (repeated captures, controlled intensity noise and
   transforms) to judge stability; the stable rule keeps much larger regions, so use it with rejection or a lower
