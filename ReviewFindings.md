@@ -241,12 +241,15 @@ smaller fixes (video decoder recovery, two-view start, 3D view input, threads, r
   dragon's data. One run of CMA-ES on Rosenbrock got stuck only without fused multiply-adds. Now:
   `test/PortableRandom.hh` (deviates from the generator's raw output), each draw its own statement, the
   Rosenbrock run started in the false minimum, and limits from sweeps of 30 scenes and 40 noisy runs.
-- [ ] **LSQ-5** `startManyViews()` with 30% wrong tracks sometimes never reaches the right answer: on 2 of 12
-  scenes (the old test data as libc++ drew it) it answered 52 and 58 degrees off, `toldApart` true, the twin
-  wrong as well. The truth scores better than the answer (115.9 unrefined against 107.4, refinement takes off
-  about 18%), so the score would choose it: the search misses it. Hints: the wrong answers kept 72% and 49% of
-  sightings against about 80%; 2000 affine samples instead of 500 fix one of the two, more starts neither.
-  `toldApart` compares only the solutions found, so it can't catch this. Open.
+- [x] **LSQ-5** `startManyViews()` with 30% wrong tracks sometimes never reached the right answer (the Mac: 2 of
+  12 old scenes 52 and 58 degrees off, told apart), though the truth scores better. On dragon, 32 of 600 such
+  scenes, 23 told apart. Causes: the core with the most views (9 or 10, with 12 to 26 tracks seen in all, a third
+  wrong) left too few right tracks to factorise; and a core over a short arc fixes its depths poorly, so views
+  posed from its shape came out turned more the further they were. Fixed: cores scored by tracks times sqrt(views),
+  at the same speed: 600 scenes 12 wrong, 7 told apart; the ReadMe's benchmark at 0.3 px 117 of 120 (was 109). Also,
+  off by default, `coreRelief`: each refined core continued with its depths scaled (4 wrong, 2 told apart; 119 of
+  120; 2.2 times the time), off because real tracks were unchanged with it (50 of 146, and 51 without it, against 53
+  for the old code run alongside: the search wasn't what limited them). *(verified; a test of three scenes that failed, which fails on the old code)*
 
 ## Gaps
 

@@ -228,6 +228,25 @@ TEST_CASE("startManyViews finds the turn of a small object within 10 degrees wit
   CHECK(rightLeftOut * 10 < rightCount);
 }
 
+TEST_CASE("startManyViews reaches the right turn where a core of many views but few tracks led it astray")
+{
+  // Scenes as above that it answered 106, 55 and 67 degrees off (the last two told apart): their cores had 9 or
+  // 10 views and 13 to 26 tracks, a third of them wrong, and views posed from a short arc's shape came out turned.
+  for(const unsigned seed : {212u, 247u, 307u}) {
+    CAPTURE(seed);
+    std::mt19937 rng(seed);
+    const HeldObject scene = makeHeldObject(phone, 10, 50.0, 200, 0.3, 0.3, rng);
+    ManyViewOptions options;
+    options.sigma = 0.3;
+    const ManyViewStart start = startManyViews(phone, std::span<const TrackPoint>(scene.seen), options, rng);
+    REQUIRE(start.ok());
+    REQUIRE(start.poses.front());
+    REQUIRE(start.poses.back());
+    CHECK(turnBetween(firstToLast(*start.poses.front(), *start.poses.back()), firstToLast(scene.poses.front(), scene.poses.back())) < 10.0);
+    CHECK(start.toldApart);
+  }
+}
+
 TEST_CASE("startManyViews is repeatable with a seed, and refuses views that share too few tracks")
 {
   std::mt19937 make(9);

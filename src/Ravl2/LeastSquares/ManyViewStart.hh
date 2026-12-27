@@ -8,7 +8,8 @@
 //! mirror image in depth (the depth-reversed twin, the Necker reversal) explain the pictures equally well but for
 //! perspective. So the start works as follows.
 //!
-//! 1. The core: the largest set of views (at least four) with enough tracks seen in all of them.
+//! 1. The core: a set of views (at least four) with many tracks seen in all of them, scored by tracks times the
+//!    square root of views (a core of many views with few tracks gives too few right tracks to factorise).
 //! 2. On the core, an affine camera model (each view a 2 x 4 projection): the tracks' image coordinates then lie
 //!    in a space of four dimensions. Samples of four tracks give the space; the one with the least median error
 //!    wins, and tracks far from it are left out (the threshold comes from that median, since the affine model
@@ -17,7 +18,10 @@
 //!    orthographic cameras: the rows of each view's projection of equal length and at right angles. That gives
 //!    each view's turn and the points, and their depth-reversed twin.
 //! 4. Each twin is refined with perspective (bundle adjustment with SparseLM, a Huber kernel), the observations
-//!    within the threshold of it chosen again, and refined once more.
+//!    within the threshold of it chosen again, and refined once more. A core over a short arc fixes its depths
+//!    poorly (the bas-relief ambiguity again), and views posed from a shape with the wrong depths come out turned
+//!    wrongly the further they are from the core. With options.coreRelief the refined core's depths are also
+//!    scaled by each of options.reliefScales, and each of those continued as below too.
 //! 5. Views outside the core are posed from the points (poseFromPoints()), and tracks outside it triangulated
 //!    from the views they are seen in; then all are refined together, the observations chosen again, and refined.
 //! 6. The twin with the lower robust score (the sum over every observation of min(error^2, threshold^2)) is the
@@ -72,6 +76,12 @@ namespace Ravl2
     //! Then starts along the bas-relief family about the best: its depths along the first, middle and last views'
     //! lines of sight scaled by each of these (negative reverses them).
     std::vector<double> reliefScales {-1.5, -1.0, -0.6, 0.6, 1.6, 2.5};
+    //! Also start from each refined core with its depths (along its middle view's line of sight) scaled by each
+    //! of reliefScales. Off by default: on EnkiVision's real tracks it changed nothing (the tracks, not the
+    //! search, limit those) at 2.2 to 3 times the time. In simulation (10 views over 50 degrees, 30% wrong tracks)
+    //! it took wrong answers from 2% to under 1%: worth trying where the search misses (the truth's minimum, or
+    //! the reference poses, score better than the answer).
+    bool coreRelief = false;
     //! The difference between the twins' robust scores, in sigma^2, to count them as told apart.
     double twinMargin = 20.0;
     //! Solutions whose views' turns differ by less than this (degrees) count as the same.

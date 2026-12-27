@@ -36,6 +36,11 @@ may have relied on or worked around: check code that uses them.
   answered an unevaluated point) and for noisy mode with 0 final repeats (it answered NaN).
 - `numericJacobian()` throws `std::invalid_argument` for a state outside its bounds, or bounds the wrong way round.
 - `SparseLM::clearBounds(block)` keeps the other blocks' holds (it cleared all of them).
+- `startManyViews()` chooses cores with more tracks (scored by tracks times the square root of views, not views
+  times the square root of tracks): in simulation wrong answers fell from 9% to 2% (0.3 px) and from 27% to 20%
+  (1 px), at the same speed. Results change for the same input and seed. New, off by default:
+  `ManyViewOptions::coreRelief` continues each refined core with its depths scaled (wrong answers 1% and 13%), at
+  about 2.2 times the time; on real tracks it changed nothing.
 - `SparseLM`: a step that a bound cuts short is judged against what the model promised for the cut step (it was
   the uncut step's promise, so the damping rose when it should have fallen). Solves with bounds may take
   different steps; results without bounds are unchanged.

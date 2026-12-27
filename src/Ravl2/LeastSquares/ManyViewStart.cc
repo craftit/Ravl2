@@ -158,8 +158,10 @@ namespace Ravl2
 
     //! A start from a model with its depths along one view's line of sight scaled by k about their centre (negative
     //! reverses them): the bas-relief family, along which a small object's fits are nearly equally good. Every
-    //! view is posed again against the changed points (with the sightings the views give).
-    std::optional<Model> reliefStart(const Problem &problem, const Model &model, size_t reference, double k, std::mt19937_64 &rng)
+    //! view is posed again against the changed points (with the sightings the views give); only those in 'only',
+    //! if given, the rest left without a pose.
+    std::optional<Model> reliefStart(const Problem &problem, const Model &model, size_t reference, double k, std::mt19937_64 &rng,
+                                     const std::vector<size_t> *only = nullptr)
     {
       if(!model.poses[reference])
         return std::nullopt;
@@ -186,7 +188,7 @@ namespace Ravl2
         }
       start.poses[reference] = pose;
       for(size_t v = 0; v < problem.views; v++) {
-        if(v == reference)
+        if(v == reference || (only != nullptr && std::find(only->begin(), only->end(), v) == only->end()))
           continue;
         std::vector<Point<double, 2>> seen;
         std::vector<Point<double, 3>> points;
@@ -298,7 +300,7 @@ namespace Ravl2
 
     //! Candidate cores. From each view, views are added one at a time, each time the one that keeps most tracks
     //! seen in all; each set on the way with at least minCoreViews views and minCoreTracks tracks is scored by
-    //! views x sqrt(tracks), and the best of each start kept. The best 'count' distinct cores, best first.
+    //! sqrt(views) x tracks, and the best of each start kept. The best 'count' distinct cores, best first.
     std::vector<Core> chooseCores(const Problem &problem, const std::vector<bool> &trackOk, const ManyViewOptions &options, size_t count)
     {
       std::vector<std::vector<bool>> seenIn(problem.tracks, std::vector<bool>(problem.views, false));
@@ -317,7 +319,7 @@ namespace Ravl2
         Core best;
         while(tracks.size() >= options.minCoreTracks) {
           if(views.size() >= options.minCoreViews) {
-            const double score = double(views.size()) * std::sqrt(double(tracks.size()));
+            const double score = std::sqrt(double(views.size())) * double(tracks.size());
             if(score > best.score)
               best = {views, tracks, score};
           }
@@ -600,6 +602,19 @@ namespace Ravl2
           for(size_t t : inlierTracks)
             for(size_t s : problem.byTrack[t])
               use[s] = problem.usable[s] && model.poses[normalised[s].view].has_value();
+          if(options.coreRelief) {
+            // The refined core with its depths scaled, each posed on the core's views only and continued.
+            Model refined = model;
+            refineAndChoose(problem, refined, use);
+            const size_t reference = core.views[core.views.size() / 2];
+            for(double k : options.reliefScales)
+              if(auto start = reliefStart(problem, refined, reference, k, rng, &core.views)) {
+                std::vector<bool> startUse(normalised.size(), false);
+                for(size_t s = 0; s < normalised.size(); s++)
+                  startUse[s] = problem.usable[s] && start->poses[normalised[s].view] && start->points[normalised[s].track];
+                settle(*start, startUse);
+              }
+          }
           settle(model, use);
         }
       }
@@ -630,7 +645,7 @@ namespace Ravl2
               settle(*start, use);
             }
       }
-      // Best first; the same score keeps the order found (the best core's first twin first).
+      // Best first; the same score keeps the order found (the best core's first twin's relief starts first).
       std::stable_sort(solutions.begin(), solutions.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
       const Model &answer = solutions.front().second;
       // The twin: the best solution that differs from the answer (a view turned by more than options.twinAngle

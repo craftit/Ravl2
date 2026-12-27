@@ -582,12 +582,15 @@ Not yet: a prior pose to try first, an order on the matches (best first), and kn
 can't fix the turn between them (a turn tens of degrees out explains the matches nearly as well), so
 `startManyViews(camera, sightings, options, rng)` takes tracks over several views ({view, track, (row, col)}, with
 gaps and wrong tracks) and gives each view's pose and each track's point, up to scale (the first posed view is
-the world, the points' centre at a distance of 1). The core is the largest set of views with enough tracks seen
-in all; RANSAC with a least median score on its affine subspace (samples of four tracks) leaves out the wrong
+the world, the points' centre at a distance of 1). The core is a set of views with many tracks seen in all
+(scored by tracks times the square root of views); RANSAC with a least median score on its affine subspace (samples of four tracks) leaves out the wrong
 tracks; the affine factorisation (Tomasi and Kanade) made metric for scaled orthographic cameras gives the turns
 and the depth-reversed twin; each is refined with perspective by `SparseLM`, the other views posed with
-`poseFromPoints()` and the other tracks triangulated, outwards. Three cores are tried, and then starts along the
-bas-relief family about the best (its depths along a view's line of sight scaled by -1.5 to 2.5, the views posed
+`poseFromPoints()` and the other tracks triangulated, outwards. A core over a short arc fixes its depths poorly,
+and views posed from a shape with the wrong depths come out turned more the further they are from it; with
+`coreRelief` (off by default) each refined core is also continued with its depths scaled by -1.5 to 2.5. Three
+cores are tried,
+and then starts along the bas-relief family about the best (its depths along a view's line of sight scaled by -1.5 to 2.5, the views posed
 again), since a small object's fits lie in a long shallow valley with more than one minimum. The best robust
 score wins; `twinPoses` and `twinScore` are the best fit more than 10 degrees from it, and `toldApart` says
 whether it is worse by more than 20 sigma^2.
@@ -596,10 +599,22 @@ Measured on synthetic held objects (a box 4 to 18 cm across, 0.6 to 0.8 m away, 
 degrees, 300 points on its faces seen while their face is towards the camera, 10% of sightings missing, 30% of
 tracks wrong; 30 scenes for each turn; the turn between the first and last views):
 
-| noise | within 10 degrees | told apart, and then right | from the true poses, within 10 degrees | time |
-|---|---|---|---|---|
-| 0.3 px | 91% | 106 of 116, 91% | 100% | 1.0 to 1.3 s |
-| 1 px | 73% | 76 of 93, 82% | 94% | 0.9 to 1.3 s |
+| noise | | within 10 degrees | told apart, and then right | search missed the truth's better minimum | time |
+|---|---|---|---|---|---|
+| 0.3 px | | 117 of 120, 98% | 113 of 114 | 2 | 0.7 to 0.8 s |
+| | `coreRelief` on | 119, 99% | 116 of 117 | 0 | 1.5 to 1.8 s |
+| | before (2026-12-26) | 109, 91% | 106 of 116 | 11 | 0.6 to 0.8 s |
+| 1 px | | 96 of 120, 80% | 80 of 93 | 6 | 0.7 to 0.8 s |
+| | `coreRelief` on | 104, 87% | 78 of 83 | 2 | 1.5 to 1.8 s |
+| | before | 88, 73% | 78 of 95 | 10 | 0.6 to 0.8 s |
+
+From the true poses it ends within 10 degrees in 120 and 113 of 120. "Before" chose the core with the most views
+(views times the square root of tracks): 9 or 10 views with 12 to 26 tracks seen in all, a third of them wrong,
+left too few right tracks to factorise, and views posed from a short arc's shape came out turned (the
+Mac's review, LSQ-5). Over 600 scenes like the unit test's (10 views over 50 degrees, 200 points, 0.3 px, 30%
+wrong), wrong answers went from 32 (23 of them told apart) to 12 (7) with the scoring, and to 4 (2) with
+`coreRelief` too, at about 2.2 times the time. `coreRelief` is off by default because on real tracks (below) it
+changed nothing.
 
 With 80 points (about 15 seen in each view) it takes 0.3 s and is within 10 degrees in 87% (0.3 px) and 54%
 (1 px). At 1 px, about half the wrong answers fit the data at least as well as the minimum next to the truth: the
@@ -610,7 +625,9 @@ other twin's shape (the error growing along the sequence); building view by view
 
 On real tracks (EnkiVision's objects turned in the hand, 146 stretches of 4 to 10 views, 30 to 90 tracks seen in
 every view, sigma 2 px; 2026-12-26) it was within 10 degrees in 50 (about 35%, against 21 to 38 degrees off in
-the median for a factorisation alone). Refining from the reference poses did little better (62), and wherever
+the median for a factorisation alone). With the core chosen for tracks, 51 against 53 for the old code run alongside,
+at the same speed; with `coreRelief` too, 50 at 2.2 to 3 times the time: there the search had missed no better
+minimum to begin with. Refining from the reference poses did little better (62), and wherever
 ours was wrong and that was right, the tracks fitted ours at least as well: those tracks don't fix the turn, and
 the search is not what limits it. `toldApart` was right in 39 of the 88 where it was set, and no margin made it
 reliable (13 of 21 at 200 sigma^2): when the tracks prefer a wrong turn, scores can't show it. Something
