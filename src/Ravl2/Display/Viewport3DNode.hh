@@ -24,6 +24,7 @@ namespace Ravl2::DebugDisplay
     std::vector<uint32_t> indices;          //!< Three to a triangle, two to a line; none for points.
     std::vector<uint32_t> colours;          //!< Per vertex; empty for 'colour' everywhere.
     uint32_t colour = 0xffd0d0d0u;          //!< Light grey.
+    float pointSize = 1.0f;                 //!< For points: each a square this many pixels across (1 to 64).
 
     //! The smallest box holding every position; none when empty.
     [[nodiscard]] std::optional<Range<float, 3>> bounds() const;
@@ -102,6 +103,10 @@ namespace Ravl2::DebugDisplay
     //! Show or hide an item, by name. A name that has no item yet is remembered, so an item sent later under it
     //! starts hidden; replacing an item keeps it as it was. Hidden items are neither drawn nor fitted.
     void setVisible(const std::string &name, bool visible);
+
+    //! Set the size, in pixels (clamped to 1 to 64), of the points of the item of that name, without sending them
+    //! to the GPU again. False if there's no item of that name, or it isn't points.
+    bool setPointSize(const std::string &name, float pixels);
 
     //! False if the item of that name is hidden.
     [[nodiscard]] bool visible(const std::string &name) const { return !mHidden.contains(name); }

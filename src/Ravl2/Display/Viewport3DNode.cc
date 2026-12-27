@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <limits>
 #include <map>
 #include <cmath>
 #include <numbers>
@@ -144,29 +145,66 @@ namespace Ravl2::DebugDisplay
   struct GpuItem {
     bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
     bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
+    //! For points bigger than a pixel: a square of four vertices each (made when first wanted).
+    bgfx::VertexBufferHandle squares = BGFX_INVALID_HANDLE;
+    bgfx::IndexBufferHandle squareIndices = BGFX_INVALID_HANDLE;
     Scene3DItem::Kind kind = Scene3DItem::Kind::Triangles;
 
     GpuItem() = default;
     GpuItem(const GpuItem &) = delete;
     GpuItem &operator=(const GpuItem &) = delete;
-    GpuItem(GpuItem &&other) noexcept : vertices(other.vertices), indices(other.indices), kind(other.kind)
+    GpuItem(GpuItem &&other) noexcept : vertices(other.vertices), indices(other.indices), squares(other.squares), squareIndices(other.squareIndices), kind(other.kind)
     {
       other.vertices = BGFX_INVALID_HANDLE;
       other.indices = BGFX_INVALID_HANDLE;
+      other.squares = BGFX_INVALID_HANDLE;
+      other.squareIndices = BGFX_INVALID_HANDLE;
     }
     GpuItem &operator=(GpuItem &&other) noexcept
     {
       std::swap(vertices, other.vertices);// other frees what this had
       std::swap(indices, other.indices);
+      std::swap(squares, other.squares);
+      std::swap(squareIndices, other.squareIndices);
       kind = other.kind;
       return *this;
     }
     ~GpuItem()
     {
-      if(bgfx::isValid(vertices))
-        bgfx::destroy(vertices);
-      if(bgfx::isValid(indices))
-        bgfx::destroy(indices);
+      for(auto h : {vertices, squares})
+        if(bgfx::isValid(h))
+          bgfx::destroy(h);
+      for(auto h : {indices, squareIndices})
+        if(bgfx::isValid(h))
+          bgfx::destroy(h);
+    }
+
+    //! Make the squares for points bigger than a pixel, if not made yet: each point's four corners (in the
+    //! normal) and two triangles.
+    void makeSquares(const Scene3DItem &item)
+    {
+      if(bgfx::isValid(squares) || item.positions.empty())
+        return;
+      const size_t n = item.positions.size();
+      if(n > size_t(std::numeric_limits<uint32_t>::max() / 4))
+        return;
+      const bgfx::Memory *mem = bgfx::alloc(uint32_t(n * 4 * sizeof(GpuVertex)));
+      auto *out = reinterpret_cast<GpuVertex *>(mem->data);
+      const bgfx::Memory *idx = bgfx::alloc(uint32_t(n * 6 * sizeof(uint32_t)));
+      auto *tri = reinterpret_cast<uint32_t *>(idx->data);
+      const bool haveColours = item.colours.size() == n;
+      constexpr float corners[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+      for(size_t i = 0; i < n; ++i) {
+        const Eigen::Vector3f &p = item.positions[i];
+        const uint32_t c = haveColours ? item.colours[i] : item.colour;
+        for(size_t k = 0; k < 4; ++k)
+          out[4 * i + k] = GpuVertex {p.x(), p.y(), p.z(), corners[k][0], corners[k][1], 0.0f, c};
+        const auto b = uint32_t(4 * i);
+        const uint32_t quad[6] = {b, b + 1, b + 2, b, b + 2, b + 3};
+        std::copy(quad, quad + 6, tri + 6 * i);
+      }
+      squares = bgfx::createVertexBuffer(mem, shared().layout);
+      squareIndices = bgfx::createIndexBuffer(idx, BGFX_BUFFER_INDEX32);
     }
 
     explicit GpuItem(const Scene3DItem &item) : kind(item.kind)
@@ -298,6 +336,15 @@ namespace Ravl2::DebugDisplay
       case UpAxis::MinusZ: r << 1, 0, 0, 0, 0, -1, 0, 1, 0; break;
     }
     return r;
+  }
+
+  bool Viewport3DNode::setPointSize(const std::string &name, float pixels)
+  {
+    auto at = mItems.find(name);
+    if(at == mItems.end() || at->second.kind != Scene3DItem::Kind::Points)
+      return false;
+    at->second.pointSize = std::isfinite(pixels) ? std::clamp(pixels, 1.0f, 64.0f) : 1.0f;
+    return true;
   }
 
   void Viewport3DNode::setVisible(const std::string &name, bool show)
@@ -509,9 +556,25 @@ namespace Ravl2::DebugDisplay
     // The items in world coordinates, turned into the view's; the grid is in the view's already.
     Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
     model.topLeftCorner<3, 3>() = upRotation(mUp);
-    auto submit = [&](const GpuItem &item, bool world) {
+    auto submit = [&](GpuItem &item, bool world, const Scene3DItem *source) {
       if(!bgfx::isValid(item.vertices))
         return;
+      // Points bigger than a pixel: squares, sized in the vertex shader.
+      const float pointSize = source != nullptr && item.kind == Scene3DItem::Kind::Points ? source->pointSize : 1.0f;
+      if(pointSize > 1.0f) {
+        item.makeSquares(*source);
+        if(bgfx::isValid(item.squares) && bgfx::isValid(item.squareIndices)) {
+          const float params[4] = {0.0f, pointSize, 1.0f / float(width), 1.0f / float(height)};
+          bgfx::setUniform(shared().params, params);
+          bgfx::setVertexBuffer(0, item.squares);
+          bgfx::setIndexBuffer(item.squareIndices);
+          bgfx::setState(common);
+          if(world)
+            bgfx::setTransform(model.data());
+          bgfx::submit(view, program);
+          return;
+        }
+      }
       // Triangles and lines are drawn by their indices: none (every face left out) draws nothing.
       if(item.kind != Scene3DItem::Kind::Points && !bgfx::isValid(item.indices))
         return;
@@ -532,10 +595,10 @@ namespace Ravl2::DebugDisplay
         bgfx::setTransform(model.data());
       bgfx::submit(view, program);
     };
-    submit(gpu.grid, false);
-    for(const auto &[name, entry] : gpu.items)
+    submit(gpu.grid, false, nullptr);
+    for(auto &[name, entry] : gpu.items)
       if(!mHidden.contains(name))
-        submit(entry.second, true);
+        submit(entry.second, true, &mItems.at(name));
     flipY = bgfx::getCaps()->originBottomLeft;
     return gpu.colour.idx;
 #else

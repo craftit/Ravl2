@@ -1,5 +1,7 @@
 #include "Ravl2/Display/SetPointCloud3D.hh"
 
+#include <algorithm>
+#include <cmath>
 #include <spdlog/spdlog.h>
 
 #include "Ravl2/Display/Channel.hh"
@@ -19,6 +21,7 @@ namespace Ravl2::DebugDisplay
     if(colorsAbgr && colorsAbgr->size() == positions.size())
       item.colours = *colorsAbgr;
     item.colour = colour.value_or(0xffffffffu);
+    item.pointSize = std::isfinite(pointSize) ? std::clamp(pointSize, 1.0f, 64.0f) : 1.0f;
     vp3d.setItem(name, std::move(item));
     vp3d.lastPointCount = positions.size();
     SPDLOG_DEBUG("DebugDisplay: Applied SetPointCloud3D '{}' with {} points on channel '{}'", name, positions.size(), channel);

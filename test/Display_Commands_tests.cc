@@ -615,6 +615,38 @@ namespace Ravl2::DebugDisplay
     CHECK(vp->visible("points"));
   }
 
+  TEST_CASE("Points can be drawn bigger than a pixel")
+  {
+    ChannelRegistry channels;
+    SetPointCloud3D cloud("big");
+    cloud.positions = {Eigen::Vector3f(0, 0, 0)};
+    cloud.pointSize = 4.0f;
+    cloud.apply(channels);
+    auto *vp = dynamic_cast<Viewport3DNode *>(channels.getOrCreateChannel("big").sceneContent.get());
+    REQUIRE(vp != nullptr);
+    CHECK(vp->items().at("points").pointSize == 4.0f);
+    CHECK(vp->setPointSize("points", 200.0f));
+    CHECK(vp->items().at("points").pointSize == 64.0f);// clamped
+    CHECK(vp->setPointSize("points", std::numeric_limits<float>::quiet_NaN()));
+    CHECK(vp->items().at("points").pointSize == 1.0f);
+    CHECK_FALSE(vp->setPointSize("none", 3.0f));
+    SetLines3D lines("big");
+    lines.addSegment(Eigen::Vector3f(0, 0, 0), Eigen::Vector3f(1, 0, 0));
+    lines.apply(channels);
+    CHECK_FALSE(vp->setPointSize("lines", 3.0f));// not points
+
+    setHeadless(true);
+    setWindowClosedForTests(false);
+    ChannelRegistry earlier;
+    applyQueuedForTests(earlier);
+    CHECK(ioSave("display://bigUrl:PointSize=3", PointSet<float, 3>({toPoint<float>(0, 0, 0)})));
+    ChannelRegistry fromUrl;
+    CHECK(applyQueuedForTests(fromUrl) == 1);
+    auto *vpUrl = dynamic_cast<Viewport3DNode *>(fromUrl.getOrCreateChannel("bigUrl").sceneContent.get());
+    REQUIRE(vpUrl != nullptr);
+    CHECK(vpUrl->items().at("points").pointSize == 3.0f);
+  }
+
   TEST_CASE("Meshes are taken by display:// URLs")
   {
     setHeadless(true);

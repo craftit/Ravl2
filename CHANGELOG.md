@@ -631,6 +631,8 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Display 3D views: points bigger than a pixel, the same size on screen at any depth (`SetPointCloud3D::pointSize`,
+  1 to 64 pixels; URL `:PointSize=3`; a slider by each point cloud in the Controls panel).
 - Display 3D views: items shown and hidden by name (a box by each in the Controls panel; `SetView3D::hide` and
   `show`, URL `:Hide=a,b` and `:Show=`; hidden items aren't fitted), and a choice of which way is up (`UpAxis`: +Y,
   the default, -Y for camera frames, +Z for maps and robots; the panel's Up box, `SetView3D::up`, URL `:Up=+Z`).

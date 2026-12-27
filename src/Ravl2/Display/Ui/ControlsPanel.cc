@@ -1,6 +1,7 @@
 #include "Ravl2/Display/Ui/ControlsPanel.hh"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 #include <fmt/format.h>
 #include <spdlog/spdlog.h>
@@ -75,6 +76,17 @@ namespace Ravl2::DebugDisplay::Ui
             if(ImGui::Checkbox(label.c_str(), &shown)) {
               vp3d->setVisible(name, shown);
               invalidated.store(true, std::memory_order_release);
+            }
+            if(item.kind == Scene3DItem::Kind::Points) {
+              // Their size in pixels.
+              float size = item.pointSize;
+              ImGui::Indent();
+              const std::string sizeLabel = fmt::format("px##size_{}", name);
+              if(ImGui::SliderFloat(sizeLabel.c_str(), &size, 1.0f, 16.0f, "%.0f")) {
+                vp3d->setPointSize(name, std::round(size));
+                invalidated.store(true, std::memory_order_release);
+              }
+              ImGui::Unindent();
             }
           }
           // Which way is up.

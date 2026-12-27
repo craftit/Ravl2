@@ -53,7 +53,8 @@ Use the preconfigured Ninja build directory at the project root: `cmake-build-de
   named and coloured the same way), `SetLines3D` (`PolyLine<float, 3>` as a path, `:Closed=1`; or segments, for
   camera outlines), `FitView3D` (all, the middle fraction on each axis so strays are left out, or a given box;
   `:Fit=0.98` on any of them); `SetView3D`: items hidden and shown by name (`:Hide=`, `:Show=`, boxes in the
-  Controls panel) and which way is up (`UpAxis`, `:Up=+Z`, a box in the panel)
+  Controls panel) and which way is up (`UpAxis`, `:Up=+Z`, a box in the panel); points bigger than a pixel
+  (`pointSize`, `:PointSize=`, sliders in the panel), drawn as squares sized in the vertex shader
 - `Grid3DOverlay`: the CPU-projected grid, now only where there are no 3D shaders
 
 ## Remaining Work

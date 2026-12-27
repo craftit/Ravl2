@@ -502,9 +502,16 @@ namespace Ravl2::DebugDisplay
               DebugDisplay::enqueue(cmd);
               fit3D(parsed2->channel, parsed2->controls);
             } else if(auto *pc3d = dynamic_cast<SetPointCloud3D *>(cmd.get())) {
-              // Points in the channel's 3D view: :Name=n (default "points"), :Color=, :Up=, :Hide=, :Show=, :Fit=.
+              // Points in the channel's 3D view: :Name=n (default "points"), :Color=, :PointSize=3, :Up=, :Hide=, :Show=, :Fit=.
               pc3d->channel = parsed2->channel;
               name3D(parsed2->controls, pc3d->name, pc3d->colour);
+              if(auto sv = getControlValue(parsed2->controls, ":PointSize=")) {
+                try {
+                  pc3d->pointSize = std::stof(*sv);
+                } catch(...) {
+                  SPDLOG_WARN("DebugDisplay: invalid :PointSize value '{}'; one pixel", *sv);
+                }
+              }
               view3D(parsed2->channel, parsed2->controls);
               DebugDisplay::enqueue(cmd);
               fit3D(parsed2->channel, parsed2->controls);
