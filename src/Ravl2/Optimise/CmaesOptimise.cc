@@ -207,7 +207,11 @@ namespace Ravl2
       CmaesStop stop = CmaesStop::MaxEvaluations;
 
       while(report.evaluations + lambda + reserve <= mMaxEvaluations) {
-        // Sample, reflect into the domain, and use the reflected step.
+        // Sample, reflect into the domain, and use the reflected step. Measured against two alternatives on a turned
+        // ellipsoid (axes 1 to 1e-3, 10 and 20 unknowns) with its minimum on or beyond the bounds, 100 to 300 seeds
+        // each: Hansen's clip of a repaired step's Mahalanobis length (2011) changed nothing beyond the seeds' spread
+        // (ending within 1e-3 of the best in 218 to 255 of 300 against 219 to 261); updating with the unreflected
+        // step (the distribution unbounded, the cost mirrored) did much worse (19 and 35 of 100 against 71 and 90).
         for(size_t k = 0; k < lambda; k++) {
           VectorXd z(n);
           for(Eigen::Index i = 0; i < n; i++)

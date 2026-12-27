@@ -231,8 +231,11 @@ smaller fixes (video decoder recovery, two-view start, 3D view input, threads, r
 - [x] **OPT-8** `CmaesOptimise` claimed the same answer with any standard library; it goes through the platform's
   log, sin and cos and Eigen's eigensolver, so it is the same for a build and any thread count, close but not
   bit-identical across platforms: documented. The stop tests' docs completed; a configured seed is 32 bits.
-- [ ] **OPT-9** `CmaesOptimise` uses reflected steps in its updates unclipped (Hansen clips a repaired step's
-  Mahalanobis length). No harm seen on correlated valleys with their minimum on a bound. Open, low.
+- [x] **OPT-9** `CmaesOptimise` uses reflected steps in its updates unclipped (Hansen clips a repaired step's
+  Mahalanobis length). Measured, not adopted: on a turned ellipsoid (axes 1 to 1e-3, 10 and 20 unknowns) with its
+  minimum on or beyond the bounds, the clip changed nothing beyond the seeds' spread (within 1e-3 of the best in
+  218, 225, 255, 244 of 300 against 227, 219, 261, 253 unclipped), and updating with the unreflected step was much
+  worse (19 and 35 of 100 against 71 and 90). The finding and the figures are in a comment at the sampling.
 - [x] **TEST-3** `Display_Input3D_tests.cc` left bgfx and ImGui up and headless off if a REQUIRE failed: now put
   back by a guard.
 - [x] **TEST-4** *(found on macOS)* Three new tests passed on dragon and failed on the Mac: their data came from
@@ -249,7 +252,8 @@ smaller fixes (video decoder recovery, two-view start, 3D view input, threads, r
   at the same speed: 600 scenes 12 wrong, 7 told apart; the ReadMe's benchmark at 0.3 px 117 of 120 (was 109). Also,
   off by default, `coreRelief`: each refined core continued with its depths scaled (4 wrong, 2 told apart; 119 of
   120; 2.2 times the time), off because real tracks were unchanged with it (50 of 146, and 51 without it, against 53
-  for the old code run alongside: the search wasn't what limited them). *(verified; a test of three scenes that failed, which fails on the old code)*
+  for the old code run alongside: the search wasn't what limited them). *(verified; a test of three scenes that failed, which fails on the old code. On the Mac (Apple clang) the
+  tests pass, and its two original scenes now end 2.9 and 1.7 degrees off, both told apart)*
 
 ## Gaps
 
