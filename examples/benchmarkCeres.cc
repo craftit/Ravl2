@@ -298,6 +298,7 @@ int main(int argc, char **argv)
   int maxIterations = 50;
   int repeats = 3;
   bool large = true;
+  bool fast = false;
   CLI::App app {"SparseLM against Ceres on synthetic bundle adjustments"};
   auto *orbitsOption = app.add_option("--orbits", custom.orbits, "One problem of your own: orbits of views");
   app.add_option("--views", custom.viewsPerOrbit, "Views on each orbit")->needs(orbitsOption);
@@ -305,9 +306,13 @@ int main(int argc, char **argv)
   app.add_option("--iterations", maxIterations, "Most iterations for either solver")->capture_default_str();
   app.add_option("--repeats", repeats, "Runs of each, the fastest shown")->capture_default_str();
   app.add_flag("!--no-large", large, "Leave out the 600-pose problem (about a minute)");
+  app.add_flag("--fast", fast, "SparseLM in fast numerics (Numerics.hh): results agree to rounding, not to the bit");
   CLI11_PARSE(app, argc, argv);
+  if(fast)
+    Ravl2::setDefaultNumerics(Ravl2::NumericsMode::Fast);
   google::InitGoogleLogging(argv[0]);
 
+  fmt::print("SparseLM's numerics: {}. ", fast ? "fast" : "repeatable");
   fmt::print("SparseLM's sparse factorisation: {}. Costs are half the sum of Huber({}) of the errors in sigmas.\n", SparseLM::sparseBackend(),
              huberScale);
   if(*orbitsOption) {

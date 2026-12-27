@@ -619,6 +619,10 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Repeatable and fast numerics (`Numerics.hh`): `setDefaultNumerics()`, and `SparseLM::setNumerics()`. Repeatable,
+  the default, is as before (the same bits on every run of a build). Fast factorises a dense reduced system with
+  code built for AVX2 and FMA where the processor has them: 2.4 times as fast at 3,588 unknowns (0.99 s to 0.41 s),
+  results the same to rounding. `benchmarkCeres --fast`.
 - Rotation averaging (`LeastSquares/RotationAveraging.hh`): `averageRotations()` gives one rotation for each view
   from relative turns between pairs of views, some wrong, with each pair's error and the views not connected.
   Robust to 40% random wrong pairs on synthetic graphs; on a real table of 202 views, every view within 0.7

@@ -18,7 +18,29 @@ add_library (Ravl2LeastSquares
   PoseFromPoints.cc PoseFromPoints.hh
   ManyViewStart.cc ManyViewStart.hh
   RotationAveraging.cc RotationAveraging.hh
+  DenseCholesky.cc DenseCholesky.hh
 )
+
+# Fast numerics (Numerics.hh) for SparseLM's dense factorisation: Eigen's Cholesky built for AVX2 and FMA in an
+# object of its own, chosen at run time on processors that have them. It gets none of RAVL2_options (its precompiled
+# headers would put standard-library code built for AVX2 in it) and no link-time optimisation, so that
+# test/CheckFastSymbols.cmake can see that it shares no code with the rest of the library.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
+   AND NOT CMAKE_OSX_ARCHITECTURES MATCHES "arm64")
+    add_library(Ravl2DenseCholeskyFast OBJECT DenseCholeskyFast.cc)
+    target_compile_options(Ravl2DenseCholeskyFast PRIVATE -mavx2 -mfma)
+    target_link_libraries(Ravl2DenseCholeskyFast PRIVATE Eigen3::Eigen)
+    target_include_directories(Ravl2DenseCholeskyFast PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_compile_features(Ravl2DenseCholeskyFast PRIVATE cxx_std_23)
+    set_target_properties(Ravl2DenseCholeskyFast PROPERTIES
+            POSITION_INDEPENDENT_CODE ON
+            INTERPROCEDURAL_OPTIMIZATION OFF
+            UNITY_BUILD OFF
+            CXX_VISIBILITY_PRESET hidden
+            VISIBILITY_INLINES_HIDDEN YES)
+    target_sources(Ravl2LeastSquares PRIVATE $<TARGET_OBJECTS:Ravl2DenseCholeskyFast>)
+    target_compile_definitions(Ravl2LeastSquares PRIVATE RAVL2_FAST_CHOLESKY_AVX2=1)
+endif()
 
 add_library(ravl2::Ravl2LeastSquares ALIAS Ravl2LeastSquares)
 

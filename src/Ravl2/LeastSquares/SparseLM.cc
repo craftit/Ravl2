@@ -6,6 +6,7 @@
 #include <fmt/format.h>
 #include "Ravl2/LeastSquares/SparseLM.hh"
 #include "Ravl2/Threads.hh"
+#include "Ravl2/LeastSquares/DenseCholesky.hh"
 
 namespace Ravl2
 {
@@ -552,10 +553,16 @@ namespace Ravl2
         if(m_factorDense)
           scatterToDense();
         Eigen::Map<Eigen::MatrixXd> S(m_dense ? m_reduced.data() : m_denseWork.data(), n, n);
-        const Eigen::LLT<Eigen::Ref<Eigen::MatrixXd>> llt(S);
-        if(llt.info() != Eigen::Success)
-          return false;
-        m_delta = llt.solve(m_rhs);
+        if(numericsFor(m_numerics) == NumericsMode::Fast && detail::fastCholeskyAvailable()) {
+          m_delta.resize(n);
+          if(!detail::choleskySolveFast(S.data(), n, m_rhs.data(), m_delta.data()))
+            return false;
+        } else {
+          const Eigen::LLT<Eigen::Ref<Eigen::MatrixXd>> llt(S);
+          if(llt.info() != Eigen::Success)
+            return false;
+          m_delta = llt.solve(m_rhs);
+        }
         // Each pivot over the diagonal entry it came from (as damped).
         double weakest = 1.0;
         for(Eigen::Index k = 0; k < n; k++) {

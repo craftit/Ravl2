@@ -98,6 +98,10 @@ Core utilities at `src/Ravl2/`:
 - `Threads.hh`: the process-wide thread count of Ravl2's own parallel loops (`setDefaultThreads()`; a count of 0
   means that default, 1 the calling thread only; depth fusion and view counts, and `SparseLM::setThreads()`, whose
   default is 1; not the optimisers, whose `maxThreads` 0 means single-threaded), and `availableCpus()` (the calling thread's affinity; CPU quotas not counted)
+- `Numerics.hh`: repeatable (the default: the same bits on every run of a build) or fast arithmetic, process-wide
+  (`setDefaultNumerics()`) or per routine (`SparseLM::setNumerics()`). Fast may use code chosen by processor (AVX2);
+  check that a routine's two modes agree to rounding. Code built for other instruction sets goes in a file of its
+  own with Eigen renamed (`LeastSquares/DenseCholeskyFast.cc`), so the linker can't share it.
 
 ## Array Architecture
 

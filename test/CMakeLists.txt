@@ -215,6 +215,13 @@ add_executable(static_registration test_static_registration.cc)
 target_link_libraries(static_registration PRIVATE ravl2::RAVL2_warnings ravl2::RAVL2_options ravl2::Ravl2Optimise)
 add_test(NAME ravl2.static_registration COMMAND static_registration)
 
+# The AVX2 dense Cholesky (Fast numerics) shares no code with the rest of the library.
+if(TARGET Ravl2DenseCholeskyFast AND CMAKE_NM)
+  add_test(NAME ravl2.fast_cholesky_symbols
+           COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} "-DOBJECTS=$<TARGET_OBJECTS:Ravl2DenseCholeskyFast>"
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckFastSymbols.cmake)
+endif()
+
 # Add a file containing a set of constexpr tests
 add_executable(constexpr_tests constexpr_tests.cpp)
 target_link_libraries(

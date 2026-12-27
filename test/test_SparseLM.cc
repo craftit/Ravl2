@@ -6,6 +6,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include "Ravl2/LeastSquares/Residuals.hh"
 #include "Ravl2/LeastSquares/SparseLM.hh"
+#include "Ravl2/LeastSquares/DenseCholesky.hh"
 #include "SyntheticBundle.hh"
 #include "SyntheticMesh.hh"
 
@@ -213,6 +214,51 @@ TEST_CASE("SparseLM picks dense or sparse factorisation by size and fill")
     CHECK_FALSE(solver.isDense());
     CHECK(solver.reducedFill() > 0.5);
   }
+}
+
+TEST_CASE("SparseLM's fast numerics agree with its repeatable numerics, and the default mode is followed")
+{
+  // 40 poses, factorised densely (228 unknowns), with noise and wrong matches.
+  BundleSettings settings;
+  settings.viewsPerOrbit = 40;
+  settings.points = 400;
+  LMOptions options;
+  options.maxIterations = 20;
+  const BundleProblem start = Test::makeBundleProblem(settings);
+  const auto solveIn = [&](NumericsMode mode, BundleProblem &problem) {
+    problem = start;
+    SparseLM solver;
+    solver.setNumerics(mode);
+    const SolveReport report = solveBundle(solver, problem, Eliminate::Schur, options);
+    CHECK(solver.isDense());
+    return report;
+  };
+  CAPTURE(detail::fastCholeskyAvailable());
+  BundleProblem repeatable;
+  BundleProblem fast;
+  const SolveReport reportRepeatable = solveIn(NumericsMode::Repeatable, repeatable);
+  const SolveReport reportFast = solveIn(NumericsMode::Fast, fast);
+  REQUIRE(reportRepeatable.converged());
+  REQUIRE(reportFast.converged());
+  CHECK(reportFast.iterations == reportRepeatable.iterations);
+  CHECK(reportFast.finalCost == Approx(reportRepeatable.finalCost).epsilon(1e-10));
+  for(size_t i = 0; i < start.poses.size(); i++) {
+    CHECK((fast.poses[i].translation() - repeatable.poses[i].translation()).norm() < 1e-9);
+    CHECK((fast.poses[i].rotation() * repeatable.poses[i].rotation().inverse()).rotationVector().norm() < 1e-9);
+  }
+  for(size_t i = 0; i < start.points.size(); i++)
+    CHECK((fast.points[i] - repeatable.points[i]).norm() < 1e-9);
+
+  // Default follows setDefaultNumerics(), whose own default is Repeatable: the same bits as asking for each.
+  REQUIRE(defaultNumerics() == NumericsMode::Repeatable);
+  BundleProblem byDefault;
+  solveIn(NumericsMode::Default, byDefault);
+  CHECK(std::memcmp(byDefault.points.data(), repeatable.points.data(), sizeof(repeatable.points[0]) * repeatable.points.size()) == 0);
+  setDefaultNumerics(NumericsMode::Fast);
+  solveIn(NumericsMode::Default, byDefault);
+  setDefaultNumerics(NumericsMode::Default);
+  CHECK(defaultNumerics() == NumericsMode::Repeatable);
+  CHECK(std::memcmp(byDefault.points.data(), fast.points.data(), sizeof(fast.points[0]) * fast.points.size()) == 0);
 }
 
 TEST_CASE("SparseLM handles blocks of mixed sizes linked in a chain")

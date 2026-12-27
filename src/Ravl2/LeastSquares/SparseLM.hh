@@ -59,7 +59,8 @@
 //! time it is run on the same build. It is single-threaded unless setThreads() says otherwise, and the bits don't
 //! depend on the thread count. (With CHOLMOD the factorisation is done by the BLAS
 //! it was built on, which may use threads of its own and choose its code by processor: for the same bits each
-//! run, keep the BLAS to one thread, e.g. OPENBLAS_NUM_THREADS=1.)
+//! run, keep the BLAS to one thread, e.g. OPENBLAS_NUM_THREADS=1.) setNumerics(NumericsMode::Fast) gives that up
+//! for speed: see setNumerics().
 //!
 //! Thread safety: one thread at a time for a SparseLM and the objects registered with it.
 
@@ -70,6 +71,7 @@
 #include <span>
 #include <vector>
 #include "Ravl2/LeastSquares/LevenbergMarquardt.hh"
+#include "Ravl2/Numerics.hh"
 
 #pragma GCC diagnostic push
 #if !defined(__clang__)
@@ -403,6 +405,20 @@ namespace Ravl2
     [[nodiscard]] unsigned threads() const
     {
       return m_threads;
+    }
+
+    //! @brief Repeatable or fast arithmetic (Numerics.hh); Default (the default) follows defaultNumerics().
+    //! @details Fast factorises a dense reduced system with code built for AVX2 and FMA, where the processor has
+    //! them (x86-64): about 2.4 times as fast as Repeatable from about 1,500 unknowns (3,588 unknowns: 0.99 s to
+    //! 0.41 s on one core). Its results agree with Repeatable's to rounding but not to the bit, and differ between
+    //! machines with and without AVX2. Elsewhere, and for a sparse factorisation, Fast is Repeatable.
+    void setNumerics(NumericsMode mode)
+    {
+      m_numerics = mode;
+    }
+    [[nodiscard]] NumericsMode numerics() const
+    {
+      return m_numerics;
     }
 
     //! @brief Set when the reduced system is factorised densely.
@@ -841,6 +857,7 @@ namespace Ravl2
     std::vector<uint32_t> m_pending;//!< Scratch: eliminated blocks whose pairs are still to come off.
     size_t m_pendingPairs = 0;//!< Their pairs of links, for sharing the work.
     unsigned m_threads = 1;
+    NumericsMode m_numerics = NumericsMode::Default;
     //! Scratch for eliminated blocks linked to many rows of a dense reduced system: their links, scaled by the
     //! inverse square root of the block (Y = W L^-T, so Y Y^T = W H^-1 W^T), gathered over a batch of blocks and
     //! taken off together by one symmetric rank-k update.

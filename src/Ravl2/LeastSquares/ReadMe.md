@@ -393,6 +393,30 @@ for everything above the always-dense size. Two things to know before turning it
 - **Repeatability.** The arithmetic is done by the BLAS CHOLMOD was built on. For the same bits on each run,
   keep it to one thread (`OPENBLAS_NUM_THREADS=1`); results can differ between processors.
 
+### Repeatable and fast numerics
+
+`SparseLM` is Repeatable by default: the same bits on every run of a build, whatever its thread count, which is
+what benchmarks and checks against earlier results want. `setNumerics(NumericsMode::Fast)`, or
+`setDefaultNumerics(NumericsMode::Fast)` (`Numerics.hh`) for every solver whose mode is left at Default, trades
+that for speed, for real-time use and quicker test runs: on x86-64 processors with AVX2 and FMA a dense reduced
+system is factorised by Eigen's Cholesky built for them (`DenseCholeskyFast.cc`, chosen at run time; one binary
+still runs on any x86-64). Elsewhere, and for sparse factorisations, Fast is Repeatable.
+
+Factorising alone, one core (dragon, 2026-12-27, loaded; fastest of 5):
+
+| Unknowns | Repeatable | Fast | LAPACK (OpenBLAS), not used |
+|---|---|---|---|
+| 1,500 | 0.086 s | 0.040 s | 0.025 s |
+| 3,588 | 0.99 s | 0.41 s | 0.27 s |
+| 6,000 | 4.7 s | 1.8 s | 1.2 s |
+
+Fast's results agree with Repeatable's to rounding: on a 40-pose bundle adjustment with wrong matches, the same
+iterations, points within 1e-14 and the cost within 1e-11 (the test "SparseLM's fast numerics agree with its
+repeatable numerics"). LAPACK would be faster still, but OpenBLAS starts threads of its own unless told not to,
+for the whole process, and it would be a new dependency; not done. The linker keeps one copy of each template, so
+the AVX2 file renames Eigen and the test `ravl2.fast_cholesky_symbols` checks that it shares no code with the rest.
+`benchmarkCeres --fast` times whole solves in Fast.
+
 ### Measured against Ceres
 
 `examples/benchmarkCeres.cc` (built where Ceres is installed) solves the synthetic problem of
