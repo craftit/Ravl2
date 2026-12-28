@@ -151,7 +151,15 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
     ImGuiIO &io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(0.0f, fbh * 0.66f), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(fbw, fbh * 0.3f), ImGuiCond_FirstUseEver);
-    noteWindow("Timeline", DockedKind::Timeline);// along the bottom of the tiled layout
+    {
+      // Along the bottom of the tiled layout, as tall as its rows (as drawn below), the toolbar and the padding.
+      const ImGuiStyle &style = ImGui::GetStyle();
+      float wanted = ImGui::GetFrameHeightWithSpacing() + 2.0f * style.WindowPadding.y + 8.0f;
+      const auto &rows = timeline.rows();
+      for(size_t i = 0; i < rows.size(); ++i)
+        wanted += (rows[i].kind == TimelineRow::Kind::Values ? 56.0f : 32.0f) + (i + 1 == rows.size() ? 24.0f : 0.0f) + style.ItemSpacing.y;
+      noteWindow("Timeline", DockedKind::Timeline, 0.0f, wanted);
+    }
     const bool open = ImGui::Begin("Timeline");
     const double before = timeline.time();
     const bool wasPlaying = timeline.playing();

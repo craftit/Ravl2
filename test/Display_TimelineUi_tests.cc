@@ -197,4 +197,84 @@ namespace Ravl2::DebugDisplay
       frame();
     CHECK(docked("tile d"));
   }
+
+  TEST_CASE("Pictures and camera views are stacked by their shape, the rest beside them")
+  {
+    struct Contexts {
+      Contexts() { ImGui::CreateContext(); }
+      ~Contexts() { ImGui::DestroyContext(); }
+      Contexts(const Contexts &) = delete;
+      Contexts &operator=(const Contexts &) = delete;
+    } contexts;
+    ImGuiIO &io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280, 720);
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    unsigned char *pixels = nullptr;
+    int width = 0;
+    int height = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    Ui::forgetWindows();
+    Ui::setTiling(true);
+
+    // The camera view noted first: it still goes below the photo. A one-row timeline.
+    struct Pane {
+      std::string name;
+      Ui::DockedKind kind;
+      float aspect;
+    };
+    std::vector<Pane> panes = {{"seen", Ui::DockedKind::CameraView, 16.0f / 9.0f},
+                               {"map", Ui::DockedKind::Channel, 0.0f},
+                               {"photo", Ui::DockedKind::Picture, 16.0f / 9.0f}};
+    float timelineHeight = 110.0f;
+    auto frame = [&]() {
+      io.DeltaTime = 1.0f / 60.0f;
+      ImGui::NewFrame();
+      Ui::buildDockspace();
+      ImGui::Begin("Controls");
+      ImGui::End();
+      for(const auto &p : panes) {
+        Ui::noteWindow(p.name, p.kind, p.aspect);
+        ImGui::Begin(p.name.c_str());
+        ImGui::End();
+      }
+      Ui::noteWindow("Timeline", Ui::DockedKind::Timeline, 0.0f, timelineHeight);
+      ImGui::Begin("Timeline");
+      ImGui::End();
+      ImGui::Render();
+    };
+    auto rect = [](const std::string &name) {
+      ImGuiWindow *w = ImGui::FindWindowByName(name.c_str());
+      REQUIRE(w != nullptr);
+      return w->Rect();
+    };
+    for(int i = 0; i < 4; ++i)
+      frame();
+    const ImRect photo = rect("photo");
+    const ImRect seen = rect("seen");
+    const ImRect map = rect("map");
+    const ImRect timeline = rect("Timeline");
+    // The photo directly above the camera view, the same width; the 3D view beside them.
+    CHECK(photo.Max.y <= seen.Min.y + 1.0f);
+    CHECK(std::abs(photo.Min.x - seen.Min.x) <= 1.0f);
+    CHECK(std::abs(photo.GetWidth() - seen.GetWidth()) <= 1.0f);
+    CHECK(map.Min.x >= photo.Max.x - 1.0f);
+    CHECK(map.GetHeight() > photo.GetHeight());
+    // Each picture pane about as tall as a 16:9 picture its width, with room for its toolbar.
+    CHECK(photo.GetHeight() > photo.GetWidth() * 9.0f / 16.0f);
+    CHECK(photo.GetHeight() < photo.GetWidth() * 9.0f / 16.0f + 60.0f);
+    // The timeline only as tall as it needs (at least 15 % of the height).
+    CHECK(timeline.GetHeight() < 0.2f * 720.0f);
+    CHECK(timeline.GetHeight() >= 0.15f * 720.0f - 2.0f);
+
+    // Only pictures, in a wide area: set in a row, side by side.
+    panes = {{"photo", Ui::DockedKind::Picture, 4.0f / 3.0f}, {"seen", Ui::DockedKind::CameraView, 4.0f / 3.0f}};
+    Ui::forgetWindows();
+    timelineHeight = 400.0f;// more than its most: 42 %
+    for(int i = 0; i < 4; ++i)
+      frame();
+    CHECK(rect("photo").Max.x <= rect("seen").Min.x + 1.0f);
+    CHECK(rect("Timeline").GetHeight() <= 0.42f * 720.0f + 2.0f);
+    Ui::forgetWindows();
+  }
 }// namespace Ravl2::DebugDisplay

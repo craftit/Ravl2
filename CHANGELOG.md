@@ -646,6 +646,10 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Display tiled layout: pictures and camera views are stacked in a column by their shape (pictures first, then
+  camera views, each the same width, so a photo and the view from its camera can be compared by eye), with the
+  other windows beside them; with only pictures, a column or a row, whichever shows them larger. The Timeline
+  takes the height its rows need (15 % to 42 % of the window) rather than always 42 %.
 - Display 3D views: clicking a camera's path (`poseTrack()`) sets the timeline's time to the time there, in
   proportion between poses; hovering says the time. A drag that starts on the path still orbits.
 - Display camera views (`CameraView3D.hh`): `cameraView(channel, sceneChannel, track, intrinsics)` shows another

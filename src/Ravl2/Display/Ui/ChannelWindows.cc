@@ -84,7 +84,24 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
                                  ImGuiCond_FirstUseEver);
         ++windowIndex;
       }
-      noteWindow(ch.name, DockedKind::Channel);// tiled into the layout when new
+      // Tiled into the layout when new; pictures and camera views by their shape.
+      {
+        DockedKind kind = DockedKind::Channel;
+        float aspect = 0.0f;
+        if(auto *cv = dynamic_cast<CameraViewNode *>(ch.sceneContent.get())) {
+          kind = DockedKind::CameraView;
+          aspect = cv->intrinsics.height > 0 ? float(cv->intrinsics.width) / float(cv->intrinsics.height) : 0.0f;
+        } else if(ch.viewMode == ViewMode::View2D && ch.sceneContent) {
+          const Image2DNodeBase *picture = dynamic_cast<const Image2DNodeBase *>(ch.sceneContent.get());
+          if(auto *composite = dynamic_cast<CompositeNode *>(ch.sceneContent.get()); composite != nullptr && composite->childCount() > 0)
+            picture = dynamic_cast<const Image2DNodeBase *>(composite->children()[0].get());
+          if(picture != nullptr) {
+            kind = DockedKind::Picture;
+            aspect = picture->height > 0 ? float(picture->width) / float(picture->height) : 0.0f;
+          }
+        }
+        noteWindow(ch.name, kind, aspect);
+      }
       // Disable scrollbars to avoid interaction with image pan/zoom.
       ImGuiWindowFlags wflags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
       if(!ImGui::Begin(ch.name.c_str(), nullptr, wflags)) {

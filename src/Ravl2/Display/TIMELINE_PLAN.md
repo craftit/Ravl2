@@ -73,7 +73,9 @@ the picture and camera follow; click the path and the timeline jumps there.
 bgfx's Noop renderer, as `test/Display_Input3D_tests.cc` drives the 3D view.
 
 The display's windows are tiled into one layout (`Ui/Dockspace.hh`), so the picture, the map and the Timeline
-no longer cover each other.
+no longer cover each other. Pictures and camera views are stacked in a column by their shape, pictures first and
+the same width, so a photo sits above the view from its camera; the rest go beside them, and the Timeline takes
+only the height its rows need.
 
 ## Phase 2: things that follow the time (about 2 days)
 
