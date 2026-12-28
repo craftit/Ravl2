@@ -224,7 +224,8 @@ namespace Ravl2
 
     //! Construct an ER-capable extractor with the usual MSER settings by default.
     //! @param minRegionSize Minimum area for a retained region.
-    //! @param minMargin Minimum intensity-level margin for the default MSER selection.
+    //! @param minMargin Minimum intensity-level margin for the default MSER selection. With a region selector it is
+    //! not a stability limit: it only drops regions that merge fewer than this many levels after they begin.
     //! @param limitMaxValue Values above this limit are treated as barriers.
     explicit SegmentExtremaER(uint32_t minRegionSize = 12, int minMargin = 10, int limitMaxValue = 255)
         : SegmentExtrema<PixelT>(minRegionSize, minMargin, limitMaxValue)
@@ -233,10 +234,19 @@ namespace Ravl2
     //! Filter the normal MSER thresholds using per-level ER measurements.
     void setLevelFilter(LevelFilter filter) { mLevelFilter = std::move(filter); }
 
-    //! Replace the MSER margin search with a caller-provided region selection rule.
+    //! @brief Replace the MSER margin search with a caller-provided region selection rule.
+    //! The selector chooses each region's levels; minSize, maxSize, border rejection and the level filter still
+    //! apply to them, but setMinAreaRatio() and setStableLevelsOnly() are not used, and minMargin only drops
+    //! regions that merge fewer than minMargin levels after they begin. See "How the settings relate" in
+    //! SegmentExtrema.md.
     void setRegionSelector(RegionSelector selector) { mRegionSelector = std::move(selector); }
 
-    //! Select local minima of the area variation over a symmetric level interval.
+    //! @brief Select the levels where the area variation is a local minimum, as Nistér and Stewénius's MSER.
+    //! At level i the variation is (A(i + delta) - A(i - delta)) / A(i): delta levels each side. A level is reported
+    //! where that is no more than at the level below, less than at the level above, and at most maxVariation, so a
+    //! region needs at least 2 * delta + 3 levels to report any. OpenCV's code measures the same (its documentation
+    //! says one side); unlike it, a region isn't measured from fewer than delta levels below i, nor past its merge.
+    //! Sets a region selector (see setRegionSelector() for the settings that then don't apply).
     void selectStableLevels(int delta, double maxVariation)
     {
       if(delta <= 0 || !std::isfinite(maxVariation) || maxVariation < 0.0)

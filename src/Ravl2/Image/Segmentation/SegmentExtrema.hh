@@ -193,7 +193,8 @@ namespace Ravl2
     //! @brief How far apart in area a region's thresholds must be (default 1.15).
     //! Within one region, a threshold whose area (at the start of its margin) is less than this times the last
     //! kept one's replaces it if it is more stable, and is dropped otherwise. Larger values report fewer, more
-    //! different sizes of each region: 1.25 matches OpenCV's minDiversity of 0.2.
+    //! different sizes of each region: 1.25 matches OpenCV's minDiversity of 0.2. MSER selection only: ignored with
+    //! SegmentExtremaER's region selector.
     void setMinAreaRatio(double ratio)
     {
       mMinAreaRatio = ratio;
@@ -210,6 +211,7 @@ namespace Ravl2
     //! grows is reported every minAreaRatio() of area. On, only levels where the margin is a local maximum (the
     //! middle of a flat top) are, as in Nistér and Stewénius's and OpenCV's MSER.
     //! (Twins come from one region record: when two regions merge, the larger keeps its record and goes on.)
+    //! MSER selection only: ignored with SegmentExtremaER's region selector.
     void setStableLevelsOnly(bool only)
     {
       mStableLevelsOnly = only;

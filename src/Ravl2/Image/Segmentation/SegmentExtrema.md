@@ -153,6 +153,41 @@ linear with rejection 82, OpenCV 83 (frood: 178, 151, 143).
 | Same-level run handling | Mean run length 1.24 on the clip; expected 0–4%. Revisit only for flat/generated images. |
 | Flood fill vs tracer | Tracer kept; with rejection on, boundaries cost about 1.2 ms/frame either way. |
 
+## How the settings relate
+
+There are two ways to choose a region's levels, and the settings each reads differ.
+
+**MSER selection** (the default; `SegmentExtrema`, `SegmentExtremaLinear`, and `SegmentExtremaER` without a selector):
+`thresholds()` looks for levels whose margin (how many levels the area stays within `area + 2.1·sqrt(area)`) is
+over `minMargin`, then thins them with `minAreaRatio` (and `stableLevelsOnly`). `minSize`, `maxSize` and border
+rejection limit the area.
+
+**A region selector** (`SegmentExtremaER::setRegionSelector()`, or `selectStableLevels()`): the selector chooses
+levels from each region's per-level measurements, and `thresholds()` isn't run. So:
+
+| Setting | MSER selection | With a selector |
+|---|---|---|
+| `minSize`, `maxSize` | limit the area | limit the area of each level chosen |
+| border rejection | regions touching the edge are dropped | the same |
+| `setLevelFilter()` | filters the levels found | filters the levels chosen |
+| `minMargin` | the stability limit: a level's margin must be over it | **not a stability limit.** It only drops a region that merged into another fewer than `minMargin` levels after it began (its history is dropped when it closes), so the selector never sees it |
+| `setMinAreaRatio()`, `setStableLevelsOnly()` | thin each region's levels | **ignored, silently**: ratios of 1.25 and 1.5 give the same regions |
+
+**`selectStableLevels(delta, maxVariation)`** is MSER as Nistér and Stewénius, and OpenCV's code, define it. At
+level *i* of a region, the area variation is
+
+    v(i) = (A(i + delta) − A(i − delta)) / A(i)
+
+with `delta` levels **each side**, and a level is reported where `v` is a local minimum (no more than the level
+below, less than the level above) and at most `maxVariation`. A region needs at least `2·delta + 3` levels, from
+where it begins to where it merges, to report any.
+
+OpenCV's code (`mser.cpp`, `updateTree()`) measures the same, `(h1->size − h0->size) / size` at `val ± delta`; its
+documentation (`features2d.hpp`) describes a one-sided comparison, which is wrong. OpenCV differs in two ways: it
+accepts a region that began fewer than `delta` levels below *i* (it measures from where the region began), and it
+follows a region past its merge into the one it merged with. EnkiVision measured that allowing the first added 6
+to 9 % to the count of regions on two walks (2026-12-28).
+
 ## Open items
 
 - **IMP-14 (6):** compiler output, `__restrict`, native tuning, LTO. Profile-guided optimisation is left to the
@@ -163,6 +198,9 @@ linear with rejection 82, OpenCV 83 (frood: 178, 151, 143).
 - **Tracer follow-up:** avoid rereading corner pixels (about 2% of time with rejection). The hole-search hash sets
   were replaced on 2026-12-27.
 - **1-bit labelled bitmap in the Matas pass:** deferred, expected gain within noise.
+- **Thinning with a selector (decision pending):** `setMinAreaRatio()` and `setStableLevelsOnly()` are ignored
+  with a region selector. Either apply a near-size limit to the levels a selector chooses too (useful with the
+  stable rule), or refuse the combination with an error. Charles's call.
 - **ER selection rules (IMP-15):** need a repeatability dataset (repeated captures, controlled intensity noise and
   transforms) to judge stability; the stable rule keeps much larger regions, so use it with rejection or a lower
   maximum size.
