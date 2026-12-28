@@ -18,6 +18,7 @@
 #include "Ravl2/Display/ImageSequence.hh"
 #include "Ravl2/Display/Viewport3DNode.hh"
 #include "Ravl2/Display/SetMesh3D.hh"
+#include "Ravl2/Display/CameraView3D.hh"
 
 namespace Ravl2::DebugDisplay
 {
@@ -306,12 +307,91 @@ namespace Ravl2::DebugDisplay
     fit.shownOnly = true;
     fit.apply(channels);
     CHECK(view.camera.target.x() == 4.0f);
+    // Untimed items, such as a camera's whole path, aren't fitted while something follows the time; the camera's
+    // outline at the time is.
+    Scene3DItem far;
+    far.kind = Scene3DItem::Kind::Lines;
+    far.positions = {Eigen::Vector3f(-100, 0, 0), Eigen::Vector3f(100, 0, 0)};
+    far.indices = {0, 1};
+    view.setItem("far path", far);
+    CHECK(view.shownBounds(1.0f)->max(0) == 6.0f);
+    PoseTrack3D track;
+    track.times = {1.5};
+    track.rotations = {Eigen::Matrix3f::Identity()};
+    track.centres = {Eigen::Vector3f(10, 0, 0)};
+    track.size = 0.5f;
+    view.setPoseTrack("walk", track);
+    CHECK(view.shownBounds(1.0f)->max(0) >= 10.0f);
+    CHECK(view.shownBounds(1.0f)->max(0) < 11.0f);
+    CHECK(view.shownBounds(1.0f)->min(0) == 2.0f);
+    view.removeItem("walk");
+    view.removeItem("far path");
     view.setTime(100.0);
     CHECK_FALSE(view.shownBounds(1.0f));// nothing drawn
     view.setTime(1.5);
 
     CHECK(view.setTimeWindow("room", std::numeric_limits<double>::infinity()));
     CHECK(view.shownCount(room) == std::pair<size_t, size_t>(4, 4));
+  }
+
+  TEST_CASE("A camera view projects the scene as the camera's pinhole does")
+  {
+    // A camera at (1, 2, 3) turned about each axis, looking at points ahead; each view's up rotation.
+    const Eigen::Matrix3f r = (Eigen::AngleAxisf(0.3f, Eigen::Vector3f::UnitZ()) * Eigen::AngleAxisf(-0.2f, Eigen::Vector3f::UnitY())
+                               * Eigen::AngleAxisf(0.1f, Eigen::Vector3f::UnitX()))
+                                .toRotationMatrix();
+    const Eigen::Vector3f c(1, 2, 3);
+    const CameraIntrinsics k {.fx = 500, .fy = 520, .cx = 330.5f, .cy = 235.0f, .width = 640, .height = 480};
+    for(UpAxis up : {UpAxis::PlusY, UpAxis::MinusY, UpAxis::PlusZ, UpAxis::MinusZ}) {
+      for(bool minusOneToOne : {false, true}) {
+        const Eigen::Matrix4f proj = cameraProjection(k, 0.1f, 100.0f, minusOneToOne);
+        const Eigen::Matrix4f view = cameraViewMatrix(r, c, up);
+        Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
+        model.topLeftCorner<3, 3>() = upRotation(up);// as the items are drawn
+        for(const Eigen::Vector3f &inCamera : {Eigen::Vector3f(0, 0, 5), Eigen::Vector3f(1.0f, -0.5f, 4.0f), Eigen::Vector3f(-2.0f, 1.5f, 9.0f)}) {
+          const Eigen::Vector3f world = r * inCamera + c;
+          const Eigen::Vector4f clip = proj * view * model * world.homogeneous();
+          const Eigen::Vector3f ndc = clip.head<3>() / clip.w();
+          // Back to pixels (centres at whole numbers), and as the pinhole puts them.
+          const float x = (ndc.x() + 1.0f) * 0.5f * float(k.width) - 0.5f;
+          const float y = (1.0f - ndc.y()) * 0.5f * float(k.height) - 0.5f;
+          CHECK(std::abs(x - (k.fx * inCamera.x() / inCamera.z() + k.cx)) < 1e-3f);
+          CHECK(std::abs(y - (k.fy * inCamera.y() / inCamera.z() + k.cy)) < 1e-3f);
+          CHECK(clip.w() > 0.0f);
+        }
+        // Depth: near to the bottom of the range, far to 1.
+        const Eigen::Vector4f nearClip = proj * Eigen::Vector4f(0, 0, 0.1f, 1);
+        const Eigen::Vector4f farClip = proj * Eigen::Vector4f(0, 0, 100.0f, 1);
+        CHECK(std::abs(nearClip.z() / nearClip.w() - (minusOneToOne ? -1.0f : 0.0f)) < 1e-4f);
+        CHECK(std::abs(farClip.z() / farClip.w() - 1.0f) < 1e-4f);
+      }
+    }
+
+    // The command: a channel of its own, following the time; intrinsics that can't be used are refused.
+    setHeadless(true);
+    ChannelRegistry earlier;
+    applyQueuedForTests(earlier);
+    CHECK_THROWS_AS(cameraView("seen", "map", "walk", CameraIntrinsics {}), std::invalid_argument);
+    CHECK_THROWS_AS(cameraView("map", "map", "walk", k), std::invalid_argument);
+    std::vector<Isometry3<float>> poses;
+    for(int i = 0; i < 3; ++i)
+      poses.emplace_back(Quaternion<float>::identity(), toVector<float>(float(i), 0, 0));
+    poseTrack("map", "walk", std::vector<double> {0.0, 1.0, 2.0}, poses);
+    cameraView("seen", "map", "walk", k);
+    setTime(1.2);
+    ChannelRegistry channels;
+    applyQueuedForTests(channels);
+    auto *node = dynamic_cast<CameraViewNode *>(channels.getOrCreateChannel("seen").sceneContent.get());
+    REQUIRE(node != nullptr);
+    CHECK(node->sceneChannel == "map");
+    CHECK(node->track == "walk");
+    CHECK(node->intrinsics.fy == 520.0f);
+    Viewport3DNode &scene = viewport3D(channels.getOrCreateChannel("map"));
+    scene.setTime(channels.timeline.time());
+    CHECK(scene.poseAt("walk") == 1u);
+    CHECK_FALSE(scene.poseAt("none"));
+    REQUIRE(scene.poseTrack("walk") != nullptr);
+    CHECK(scene.poseTrack("walk")->centres[1].x() == 1.0f);
   }
 
   TEST_CASE("An image sequence shows the frame nearest the time, reading ahead")

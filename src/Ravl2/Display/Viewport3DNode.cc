@@ -332,23 +332,73 @@ namespace Ravl2::DebugDisplay
 #endif
 
   //! A view's target texture and its items' buffers.
-  struct Viewport3DNode::Gpu {
+  //! A 3D view's target: colour and depth, and the bgfx view drawing into it.
+  struct RenderTarget3D {
 #if defined(RAVL2_WITH_BGFX)
     bgfx::FrameBufferHandle frameBuffer = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle colour = BGFX_INVALID_HANDLE;
     int width = 0;
     int height = 0;
+    std::optional<uint16_t> viewId;
+
+    ~RenderTarget3D()
+    {
+      if(bgfx::isValid(frameBuffer))
+        bgfx::destroy(frameBuffer);// and its textures
+      if(viewId) {
+        // Give the view back, unbound, for the next 3D view to use.
+        bgfx::setViewFrameBuffer(*viewId, BGFX_INVALID_HANDLE);
+        bgfx::setViewClear(*viewId, BGFX_CLEAR_NONE);
+        shared().viewIds.release(*viewId);
+      }
+    }
+
+    //! Ready to draw 'width' by 'height': the target remade when its size changes, a view taken if it hasn't one.
+    //! False (with 'why' set) when there's no view free.
+    bool ready(int w, int h, std::string &why)
+    {
+      if(!viewId) {
+        viewId = shared().viewIds.acquire();
+        if(!viewId) {
+          why = "Too many 3D views at once (240): grid only";
+          return false;
+        }
+      }
+      if(bgfx::isValid(frameBuffer) && width == w && height == h)
+        return true;
+      if(bgfx::isValid(frameBuffer))
+        bgfx::destroy(frameBuffer);
+      const uint64_t clamp = BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
+      colour = bgfx::createTexture2D(uint16_t(w), uint16_t(h), false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT | clamp);
+      bgfx::TextureFormat::Enum depthFormat = bgfx::TextureFormat::D24S8;
+      for(auto f : {bgfx::TextureFormat::D24S8, bgfx::TextureFormat::D32F, bgfx::TextureFormat::D16}) {
+        if(bgfx::isTextureValid(0, false, 1, f, BGFX_TEXTURE_RT_WRITE_ONLY)) {
+          depthFormat = f;
+          break;
+        }
+      }
+      const bgfx::TextureHandle depth = bgfx::createTexture2D(uint16_t(w), uint16_t(h), false, 1, depthFormat, BGFX_TEXTURE_RT_WRITE_ONLY);
+      const bgfx::TextureHandle attachments[] = {colour, depth};
+      frameBuffer = bgfx::createFrameBuffer(2, attachments, true);
+      width = w;
+      height = h;
+      return true;
+    }
+#endif
+  };
+
+  void RenderTarget3DDeleter::operator()(RenderTarget3D *target) const noexcept
+  {
+    delete target;
+  }
+
+  struct Viewport3DNode::Gpu {
+#if defined(RAVL2_WITH_BGFX)
     std::map<std::string, std::pair<unsigned, GpuItem>> items;//!< By name: the version each was made from.
     GpuItem grid;
     float gridCellSize = 0;
     int gridHalfCells = -1;
     UpAxis gridUp = UpAxis::PlusY;
-
-    ~Gpu()
-    {
-      if(bgfx::isValid(frameBuffer))
-        bgfx::destroy(frameBuffer);// and its textures
-    }
 #endif
   };
 
@@ -373,15 +423,8 @@ namespace Ravl2::DebugDisplay
 
   Viewport3DNode::~Viewport3DNode()
   {
-    mGpu.reset();// its frame buffer and buffers first
-#if defined(RAVL2_WITH_BGFX)
-    if(viewId) {
-      // Give the view back, unbound, for the next 3D view to use.
-      bgfx::setViewFrameBuffer(*viewId, BGFX_INVALID_HANDLE);
-      bgfx::setViewClear(*viewId, BGFX_CLEAR_NONE);
-      shared().viewIds.release(*viewId);
-    }
-#endif
+    mTarget.reset();// its frame buffer and view
+    mGpu.reset();
   }
 
   void Viewport3DNode::setItem(const std::string &name, Scene3DItem item)
@@ -681,9 +724,18 @@ namespace Ravl2::DebugDisplay
         for(unsigned i = 0; i < 3; ++i)
           along[i].push_back(p[i]);
     };
+    // With a time window anywhere, only what follows the time: the items with windows (those of their points or
+    // faces drawn) and each pose track's camera at the time, not its whole path or other untimed items.
+    const bool followTime = hasTimeWindow();
     for(const auto &[name, item] : mItems) {
       if(mHidden.contains(name))
         continue;
+      if(followTime) {
+        const bool timedItem = !item.times.empty() && !std::isinf(item.timeWindow);
+        const bool poseCamera = name.ends_with(" camera") && mTracks.contains(name.substr(0, name.size() - 7));
+        if(!timedItem && !poseCamera)
+          continue;
+      }
       if(item.times.empty() || item.kind == Scene3DItem::Kind::Lines) {
         for(const auto &p : item.positions)
           add(p);
@@ -784,50 +836,18 @@ namespace Ravl2::DebugDisplay
     }
   }
 
-  std::optional<uint16_t> Viewport3DNode::renderToTexture(int width, int height, bool &flipY)
+  bool Viewport3DNode::updateGpu()
   {
 #if defined(RAVL2_WITH_BGFX)
-    flipY = false;
     mNotDrawn.clear();
-    if(width < 1 || height < 1)
-      return std::nullopt;
     const bgfx::ProgramHandle program = shared().get();
     if(!bgfx::isValid(program)) {
       mNotDrawn = "No 3D shaders for this renderer: grid only";
-      return std::nullopt;
+      return false;
     }
     if(!mGpu)
       mGpu = std::make_unique<Gpu>();
     Gpu &gpu = *mGpu;
-    if(!viewId) {
-      viewId = shared().viewIds.acquire();
-      if(!viewId) {
-        mNotDrawn = "Too many 3D views at once (240): grid only";
-        return std::nullopt;
-      }
-    }
-
-    // The target, remade when the view changes size.
-    if(!bgfx::isValid(gpu.frameBuffer) || gpu.width != width || gpu.height != height) {
-      if(bgfx::isValid(gpu.frameBuffer))
-        bgfx::destroy(gpu.frameBuffer);
-      const uint64_t clamp = BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
-      gpu.colour = bgfx::createTexture2D(uint16_t(width), uint16_t(height), false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT | clamp);
-      bgfx::TextureFormat::Enum depthFormat = bgfx::TextureFormat::D24S8;
-      for(auto f : {bgfx::TextureFormat::D24S8, bgfx::TextureFormat::D32F, bgfx::TextureFormat::D16}) {
-        if(bgfx::isTextureValid(0, false, 1, f, BGFX_TEXTURE_RT_WRITE_ONLY)) {
-          depthFormat = f;
-          break;
-        }
-      }
-      const bgfx::TextureHandle depth = bgfx::createTexture2D(uint16_t(width), uint16_t(height), false, 1, depthFormat, BGFX_TEXTURE_RT_WRITE_ONLY);
-      const bgfx::TextureHandle attachments[] = {gpu.colour, depth};
-      gpu.frameBuffer = bgfx::createFrameBuffer(2, attachments, true);
-      gpu.width = width;
-      gpu.height = height;
-    }
-
-    // Buffers, remade when the items change.
     // Buffers for the items that are new or changed; those of items that have gone are freed.
     std::erase_if(gpu.items, [&](const auto &entry) { return !mItems.contains(entry.first); });
     for(const auto &[name, item] : mItems) {
@@ -864,13 +884,31 @@ namespace Ravl2::DebugDisplay
       gpu.gridUp = mUp;
     }
 
-    const bgfx::ViewId view = *viewId;
-    camera.aspect = float(width) / float(height);
-    setDepthRange();
-    const Eigen::Matrix4f viewMatrix = camera.buildViewMatrix();
-    const Eigen::Matrix4f proj = rendererProjection(camera);
+    return true;
+#else
+    mNotDrawn = "Built without bgfx: grid only";
+    return false;
+#endif
+  }
+
+  std::optional<uint16_t> Viewport3DNode::drawInto(RenderTarget3DPtr &targetPtr, int width, int height,
+                                                   const Eigen::Matrix4f &viewMatrix, const Eigen::Matrix4f &proj, bool grid,
+                                                   const std::set<std::string> &skip, bool &flipY)
+  {
+#if defined(RAVL2_WITH_BGFX)
+    flipY = false;
+    if(!mGpu)
+      return std::nullopt;
+    Gpu &gpu = *mGpu;
+    if(!targetPtr)
+      targetPtr.reset(new RenderTarget3D);
+    RenderTarget3D &target = *targetPtr;
+    if(!target.ready(width, height, mNotDrawn))
+      return std::nullopt;
+    const bgfx::ProgramHandle program = shared().get();
+    const bgfx::ViewId view = *target.viewId;
     bgfx::setViewName(view, "3D view");
-    bgfx::setViewFrameBuffer(view, gpu.frameBuffer);
+    bgfx::setViewFrameBuffer(view, target.frameBuffer);
     bgfx::setViewRect(view, 0, 0, uint16_t(width), uint16_t(height));
     bgfx::setViewClear(view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x202428ff, 1.0f, 0);
     bgfx::setViewTransform(view, viewMatrix.data(), proj.data());
@@ -951,19 +989,111 @@ namespace Ravl2::DebugDisplay
         bgfx::setTransform(model.data());
       bgfx::submit(view, program);
     };
-    submit(gpu.grid, false, nullptr);
+    if(grid)
+      submit(gpu.grid, false, nullptr);
     for(auto &[name, entry] : gpu.items)
-      if(!mHidden.contains(name))
+      if(!mHidden.contains(name) && !skip.contains(name))
         submit(entry.second, true, &mItems.at(name));
     flipY = bgfx::getCaps()->originBottomLeft;
-    return gpu.colour.idx;
+    return target.colour.idx;
 #else
+    (void)targetPtr;
     (void)width;
     (void)height;
+    (void)viewMatrix;
+    (void)proj;
+    (void)grid;
+    (void)skip;
     flipY = false;
-    mNotDrawn = "Built without bgfx: grid only";
     return std::nullopt;
 #endif
+  }
+
+  std::optional<uint16_t> Viewport3DNode::renderToTexture(int width, int height, bool &flipY)
+  {
+    flipY = false;
+    if(width < 1 || height < 1 || !updateGpu())
+      return std::nullopt;
+    camera.aspect = float(width) / float(height);
+    setDepthRange();
+#if defined(RAVL2_WITH_BGFX)
+    return drawInto(mTarget, width, height, camera.buildViewMatrix(), rendererProjection(camera), true, {}, flipY);
+#else
+    return std::nullopt;
+#endif
+  }
+
+  const PoseTrack3D *Viewport3DNode::poseTrack(const std::string &track) const
+  {
+    const auto at = mTracks.find(track);
+    return at == mTracks.end() ? nullptr : &at->second.track;
+  }
+
+  std::optional<size_t> Viewport3DNode::poseAt(const std::string &track) const
+  {
+    const PoseTrack3D *t = poseTrack(track);
+    return t == nullptr ? std::nullopt : nearestTime(t->times, mTime);
+  }
+
+  std::optional<uint16_t> Viewport3DNode::renderFromPose(RenderTarget3DPtr &target, const std::string &track,
+                                                         const CameraIntrinsics &k, int width, int height, bool &flipY)
+  {
+    flipY = false;
+    const auto pose = poseAt(track);
+    if(width < 1 || height < 1 || !pose || !k.valid() || !updateGpu())
+      return std::nullopt;
+    const PoseTrack3D &t = *poseTrack(track);
+    const Eigen::Matrix3f &r = t.rotations[*pose];
+    const Eigen::Vector3f &c = t.centres[*pose];
+    // Depth: out to the far corner of everything, in to a small part of that (5000:1 suits 24-bit depth).
+    float farZ = 1.0f;
+    if(const auto box = bounds())
+      for(int corner = 0; corner < 8; ++corner) {
+        const Eigen::Vector3f p((corner & 1) ? box->max(0) : box->min(0), (corner & 2) ? box->max(1) : box->min(1),
+                                (corner & 4) ? box->max(2) : box->min(2));
+        farZ = std::max(farZ, 1.01f * (p - c).norm());
+      }
+    const float nearZ = farZ / 5000.0f;
+#if defined(RAVL2_WITH_BGFX)
+    const bool minusOneToOne = bgfx::getCaps()->homogeneousDepth;
+#else
+    const bool minusOneToOne = false;
+#endif
+    return drawInto(target, width, height, cameraViewMatrix(r, c, mUp), cameraProjection(k, nearZ, farZ, minusOneToOne),
+                    false, {track, track + " camera"}, flipY);
+  }
+
+  Eigen::Matrix4f cameraViewMatrix(const Eigen::Matrix3f &r, const Eigen::Vector3f &c, UpAxis up)
+  {
+    // Items are drawn turned by the up rotation U (the model matrix), so a world point p reaches the view as U p:
+    // the camera's coordinates are r^T (U^T q - c) for a point q of the view's.
+    const Eigen::Matrix3f u = upRotation(up);
+    Eigen::Matrix4f m = Eigen::Matrix4f::Identity();
+    m.topLeftCorner<3, 3>() = r.transpose() * u.transpose();
+    m.topRightCorner<3, 1>() = -(r.transpose() * c);
+    return m;
+  }
+
+  Eigen::Matrix4f cameraProjection(const CameraIntrinsics &k, float nearZ, float farZ, bool minusOneToOne)
+  {
+    // Pixel x (its centre; the image spans -0.5 to width - 0.5) to x across the target, -1 to 1; pixel y, down, to
+    // y up the target; the camera's z (ahead) is w.
+    const float w = float(k.width);
+    const float h = float(k.height);
+    Eigen::Matrix4f p = Eigen::Matrix4f::Zero();
+    p(0, 0) = 2.0f * k.fx / w;
+    p(0, 2) = (2.0f * k.cx + 1.0f) / w - 1.0f;
+    p(1, 1) = -2.0f * k.fy / h;
+    p(1, 2) = 1.0f - (2.0f * k.cy + 1.0f) / h;
+    if(minusOneToOne) {
+      p(2, 2) = (farZ + nearZ) / (farZ - nearZ);
+      p(2, 3) = -2.0f * farZ * nearZ / (farZ - nearZ);
+    } else {
+      p(2, 2) = farZ / (farZ - nearZ);
+      p(2, 3) = -farZ * nearZ / (farZ - nearZ);
+    }
+    p(3, 2) = 1.0f;
+    return p;
   }
 
   void Viewport3DNode::prepare(RenderContext &)

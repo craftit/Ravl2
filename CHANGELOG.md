@@ -646,8 +646,13 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Display camera views (`CameraView3D.hh`): `cameraView(channel, sceneChannel, track, intrinsics)` shows another
+  channel's 3D view as a pose track's camera saw it at the timeline's time, with the camera's own intrinsics
+  (OpenCV pixels), in a channel of its own to sit beside the picture. It draws the scene's items without copying
+  them, leaving out the track's path and outline and the grid.
 - Display 3D views can fit only what's drawn at the timeline's time: a "Fit shown" button (shown when an item has
   a time window) and `FitView3D::shownOnly`, so a mesh or points with times don't start as a speck in the whole.
+  While something follows the time, only that and each pose track's camera at the time are fitted, not paths.
   The view's hints and notes ("N of M faces, ...") wrap to its width instead of being cut off.
 - Display textured meshes: a `TexTriMesh<float>` sent to a 3D view (`ioSave("display://map:Name=room", mesh)` or
   `SetMesh3D`) is drawn unlit with its images, with mip levels so a large texture seen from afar doesn't shimmer

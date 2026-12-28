@@ -29,6 +29,7 @@ dd::imageSequence("picture", openInputStream<Array<PixelRGB8, 2>>("pic/{}.jpg"))
 dd::poseTrack("map", "camera", times, cameraToWorld);   // the path, and the camera's outline at the time
 dd::timedPoints("map", "seen", points, pointTimes, {.window = 3.0});  // points seen near the time
 dd::timedMesh("map", "room", texturedMesh, faceTimes, {.window = 3.0}); // faces seen near the time
+dd::cameraView("seen", "map", "camera", {.fx = 1400, .fy = 1400, .cx = 959.5, .cy = 539.5, .width = 1920, .height = 1080});
 ioSave("display://map:Name=points:PointSize=2", points); // anything else, as before
 
 // The time: set it, read it, or be told when the user moves it.
@@ -92,6 +93,9 @@ no longer cover each other.
 - **Meshes with times** (`timedMesh`, done 2026-12-28; asked for by EnkiVision Mac): a mesh, textured or not, with a
   time per face shows only the faces near the cursor. Faces are sorted by time (a textured mesh's within each
   texture's), so those shown are one run of the buffer per texture.
+- **Camera views** (`cameraView`, done 2026-12-28; asked for by EnkiVision Mac): another channel's 3D view seen by
+  a pose track's camera at the time, with its intrinsics, beside the picture taken there. The scene's GPU items
+  are shared, not copied (a 290 MB texture stays one).
 
 ## Phase 3: picking and notes (about 1 day)
 

@@ -65,6 +65,12 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
     rc.framebufferWidth = fbw;
     rc.framebufferHeight = fbh;
     int windowIndex = 0;
+    // The 3D views, by channel, for views of them from a camera (looked up while the registry is locked below).
+    std::unordered_map<std::string, Viewport3DNode *> scenes;
+    channels.forEachChannel([&](ChannelState &ch) {
+      if(auto *vp = dynamic_cast<Viewport3DNode *>(ch.sceneContent.get()))
+        scenes.emplace(ch.name, vp);
+    });
     channels.forEachChannel([&](ChannelState &ch) {
       // First appearance: beside the Controls panel (10, 10, 360 wide), filling the rest of the work area above the
       // status bar, each later channel cascaded. (They opened at ImGui's default spot, over the Controls panel.)
@@ -136,7 +142,48 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
       // Check if channel has ONLY plot data (no 2D/3D content)
       const bool hasOnlyPlotData = (ch.plotState.has_value() && !ch.plotState->series.empty() && !ch.sceneContent);
 
-      if(hasOnlyPlotData) {
+      if(auto *cameraViewNode = dynamic_cast<CameraViewNode *>(ch.sceneContent.get())) {
+        // Another channel's 3D view, from a pose track's camera at the time, fitted to the window as a picture.
+        const CameraIntrinsics &k = cameraViewNode->intrinsics;
+        const auto at = scenes.find(cameraViewNode->sceneChannel);
+        Viewport3DNode *scene = at == scenes.end() ? nullptr : at->second;
+        const PoseTrack3D *track = scene != nullptr ? scene->poseTrack(cameraViewNode->track) : nullptr;
+        std::optional<size_t> pose;
+        if(scene != nullptr) {
+          scene->setTime(channels.timeline.time());
+          pose = scene->poseAt(cameraViewNode->track);
+        }
+        if(scene == nullptr)
+          ImGui::TextDisabled("No 3D view in channel '%s'", cameraViewNode->sceneChannel.c_str());
+        else if(track == nullptr)
+          ImGui::TextDisabled("No pose track '%s' in '%s'", cameraViewNode->track.c_str(), cameraViewNode->sceneChannel.c_str());
+        else if(!pose)
+          ImGui::TextDisabled("Pose track '%s' has no poses", cameraViewNode->track.c_str());
+        else
+          ImGui::TextDisabled("From '%s', pose %zu of %zu (%.3f)", cameraViewNode->track.c_str(), *pose + 1, track->times.size(),
+                              track->times[*pose]);
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        const float scale = std::min(avail.x / float(k.width), avail.y / float(k.height));
+        if(scene != nullptr && pose && scale > 0.0f) {
+          const ImVec2 size(float(k.width) * scale, float(k.height) * scale);
+          const ImVec2 cursor = ImGui::GetCursorScreenPos();
+          const ImVec2 corner(cursor.x + 0.5f * (avail.x - size.x), cursor.y + 0.5f * (avail.y - size.y));
+          bool drawn = false;
+#if defined(RAVL2_WITH_BGFX)
+          ImGuiIO &io = ImGui::GetIO();
+          bool flipY = false;
+          const int texW = std::max(1, static_cast<int>(size.x * io.DisplayFramebufferScale.x));
+          const int texH = std::max(1, static_cast<int>(size.y * io.DisplayFramebufferScale.y));
+          if(auto tex = scene->renderFromPose(cameraViewNode->target, cameraViewNode->track, k, texW, texH, flipY)) {
+            ImGui::SetCursorScreenPos(corner);
+            ImGui::Image(bgfx::TextureHandle {*tex}, IMGUI_FLAGS_NONE, 0, size, ImVec2(0.0f, flipY ? 1.0f : 0.0f), ImVec2(1.0f, flipY ? 0.0f : 1.0f));
+            drawn = true;
+          }
+#endif
+          if(!drawn)
+            ImGui::TextDisabled("%s", scene->notDrawnReason().empty() ? "Not drawn" : scene->notDrawnReason().c_str());
+        }
+      } else if(hasOnlyPlotData) {
         PlotState &plotState = ch.plotState.value();
 
         // Toolbar for plot controls
