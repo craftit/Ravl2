@@ -16,7 +16,8 @@ namespace Ravl2::DebugDisplay
   //! pixel by default; a slider in the Controls panel changes it), under a name (URL :Name=, default "points"):
   //! sending more under the same name replaces them, so several clouds can be shown side by side. White unless
   //! coloured, per point or all alike (URL :Color=#RRGGBBAA). With a time each, only those near the timeline's
-  //! time are shown (see Timed3D.hh's timedPoints()).
+  //! time are shown (see Timed3D.hh's timedPoints()). Fitting the view (FitView3D) and its settings (SetView3D) are
+  //! in SetMesh3D.hh.
   struct SetPointCloud3D : public IRenderCommand {
     std::string channel;                            //!< Target channel name (filled by sink)
     std::string name = "points";                    //!< The view's item to set.

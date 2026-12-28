@@ -18,7 +18,7 @@ namespace Ravl2::DebugDisplay
     Kind kind = Kind::Values;
     std::vector<double> times; //!< Values and events: their times. Spans: their starts. Sorted by time.
     std::vector<double> ends;  //!< Spans: their ends.
-    std::vector<double> values;//!< Values: one per time.
+    std::vector<double> values;//!< Values: one per time; NaN for one that's missing.
     std::vector<std::string> labels;//!< Spans and events: one per time, or none.
     std::optional<double> min;  //!< Values below are drawn in the warning colour.
     std::optional<double> max;  //!< Values above are drawn in the warning colour.
@@ -31,6 +31,17 @@ namespace Ravl2::DebugDisplay
 
     //! Sort the samples by time (keeping each value and label with its time).
     void sortByTime();
+
+    //! True if value i is missing (NaN).
+    [[nodiscard]] bool missing(size_t i) const { return kind == Kind::Values && i < values.size() && values[i] != values[i]; }
+
+    //! The number of missing values.
+    [[nodiscard]] size_t missingCount() const;
+
+    //! @brief Where the row has nothing to show, within its extent: for values, each run of missing ones, from the
+    //! sample before to the one after (or the run's own first and last at the ends); for spans, the gaps between
+    //! them. Sorted.
+    [[nodiscard]] std::vector<std::pair<double, double>> missingStretches() const;
   };
 
   //! @brief What a row shows at the current time, for the readout.
@@ -38,6 +49,7 @@ namespace Ravl2::DebugDisplay
     std::string row;
     std::string text;   //!< The value, the span's name, or the last event: empty for nothing there.
     bool outside = false;//!< A value outside the row's limits.
+    bool missing = false;//!< Nothing there: a missing value, or a gap between spans (the text says which).
   };
 
   //! @brief The timeline: the current time, its range, the rows, and playing.

@@ -5,6 +5,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include <fmt/format.h>
 #include <imgui.h>
 #include <implot.h>
 
@@ -19,6 +20,35 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
     const ImVec4 kWarning(1.0f, 0.55f, 0.1f, 1.0f);
     const ImVec4 kEvent(0.45f, 0.75f, 1.0f, 1.0f);
     const ImVec4 kLimit(1.0f, 0.55f, 0.1f, 0.35f);
+    const ImVec4 kMissing(0.75f, 0.75f, 0.8f, 1.0f);
+
+    //! Where labels inside a row may start: after the row's name, drawn in its top left corner.
+    float labelsFrom(const TimelineRow &row)
+    {
+      return ImPlot::GetPlotPos().x + ImGui::CalcTextSize(row.name.c_str()).x + 12.0f;
+    }
+
+    //! Where a row has nothing (missing values, gaps between spans): a grey band, named where there's room.
+    void drawMissing(const TimelineRow &row, const char *name)
+    {
+      const auto stretches = row.missingStretches();
+      if(stretches.empty())
+        return;
+      ImDrawList *dl = ImPlot::GetPlotDrawList();
+      ImPlot::PushPlotClipRect();
+      const ImVec2 textSize = ImGui::CalcTextSize(name);
+      for(const auto &[from, to] : stretches) {
+        const ImVec2 a = ImPlot::PlotToPixels(from, ImPlot::GetPlotLimits().Y.Max);
+        ImVec2 b = ImPlot::PlotToPixels(to, ImPlot::GetPlotLimits().Y.Min);
+        b.x = std::max(b.x, a.x + 2.0f);// a single missing sample still shows
+        dl->AddRectFilled(a, b, IM_COL32(150, 150, 165, 60));
+        dl->AddRect(a, b, IM_COL32(150, 150, 165, 140));
+        const float x = std::max(a.x + 3.0f, labelsFrom(row));
+        if(b.x - x > textSize.x + 3.0f)
+          dl->AddText(ImVec2(x, b.y - textSize.y - 1.0f), ImGui::GetColorU32(kMissing), name);
+      }
+      ImPlot::PopPlotClipRect();
+    }
 
     //! A span's colour, by its name, so each name keeps one.
     ImU32 spanColour(const std::string &name)
@@ -33,7 +63,19 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
       const int n = int(row.times.size());
       ImPlotSpec line;
       line.LineColor = ImVec4(0.8f, 0.8f, 0.85f, 1.0f);
-      ImPlot::PlotLine("##values", row.times.data(), row.values.data(), n, line);
+      // The line in runs between missing values, so it doesn't join across them.
+      for(int i = 0; i < n;) {
+        if(row.missing(size_t(i))) {
+          ++i;
+          continue;
+        }
+        int j = i;
+        while(j < n && !row.missing(size_t(j)))
+          ++j;
+        ImPlot::PlotLine("##values", row.times.data() + i, row.values.data() + i, j - i, line);
+        i = j;
+      }
+      drawMissing(row, "missing");
       // The limits, faint, and the values outside them in the warning colour.
       std::vector<double> limits;
       if(row.min)
@@ -71,10 +113,12 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
         const std::string &name = row.labels.empty() ? row.name : row.labels[i];
         dl->AddRectFilled(a, b, spanColour(name));
         const ImVec2 size = ImGui::CalcTextSize(name.c_str());
-        if(b.x - a.x > size.x + 6.0f)
-          dl->AddText(ImVec2(a.x + 3.0f, (a.y + b.y - size.y) * 0.5f), IM_COL32_WHITE, name.c_str());
+        const float x = std::max(a.x + 3.0f, labelsFrom(row));
+        if(b.x - x > size.x + 3.0f)
+          dl->AddText(ImVec2(x, (a.y + b.y - size.y) * 0.5f), IM_COL32_WHITE, name.c_str());
       }
       ImPlot::PopPlotClipRect();
+      drawMissing(row, "none");
     }
 
     void drawEvents(const TimelineRow &row)
@@ -180,7 +224,7 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
         const bool values = row.kind == TimelineRow::Kind::Values;
         const bool last = i + 1 == rows.size();
         // Values need room for a curve; spans and events, a band.
-        const float height = (values ? 56.0f : 26.0f) + (last ? 24.0f : 0.0f);
+        const float height = (values ? 56.0f : 32.0f) + (last ? 24.0f : 0.0f);
         ImGui::PushID(int(i));
         if(ImPlot::BeginPlot("##row", ImVec2(-1.0f, height), ImPlotFlags_CanvasOnly)) {
           const ImPlotAxisFlags xFlags = last ? ImPlotAxisFlags_None : ImPlotAxisFlags_NoTickLabels;
@@ -198,10 +242,12 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
           {
             ImDrawList *dl = ImPlot::GetPlotDrawList();
             const ImVec2 at(ImPlot::GetPlotPos().x + 4.0f, ImPlot::GetPlotPos().y + 1.0f);
-            const ImVec2 size = ImGui::CalcTextSize(row.name.c_str());
+            const size_t missing = row.missingCount();
+            const std::string label = missing > 0 ? fmt::format("{}, {} missing", row.name, missing) : row.name;
+            const ImVec2 size = ImGui::CalcTextSize(label.c_str());
             ImPlot::PushPlotClipRect();
             dl->AddRectFilled(at, ImVec2(at.x + size.x + 4.0f, at.y + size.y), IM_COL32(20, 20, 20, 170));
-            dl->AddText(ImVec2(at.x + 2.0f, at.y), IM_COL32(230, 230, 230, 255), row.name.c_str());
+            dl->AddText(ImVec2(at.x + 2.0f, at.y), IM_COL32(230, 230, 230, 255), label.c_str());
             ImPlot::PopPlotClipRect();
           }
           // The cursor, to drag; a click elsewhere (not a pan) puts it there.
@@ -223,6 +269,8 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
       for(const auto &reading : timeline.readout()) {
         if(reading.outside)
           ImGui::TextColored(kWarning, "%s: %s", reading.row.c_str(), reading.text.c_str());
+        else if(reading.missing)
+          ImGui::TextColored(kMissing, "%s: %s", reading.row.c_str(), reading.text.c_str());
         else if(reading.text.empty())
           ImGui::TextDisabled("%s: -", reading.row.c_str());
         else

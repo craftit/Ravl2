@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <tuple>
 #include <utility>
+#include <fmt/format.h>
 #include <spdlog/spdlog.h>
 #include "Ravl2/Display/RenderContext.hh"
 
@@ -344,6 +345,26 @@ namespace Ravl2::DebugDisplay
     const auto first = std::lower_bound(item.times.begin(), item.times.end(), mTime - item.timeWindow);
     const auto last = std::upper_bound(first, item.times.end(), mTime + item.timeWindow);
     return {size_t(first - item.times.begin()), size_t(last - item.times.begin())};
+  }
+
+  std::vector<std::string> Viewport3DNode::notes() const
+  {
+    std::vector<std::string> out;
+    std::string hidden;
+    for(const auto &[name, item] : mItems)
+      if(mHidden.contains(name))
+        hidden += (hidden.empty() ? "" : ", ") + name;
+    if(!hidden.empty())
+      out.push_back("hidden: " + hidden);
+    for(const auto &[name, item] : mItems) {
+      if(!mHidden.contains(name) && !item.times.empty() && !std::isinf(item.timeWindow)) {
+        const auto [first, last] = shownPoints(item);
+        out.push_back(fmt::format("{}: {} of {} points, those within {:.3g} of the time", name, last - first, item.positions.size(), item.timeWindow));
+      }
+      if(item.leftOut > 0)
+        out.push_back(fmt::format("{}: {} left out ({})", name, item.leftOut, item.leftOutWhy));
+    }
+    return out;
   }
 
   void Viewport3DNode::setPoseTrack(const std::string &name, PoseTrack3D track)

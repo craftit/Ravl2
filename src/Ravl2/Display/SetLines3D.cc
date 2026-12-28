@@ -39,6 +39,8 @@ namespace Ravl2::DebugDisplay
         else
           ++dropped;
       }
+      item.leftOut = dropped;
+      item.leftOutWhy = "segments between positions that aren't there";
       if(dropped > 0 || indices.size() % 2 != 0)
         SPDLOG_WARN("DebugDisplay: lines '{}': {} segments refer to positions there aren't{}; left out", name, dropped, indices.size() % 2 != 0 ? ", and an odd index at the end" : "");
     }

@@ -6,7 +6,9 @@
 //! dd::poseTrack("map", "camera", times, cameraToWorld);      // the path, and the camera at the cursor
 //! dd::timedPoints("map", "seen", points, pointTimes, {.window = 2.0});  // points seen within 2 s of the cursor
 //! @endcode
-//! Every call here is thread-safe and returns at once.
+//! Every call here is thread-safe and returns at once. The view is fitted to its first item; to fit it again, or
+//! leave out strays, enqueue FitView3D (in SetMesh3D.hh, with the 3D view's other settings: SetView3D for up and
+//! hiding).
 #pragma once
 
 #include <cstdint>

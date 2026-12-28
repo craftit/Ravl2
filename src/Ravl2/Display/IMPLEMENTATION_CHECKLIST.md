@@ -82,7 +82,9 @@ Use the preconfigured Ninja build directory at the project root: `cmake-build-de
 - [x] Phase 7f, part 2a: pose tracks and points with times (`Timed3D.hh`)
 - [x] Phase 7f, part 2b: image sequences from RavlIO streams (`ImageSequence.hh`), numbered image files
   (`IO/NumberedFiles.hh`)
-- [ ] Phase 7f, part 3: picking, and hidden data said on screen; image sequences timed by `TimedImage`, and live
+- [x] Phase 7f, part 3a: what isn't shown said on screen (missing values, gaps between spans, hidden items,
+  points away from the time, data left out)
+- [ ] Phase 7f, part 3b: picking; image sequences timed by `TimedImage`, and live
 - [ ] Phase 7g: Waterfall display (2D texture accumulation with colormaps)
 - [ ] Phase 8: Persistence (docking layout save/restore, JSON config)
 - [ ] Phase 9: Audio (SDL2 PCM playback viewer)

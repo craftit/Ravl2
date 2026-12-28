@@ -411,6 +411,8 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- Display: a crash at exit, about 1 run in 10 with the tiled layout: its state (and the demo plot's) was destroyed
+  while the display's thread still drew. It's now never destroyed.
 - Video: in a file without timestamps that can't seek (raw H.264), the frames after a failed decoder's lost frames
   came out early by as many frames as were lost; they now keep their own times. (Needs FFmpeg 6 or later;
   before that it is as it was.)
@@ -631,6 +633,11 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Display says what it isn't showing. Timeline: a missing value (NaN) breaks the line, is drawn as a grey "missing"
+  band and counted in the row's name, and reads "missing"; a gap between spans is a grey "none" band and reads
+  "none, 22.2 to 38.2" (it was blank). 3D views: a line under the toolbar names hidden items, says how many points
+  are shown near the time of all, and how many were left out when sent (not finite, without a time, or lines
+  between positions that aren't there).
 - Numbered files read as one stream (`IO/NumberedFiles.hh`): a file name with a `{}` field, such as `pic/{}.jpg`,
   opens pic/0.jpg, pic/1.jpg, ... (or from 1) with `openInputStream`, any type `ioLoad` reads. `StreamInputProxy`
   gains `read(pos)`, to read from any position (a frame of a video or numbered files), and `size()`.

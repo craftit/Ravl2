@@ -2,7 +2,8 @@
 
 > **Status: phase 1 done (2026-12-27): `Timeline.hh`, `TimelineState.hh`, `Ui/Timeline.cc`. Phase 2's pose
 > tracks and points with times done (2026-12-27): `Timed3D.hh`. Image sequences and numbered files done
-> (2026-12-28): `ImageSequence.hh`, `IO/NumberedFiles.hh`.** Replaces phase 7f of `PHASE7_TIMESERIES_PLAN.md`. Asked for by EnkiVision, from a
+> (2026-12-28): `ImageSequence.hh`, `IO/NumberedFiles.hh`. Phase 3's saying what isn't shown done (2026-12-28);
+> picking next.** Replaces phase 7f of `PHASE7_TIMESERIES_PLAN.md`. Asked for by EnkiVision, from a
 > throwaway web page for a 143 s walk (713 pictures, ~100,000 points, a camera path, signals per picture), where
 > linking a 3D map, the picture, a timeline and a few lines of text to one moment showed map faults in minutes.
 
@@ -92,7 +93,8 @@ no longer cover each other.
 
 - **Clicking in 3D**: the nearest path vertex or point within a few pixels gives its item and index, shown in
   the readout; a pose track's or timed point's sets the time.
-- **Hidden data said on screen**: the 3D view says what's hidden ("2 items hidden", points outside a time
+- **Hidden data said on screen** (done): missing values and gaps between spans drawn and read as such; the 3D
+  view says what's hidden ("2 items hidden", points outside a time
   window), so a hidden ceiling doesn't look like missing points.
 
 ## Later, separately

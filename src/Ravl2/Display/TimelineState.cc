@@ -28,6 +28,40 @@ namespace Ravl2::DebugDisplay
     permute(labels);
   }
 
+  size_t TimelineRow::missingCount() const
+  {
+    if(kind != Kind::Values)
+      return 0;
+    return size_t(std::count_if(values.begin(), values.end(), [](double v) { return std::isnan(v); }));
+  }
+
+  std::vector<std::pair<double, double>> TimelineRow::missingStretches() const
+  {
+    std::vector<std::pair<double, double>> out;
+    const size_t n = times.size();
+    if(kind == Kind::Values && values.size() == n) {
+      for(size_t i = 0; i < n;) {
+        if(!std::isnan(values[i])) {
+          ++i;
+          continue;
+        }
+        size_t j = i;
+        while(j < n && std::isnan(values[j]))
+          ++j;
+        out.emplace_back(i > 0 ? times[i - 1] : times[i], j < n ? times[j] : times[j - 1]);
+        i = j;
+      }
+    } else if(kind == Kind::Spans && ends.size() == n) {
+      double reached = -std::numeric_limits<double>::infinity();
+      for(size_t i = 0; i < n; ++i) {
+        if(i > 0 && times[i] > reached)
+          out.emplace_back(reached, times[i]);
+        reached = std::max(reached, ends[i]);
+      }
+    }
+    return out;
+  }
+
   void TimelineState::setRow(TimelineRow row)
   {
     row.sortByTime();
@@ -189,6 +223,11 @@ namespace Ravl2::DebugDisplay
           if(at == times.end() || (at != times.begin() && mTime - *std::prev(at) <= *at - mTime))
             at = std::prev(at);
           const auto i = size_t(at - times.begin());
+          if(row.missing(i)) {
+            reading.text = "missing";
+            reading.missing = true;
+            break;
+          }
           reading.text = fmt::format("{:.4g}", row.values[i]);
           reading.outside = row.outside(i);
           break;
@@ -199,6 +238,14 @@ namespace Ravl2::DebugDisplay
               reading.text = row.labels.empty() ? std::string("in") : row.labels[i];
               break;
             }
+          // Between two spans: none, said with the gap's extent.
+          if(reading.text.empty())
+            for(const auto &[from, to] : row.missingStretches())
+              if(from < mTime && mTime < to) {
+                reading.text = fmt::format("none, {:.1f} to {:.1f}", from, to);
+                reading.missing = true;
+                break;
+              }
           break;
         case TimelineRow::Kind::Events: {
           // The last at or before the time.
@@ -218,7 +265,7 @@ namespace Ravl2::DebugDisplay
       auto i = size_t(at - times.begin());
       if(i == times.size() || (i > 0 && mTime - times[i - 1] <= times[i] - mTime))
         --i;
-      out.push_back(TimelineReading {name, fmt::format("frame {} of {}", i, times.size()), false});
+      out.push_back(TimelineReading {name, fmt::format("frame {} of {}", i, times.size()), false, false});
     }
     return out;
   }

@@ -38,9 +38,10 @@ namespace Ravl2::DebugDisplay::Ui::Plots
 
       if(plotCount == 0) {
         // Show test plot if no real data
-        static std::vector<float> xData;
-        static std::vector<float> sineData;
-        static std::vector<float> cosineData;
+        // Never destroyed: the display's thread draws until the process ends, after static destructors have run.
+        static std::vector<float> &xData = *new std::vector<float>;
+        static std::vector<float> &sineData = *new std::vector<float>;
+        static std::vector<float> &cosineData = *new std::vector<float>;
 
         if(xData.empty()) {
           constexpr int numPoints = 200;

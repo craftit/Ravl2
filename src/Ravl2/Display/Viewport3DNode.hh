@@ -30,6 +30,10 @@ namespace Ravl2::DebugDisplay
     //! times, only the points within timeWindow of the current time are drawn (all are still fitted).
     std::vector<double> times;
     double timeWindow = std::numeric_limits<double>::infinity();//!< Half the width, in the timeline's units.
+    //! How many of what was sent were left out (points without a time, or not finite; lines between positions
+    //! that aren't there), and why, for the view to say.
+    size_t leftOut = 0;
+    std::string leftOutWhy;
 
     //! The smallest box holding every position; none when empty.
     [[nodiscard]] std::optional<Range<float, 3>> bounds() const;
@@ -142,6 +146,10 @@ namespace Ravl2::DebugDisplay
     void setPoseTrack(const std::string &name, PoseTrack3D track);
     //! The pose a track's outline is drawn at: none when there's no track of that name, or it's empty.
     [[nodiscard]] std::optional<size_t> poseShown(const std::string &name) const;
+
+    //! @brief What the view isn't drawing, a line each, for the window to say: hidden items; points shown near the
+    //! time, of all; and what was left out when sent. Empty when it draws everything it was sent.
+    [[nodiscard]] std::vector<std::string> notes() const;
 
     //! False if the item of that name is hidden.
     [[nodiscard]] bool visible(const std::string &name) const { return !mHidden.contains(name); }

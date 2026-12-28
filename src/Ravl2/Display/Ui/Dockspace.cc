@@ -25,9 +25,10 @@ namespace Ravl2::DebugDisplay::Ui
       bool timeline = false;
     };
 
+    //! Never destroyed: the display's thread draws until the process ends, after static destructors have run.
     Layout &layout()
     {
-      static Layout l;
+      static Layout &l = *new Layout;
       return l;
     }
 

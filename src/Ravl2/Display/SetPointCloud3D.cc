@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <fmt/format.h>
 #include <spdlog/spdlog.h>
 
 #include "Ravl2/Display/Channel.hh"
@@ -22,30 +24,45 @@ namespace Ravl2::DebugDisplay
       item.colours = *colorsAbgr;
     item.colour = colour.value_or(0xffffffffu);
     item.pointSize = std::isfinite(pointSize) ? std::clamp(pointSize, 1.0f, 64.0f) : 1.0f;
-    if(!times.empty()) {
-      if(times.size() != positions.size()) {
-        SPDLOG_WARN("DebugDisplay: points '{}': {} times for {} points; times left out", name, times.size(), positions.size());
-      } else {
-        // Sorted by time, so those near a time are one run; points without a time (NaN) are left out.
-        std::vector<size_t> order;
-        order.reserve(times.size());
-        for(size_t i = 0; i < times.size(); ++i)
-          if(!std::isnan(times[i]))
-            order.push_back(i);
-        std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return times[a] < times[b]; });
-        Scene3DItem sorted = item;
-        sorted.positions.clear();
-        sorted.colours.clear();
-        for(size_t i : order) {
-          sorted.positions.push_back(item.positions[i]);
-          sorted.times.push_back(times[i]);
-          if(!item.colours.empty())
-            sorted.colours.push_back(item.colours[i]);
-        }
-        sorted.timeWindow = std::isnan(timeWindow) ? std::numeric_limits<double>::infinity() : std::max(0.0, timeWindow);
-        item = std::move(sorted);
-      }
+    // Points left out: not finite, or (with times) without one. The rest sorted by time, so those near a time
+    // are one run.
+    const bool timed = !times.empty() && times.size() == positions.size();
+    if(!times.empty() && !timed)
+      SPDLOG_WARN("DebugDisplay: points '{}': {} times for {} points; times left out", name, times.size(), positions.size());
+    std::vector<size_t> order;
+    order.reserve(positions.size());
+    size_t notFinite = 0;
+    size_t noTime = 0;
+    for(size_t i = 0; i < positions.size(); ++i) {
+      if(!positions[i].allFinite())
+        ++notFinite;
+      else if(timed && std::isnan(times[i]))
+        ++noTime;
+      else
+        order.push_back(i);
     }
+    if(timed)
+      std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return times[a] < times[b]; });
+    if(timed || order.size() != positions.size()) {
+      Scene3DItem kept = item;
+      kept.positions.clear();
+      kept.colours.clear();
+      for(size_t i : order) {
+        kept.positions.push_back(item.positions[i]);
+        if(timed)
+          kept.times.push_back(times[i]);
+        if(!item.colours.empty())
+          kept.colours.push_back(item.colours[i]);
+      }
+      if(timed)
+        kept.timeWindow = std::isnan(timeWindow) ? std::numeric_limits<double>::infinity() : std::max(0.0, timeWindow);
+      item = std::move(kept);
+    }
+    item.leftOut = notFinite + noTime;
+    if(notFinite > 0 && noTime > 0)
+      item.leftOutWhy = fmt::format("{} not finite, {} without a time", notFinite, noTime);
+    else
+      item.leftOutWhy = notFinite > 0 ? "not finite" : "without a time";
     vp3d.setItem(name, std::move(item));
     vp3d.lastPointCount = positions.size();
     SPDLOG_DEBUG("DebugDisplay: Applied SetPointCloud3D '{}' with {} points on channel '{}'", name, positions.size(), channel);

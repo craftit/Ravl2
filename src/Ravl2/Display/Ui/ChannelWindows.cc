@@ -384,6 +384,9 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
         }
         ImGui::SameLine();
         ImGui::TextDisabled("drag: orbit   right, middle or shift drag: pan   scroll: zoom");
+        // What isn't drawn, so nothing is hidden without saying.
+        for(const auto &note : vp3d->notes())
+          ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.8f, 1.0f), "%s", note.c_str());
 
         // The view takes the mouse with an invisible button under the toolbar: a drag that starts on it belongs to it,
         // and keeps going outside the view. (A click on a window's background makes the window's move the active

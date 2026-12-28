@@ -84,7 +84,8 @@ namespace Ravl2::DebugDisplay
     readout = tl.readout();
     CHECK(readout[0].text == "0.2");
     CHECK_FALSE(readout[0].outside);
-    CHECK(readout[1].text.empty());// between spans
+    CHECK(readout[1].text == "none, 1.5 to 2.5");// between spans: said, not blank
+    CHECK(readout[1].missing);
     CHECK(readout[2].text == "closed at 1.25");
 
     // A row sent again replaces the first, in its place; removing it takes it out.
@@ -226,6 +227,18 @@ namespace Ravl2::DebugDisplay
     CHECK_FALSE(view.setTimeWindow("walk", 1.0));// lines have no times
     CHECK(view.bounds()->max(0) >= 3.0f);// all are fitted, shown or not
 
+    // The view says what it isn't drawing: the point left out for having no time, those away from the time, and
+    // what's hidden.
+    view.setTime(1.2);
+    CHECK(view.setTimeWindow("seen", 0.6));
+    auto notes = view.notes();
+    CHECK(std::find(notes.begin(), notes.end(), "seen: 1 of 4 points, those within 0.6 of the time") != notes.end());
+    CHECK(std::find(notes.begin(), notes.end(), "seen: 1 left out (without a time)") != notes.end());
+    view.setVisible("walk camera", false);
+    notes = view.notes();
+    CHECK(notes.front() == "hidden: walk camera");
+    view.setVisible("walk camera", true);
+
     // Removing the track removes its outline.
     CHECK(view.removeItem("walk"));
     CHECK_FALSE(view.items().contains("walk camera"));
@@ -309,5 +322,43 @@ namespace Ravl2::DebugDisplay
     CHECK_FALSE(stopImageSequence("pictures"));
     applyQueuedForTests(channels);
     CHECK(channels.timeline.empty());
+  }
+
+  TEST_CASE("Missing values and gaps between spans are said, not left blank")
+  {
+    TimelineState tl;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    TimelineRow height;
+    height.name = "height";
+    height.times = {0, 1, 2, 3, 4, 5};
+    height.values = {1.0, nan, nan, 1.5, 2.0, nan};
+    tl.setRow(height);
+    TimelineRow floor;
+    floor.name = "floor";
+    floor.kind = TimelineRow::Kind::Spans;
+    floor.times = {0.0, 3.5};
+    floor.ends = {2.2, 5.0};// nothing from 2.2 to 3.5 (the stairs)
+    floor.labels = {"ground", "first"};
+    tl.setRow(floor);
+
+    const TimelineRow &h = tl.rows()[0];
+    CHECK(h.missingCount() == 3);
+    CHECK(h.missingStretches() == std::vector<std::pair<double, double>> {{0.0, 3.0}, {4.0, 5.0}});
+    CHECK(tl.rows()[1].missingStretches() == std::vector<std::pair<double, double>> {{2.2, 3.5}});
+
+    tl.setTime(1.9);// nearest sample 2: missing; between the floors
+    auto r = tl.readout();
+    CHECK(r[0].text == "missing");
+    CHECK(r[0].missing);
+    CHECK_FALSE(r[0].outside);
+    CHECK(r[1].text == "ground");// still in the ground floor's span, until 2.2
+    tl.setTime(2.9);
+    r = tl.readout();
+    CHECK(r[0].text == "1.5");
+    CHECK_FALSE(r[0].missing);
+    CHECK(r[1].text == "none, 2.2 to 3.5");
+    CHECK(r[1].missing);
+    tl.setTime(4.0);
+    CHECK(tl.readout()[1].text == "first");
   }
 }// namespace Ravl2::DebugDisplay
