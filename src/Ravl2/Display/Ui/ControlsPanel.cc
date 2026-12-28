@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 #include <fmt/format.h>
 #include <spdlog/spdlog.h>
@@ -99,6 +100,18 @@ namespace Ravl2::DebugDisplay::Ui
               if(ImGui::SliderFloat(sizeLabel.c_str(), &size, 1.0f, 16.0f, "%.0f")) {
                 vp3d->setPointSize(name, std::round(size));
                 invalidated.store(true, std::memory_order_release);
+              }
+              if(!item.times.empty()) {
+                // How far either side of the current time they're shown: at the right end, all.
+                const double span = std::max(item.times.back() - item.times.front(), 1e-9);
+                const bool all = std::isinf(item.timeWindow) || item.timeWindow >= span;
+                float window = all ? float(span) : float(item.timeWindow);
+                const std::string windowLabel = fmt::format("+/- time##window_{}", name);
+                if(ImGui::SliderFloat(windowLabel.c_str(), &window, float(span) / 1000.0f, float(span), all ? "all" : "%.3g",
+                                      ImGuiSliderFlags_Logarithmic)) {
+                  vp3d->setTimeWindow(name, window >= float(span) ? std::numeric_limits<double>::infinity() : double(window));
+                  invalidated.store(true, std::memory_order_release);
+                }
               }
               ImGui::Unindent();
             }

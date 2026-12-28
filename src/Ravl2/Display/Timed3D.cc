@@ -1,0 +1,69 @@
+#include "Ravl2/Display/Timed3D.hh"
+
+#include <memory>
+#include <stdexcept>
+#include <fmt/format.h>
+
+#include "Ravl2/Display/Channel.hh"
+#include "Ravl2/Display/DebugDisplay.hh"
+#include "Ravl2/Display/IRenderCommand.hh"
+#include "Ravl2/Display/SetMesh3D.hh"
+#include "Ravl2/Display/SetPointCloud3D.hh"
+#include "Ravl2/Display/Viewport3DNode.hh"
+
+namespace Ravl2::DebugDisplay
+{
+  namespace
+  {
+    struct SetPoseTrack3D final : IRenderCommand {
+      std::string channel;
+      std::string name;
+      PoseTrack3D track;
+      void apply(ChannelRegistry &channels) override
+      {
+        Viewport3DNode &view = viewport3D(channels.getOrCreateChannel(channel));
+        view.setTime(channels.timeline.time());
+        view.setPoseTrack(name, std::move(track));
+      }
+    };
+  }// namespace
+
+  void poseTrack(const std::string &channel, const std::string &name, std::span<const double> times,
+                 std::span<const Isometry3<float>> cameraToWorld, const PoseTrackStyle &style)
+  {
+    if(times.size() != cameraToWorld.size())
+      throw std::invalid_argument(fmt::format("poseTrack '{}': {} times for {} poses", name, times.size(), cameraToWorld.size()));
+    for(size_t i = 1; i < times.size(); ++i)
+      if(!(times[i - 1] <= times[i]))
+        throw std::invalid_argument(fmt::format("poseTrack '{}': times must increase (at {})", name, i));
+    auto cmd = std::make_shared<SetPoseTrack3D>();
+    cmd->channel = channel;
+    cmd->name = name;
+    PoseTrack3D &t = cmd->track;
+    t.times.assign(times.begin(), times.end());
+    for(const auto &pose : cameraToWorld) {
+      t.rotations.push_back(pose.rotation().toMatrix());
+      t.centres.push_back(pose.translation());
+    }
+    t.size = style.size;
+    t.aspect = style.aspect;
+    if(style.colour)
+      t.colour = *style.colour;
+    (void)enqueue(cmd);
+  }
+
+  void timedPoints(const std::string &channel, const std::string &name, std::span<const Point<float, 3>> positions,
+                   std::span<const double> times, const TimedPointsStyle &style)
+  {
+    if(times.size() != positions.size())
+      throw std::invalid_argument(fmt::format("timedPoints '{}': {} times for {} points", name, times.size(), positions.size()));
+    auto cmd = std::make_shared<SetPointCloud3D>(channel);
+    cmd->name = name;
+    cmd->positions.assign(positions.begin(), positions.end());
+    cmd->times.assign(times.begin(), times.end());
+    cmd->timeWindow = style.window;
+    cmd->pointSize = style.pointSize;
+    cmd->colour = style.colour;
+    (void)enqueue(cmd);
+  }
+}// namespace Ravl2::DebugDisplay

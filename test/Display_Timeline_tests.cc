@@ -9,6 +9,9 @@
 #include "Ravl2/Display/DebugDisplay.hh"
 #include "Ravl2/Display/Timeline.hh"
 #include "Ravl2/Display/TimelineState.hh"
+#include "Ravl2/Display/Timed3D.hh"
+#include "Ravl2/Display/Viewport3DNode.hh"
+#include "Ravl2/Display/SetMesh3D.hh"
 
 namespace Ravl2::DebugDisplay
 {
@@ -155,5 +158,70 @@ namespace Ravl2::DebugDisplay
     CHECK(channels.timeline.rows().size() == 2);
     CHECK(channels.timeline.range() == std::pair(-1.0, 3.0));
     CHECK(told.size() == 2);
+  }
+
+  TEST_CASE("A camera follows the time along its path, and points show near their times")
+  {
+    setHeadless(true);
+    setWindowClosedForTests(false);
+    ChannelRegistry earlier;
+    applyQueuedForTests(earlier);
+
+    // A camera moving along x, looking along +z (identity rotation), at 0, 1, 2 and 3 s.
+    const std::vector<double> times {0.0, 1.0, 2.0, 3.0};
+    std::vector<Isometry3<float>> poses;
+    for(double t : times)
+      poses.emplace_back(Quaternion<float>::identity(), toVector<float>(float(t), 0, 0));
+    CHECK_THROWS_AS(poseTrack("map", "walk", std::vector<double> {0.0}, poses), std::invalid_argument);
+    CHECK_THROWS_AS(poseTrack("map", "walk", std::vector<double> {0.0, 2.0, 1.0, 3.0}, poses), std::invalid_argument);
+    poseTrack("map", "walk", times, poses, {.size = 0.5f});
+
+    // Points seen at 0 to 3 s, given out of order; one without a time.
+    const std::vector<Point<float, 3>> points {toPoint<float>(3, 1, 0), toPoint<float>(0, 1, 0), toPoint<float>(1, 1, 0),
+                                               toPoint<float>(2, 1, 0), toPoint<float>(9, 9, 9)};
+    const std::vector<double> seen {3.0, 0.0, 1.0, 2.0, std::numeric_limits<double>::quiet_NaN()};
+    CHECK_THROWS_AS(timedPoints("map", "seen", points, std::vector<double> {1.0}), std::invalid_argument);
+    timedPoints("map", "seen", points, seen, {.window = 0.6});
+
+    setTime(1.2);
+    ChannelRegistry channels;
+    applyQueuedForTests(channels);
+    Viewport3DNode &view = viewport3D(channels.getOrCreateChannel("map"));
+    view.setTime(channels.timeline.time());// as the channel's window does each frame
+
+    // The path, and the outline at the pose nearest 1.2 s: the camera at x = 1, its image 0.5 ahead.
+    REQUIRE(view.items().contains("walk"));
+    CHECK(view.items().at("walk").indices.size() == 6);
+    CHECK(view.poseShown("walk") == 1u);
+    const Scene3DItem &outline = view.items().at("walk camera");
+    REQUIRE(outline.positions.size() == 6);
+    CHECK(outline.positions[0].isApprox(Eigen::Vector3f(1, 0, 0)));
+    CHECK(outline.positions[1].z() == 0.5f);
+    CHECK(outline.positions[5].y() < outline.positions[1].y());// the up mark is above the image (y is down)
+    view.setTime(2.9);
+    CHECK(view.poseShown("walk") == 3u);
+    CHECK(view.items().at("walk camera").positions[0].isApprox(Eigen::Vector3f(3, 0, 0)));
+    view.setTime(-5.0);
+    CHECK(view.poseShown("walk") == 0u);
+
+    // The points, sorted by time without the one with none; those within 0.6 s of the time are shown.
+    const Scene3DItem &cloud = view.items().at("seen");
+    CHECK(cloud.times == std::vector<double> {0.0, 1.0, 2.0, 3.0});
+    CHECK(cloud.positions[0].x() == 0.0f);
+    CHECK(cloud.positions[3].x() == 3.0f);
+    view.setTime(1.2);
+    CHECK(view.shownPoints(cloud) == std::pair<size_t, size_t>(1, 2));
+    view.setTime(1.5);
+    CHECK(view.shownPoints(cloud) == std::pair<size_t, size_t>(1, 3));
+    view.setTime(10.0);
+    CHECK(view.shownPoints(cloud).first == view.shownPoints(cloud).second);// none
+    CHECK(view.setTimeWindow("seen", std::numeric_limits<double>::infinity()));
+    CHECK(view.shownPoints(cloud) == std::pair<size_t, size_t>(0, 4));
+    CHECK_FALSE(view.setTimeWindow("walk", 1.0));// lines have no times
+    CHECK(view.bounds()->max(0) >= 3.0f);// all are fitted, shown or not
+
+    // Removing the track removes its outline.
+    CHECK(view.removeItem("walk"));
+    CHECK_FALSE(view.items().contains("walk camera"));
   }
 }// namespace Ravl2::DebugDisplay

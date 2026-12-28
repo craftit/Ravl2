@@ -329,6 +329,7 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
       if(enable3D) {
         // The channel's 3D view, made (replacing 2D content and any volume) if it hasn't one.
         Viewport3DNode *vp3d = &viewport3D(ch);
+        vp3d->setTime(channels.timeline.time());// for things that follow the time
 
         // Full-window 3D viewport child (fills content region)
         ImGui::BeginChild("##3d_view", ImVec2(0, 0), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);

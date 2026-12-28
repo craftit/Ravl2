@@ -1,6 +1,7 @@
 # Timeline: one current time shared by the display's views
 
-> **Status: phase 1 done (2026-12-27): `Timeline.hh`, `TimelineState.hh`, `Ui/Timeline.cc`.** Replaces phase 7f of `PHASE7_TIMESERIES_PLAN.md`. Asked for by EnkiVision, from a
+> **Status: phase 1 done (2026-12-27): `Timeline.hh`, `TimelineState.hh`, `Ui/Timeline.cc`. Phase 2's pose
+> tracks and points with times done (2026-12-27): `Timed3D.hh`; image sequences next.** Replaces phase 7f of `PHASE7_TIMESERIES_PLAN.md`. Asked for by EnkiVision, from a
 > throwaway web page for a 143 s walk (713 pictures, ~100,000 points, a camera path, signals per picture), where
 > linking a 3D map, the picture, a timeline and a few lines of text to one moment showed map faults in minutes.
 
@@ -79,9 +80,9 @@ no longer cover each other.
   sequence, frame *n* from file *n*, so a folder of pictures plays like a video. It shows the picture nearest the cursor.
   Pictures are read on a worker thread, with a small cache and the next few read ahead, so a long recording isn't
   held in memory and dragging doesn't stall the window.
-- **Pose tracks in 3D** (`poseTrack`): a camera pose per time (camera to world) drawn as one camera outline at
+- **Pose tracks in 3D** (`poseTrack`, done): a camera pose per time (camera to world) drawn as one camera outline at
   the cursor, with the path itself as lines.
-- **Points with times**: a point cloud given a time per point can show only those within a window around the
+- **Points with times** (`timedPoints`, done): a point cloud given a time per point can show only those within a window around the
   cursor (a slider). The points are sorted by time when sent, so those shown are one run of the buffer.
 
 ## Phase 3: picking and notes (about 1 day)

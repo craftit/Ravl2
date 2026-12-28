@@ -631,6 +631,10 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Display 3D views that follow the timeline (`Timed3D.hh`): a camera's poses against time (`poseTrack()`), drawn
+  as its path and its outline at the pose nearest the current time; and points with the time each was seen
+  (`timedPoints()`, `SetPointCloud3D::times`), only those within a window of the current time shown (a slider in
+  the Controls panel; all by default).
 - Display windows tiled into one layout, without title bars: Controls on the left, the Timeline along the bottom,
   the channels in the rest, made again when a window appears. A tick box in the Controls panel turns tiling off (windows
   then stay where they're put) and "Tile now" makes the layout again; the triangle in a window's corner gives back

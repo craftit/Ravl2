@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -25,10 +26,29 @@ namespace Ravl2::DebugDisplay
     std::vector<uint32_t> colours;          //!< Per vertex; empty for 'colour' everywhere.
     uint32_t colour = 0xffd0d0d0u;          //!< Light grey.
     float pointSize = 1.0f;                 //!< For points: each a square this many pixels across (1 to 64).
+    //! For points: a time each, in increasing order (positions and colours sorted with them), or none. With
+    //! times, only the points within timeWindow of the current time are drawn (all are still fitted).
+    std::vector<double> times;
+    double timeWindow = std::numeric_limits<double>::infinity();//!< Half the width, in the timeline's units.
 
     //! The smallest box holding every position; none when empty.
     [[nodiscard]] std::optional<Range<float, 3>> bounds() const;
   };
+
+  //! @brief Camera poses against time, drawn as a path through the cameras' centres and one camera's outline: the
+  //! one at the pose nearest the current time. Cameras look along their z, with x right and y down (OpenCV's).
+  struct PoseTrack3D {
+    std::vector<double> times;              //!< Increasing.
+    std::vector<Eigen::Matrix3f> rotations; //!< Camera to world: the columns are the camera's axes in the world.
+    std::vector<Eigen::Vector3f> centres;   //!< The cameras' centres in the world.
+    float size = 0;                         //!< The outline's depth, in world units; 0 for 1/20 of the path's size.
+    float aspect = 4.0f / 3.0f;             //!< The outline's width over its height.
+    uint32_t colour = 0xff40ffffu;          //!< The outline's colour (IM_COL32 packing): yellow.
+    uint32_t pathColour = 0xff40a0a0u;      //!< The path's: dark yellow.
+  };
+
+  //! The index of the time in 'times' (increasing) nearest 't'; none when there are none.
+  [[nodiscard]] std::optional<size_t> nearestTime(const std::vector<double> &times, double t);
 
   //! @brief Which way is drawn up in a 3D view: the grid lies across it. +Y, the default, suits graphics; -Y suits
   //! camera frames (OpenCV's: x right, y down, z ahead); +Z suits maps and robots.
@@ -108,6 +128,21 @@ namespace Ravl2::DebugDisplay
     //! to the GPU again. False if there's no item of that name, or it isn't points.
     bool setPointSize(const std::string &name, float pixels);
 
+    //! @brief Set the current time, for items with times (points, pose tracks); each frame, from the timeline.
+    void setTime(double t);
+    //! The current time; 0 until set.
+    [[nodiscard]] double time() const noexcept { return mTime; }
+    //! Set how far either side of the current time an item's points are shown (see Scene3DItem::times); infinite
+    //! for all. False if there's no item of that name, or it has no times.
+    bool setTimeWindow(const std::string &name, double halfWidth);
+    //! @brief The points of an item drawn at the current time, as [first, last) of its positions: all, without times.
+    [[nodiscard]] std::pair<size_t, size_t> shownPoints(const Scene3DItem &item) const;
+    //! @brief Add or replace a pose track: the item 'name' is its path and "<name> camera" its camera's outline.
+    //! Sizes must agree and times increase (else std::invalid_argument).
+    void setPoseTrack(const std::string &name, PoseTrack3D track);
+    //! The pose a track's outline is drawn at: none when there's no track of that name, or it's empty.
+    [[nodiscard]] std::optional<size_t> poseShown(const std::string &name) const;
+
     //! False if the item of that name is hidden.
     [[nodiscard]] bool visible(const std::string &name) const { return !mHidden.contains(name); }
 
@@ -159,6 +194,13 @@ namespace Ravl2::DebugDisplay
 
   private:
     std::map<std::string, Scene3DItem> mItems;
+    struct Track {
+      PoseTrack3D track;
+      std::optional<size_t> shown;
+    };
+    std::map<std::string, Track> mTracks;
+    double mTime = 0;
+    void drawCamera(const std::string &name, Track &track);
     std::set<std::string> mHidden;
     UpAxis mUp = UpAxis::PlusY;
     std::map<std::string, unsigned> mVersions;//!< Each item's version, so only changed items are uploaded again.

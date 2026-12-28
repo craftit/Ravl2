@@ -7,6 +7,7 @@
 #include <map>
 #include <cmath>
 #include <numbers>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 #include <spdlog/spdlog.h>
@@ -292,10 +293,117 @@ namespace Ravl2::DebugDisplay
 
   bool Viewport3DNode::removeItem(const std::string &name)
   {
+    // A pose track goes with its path, and its outline with it.
+    if(mTracks.erase(name) > 0) {
+      mItems.erase(name + " camera");
+      mVersions.erase(name + " camera");
+    }
     if(mItems.erase(name) == 0)
       return false;
     mVersions.erase(name);
     return true;
+  }
+
+  std::optional<size_t> nearestTime(const std::vector<double> &times, double t)
+  {
+    if(times.empty())
+      return std::nullopt;
+    const auto at = std::lower_bound(times.begin(), times.end(), t);
+    if(at == times.end())
+      return times.size() - 1;
+    auto i = size_t(at - times.begin());
+    if(i > 0 && t - times[i - 1] <= times[i] - t)
+      --i;
+    return i;
+  }
+
+  void Viewport3DNode::setTime(double t)
+  {
+    if(!std::isfinite(t))
+      return;
+    mTime = t;
+    for(auto &[name, track] : mTracks)
+      if(nearestTime(track.track.times, t) != track.shown)
+        drawCamera(name, track);
+  }
+
+  bool Viewport3DNode::setTimeWindow(const std::string &name, double halfWidth)
+  {
+    const auto at = mItems.find(name);
+    if(at == mItems.end() || at->second.times.empty() || std::isnan(halfWidth))
+      return false;
+    at->second.timeWindow = std::max(0.0, halfWidth);
+    return true;
+  }
+
+  std::pair<size_t, size_t> Viewport3DNode::shownPoints(const Scene3DItem &item) const
+  {
+    const size_t n = item.positions.size();
+    if(item.times.size() != n || std::isinf(item.timeWindow))
+      return {0, n};
+    const auto first = std::lower_bound(item.times.begin(), item.times.end(), mTime - item.timeWindow);
+    const auto last = std::upper_bound(first, item.times.end(), mTime + item.timeWindow);
+    return {size_t(first - item.times.begin()), size_t(last - item.times.begin())};
+  }
+
+  void Viewport3DNode::setPoseTrack(const std::string &name, PoseTrack3D track)
+  {
+    const size_t n = track.times.size();
+    if(track.rotations.size() != n || track.centres.size() != n)
+      throw std::invalid_argument("setPoseTrack: times, rotations and centres must be the same size");
+    if(!std::is_sorted(track.times.begin(), track.times.end()))
+      throw std::invalid_argument("setPoseTrack: times must increase");
+    if(!(track.size > 0)) {
+      // 1/20 of the path's size, or 0.1 for a track that stays put.
+      Eigen::Vector3f lo = Eigen::Vector3f::Constant(std::numeric_limits<float>::infinity());
+      Eigen::Vector3f hi = -lo;
+      for(const auto &c : track.centres) {
+        lo = lo.cwiseMin(c);
+        hi = hi.cwiseMax(c);
+      }
+      const float across = n == 0 ? 0.0f : (hi - lo).norm();
+      track.size = across > 0 ? across / 20.0f : 0.1f;
+    }
+    // The path through the centres.
+    Scene3DItem path;
+    path.kind = Scene3DItem::Kind::Lines;
+    path.positions = track.centres;
+    path.colour = track.pathColour;
+    for(size_t i = 1; i < n; ++i)
+      path.indices.insert(path.indices.end(), {uint32_t(i - 1), uint32_t(i)});
+    setItem(name, std::move(path));
+    auto &entry = mTracks[name];
+    entry.track = std::move(track);
+    drawCamera(name, entry);
+  }
+
+  std::optional<size_t> Viewport3DNode::poseShown(const std::string &name) const
+  {
+    const auto at = mTracks.find(name);
+    return at == mTracks.end() ? std::nullopt : at->second.shown;
+  }
+
+  void Viewport3DNode::drawCamera(const std::string &name, Track &track)
+  {
+    const PoseTrack3D &t = track.track;
+    track.shown = nearestTime(t.times, mTime);
+    Scene3DItem outline;
+    outline.kind = Scene3DItem::Kind::Lines;
+    outline.colour = t.colour;
+    if(track.shown) {
+      const size_t i = *track.shown;
+      const Eigen::Matrix3f &r = t.rotations[i];
+      const Eigen::Vector3f &c = t.centres[i];
+      const float halfH = 0.5f * t.size / std::max(t.aspect, 0.01f);
+      const Eigen::Vector3f fwd = t.size * r.col(2), right = 0.5f * t.size * r.col(0), down = halfH * r.col(1);
+      // The centre, the image's corners, and a triangle over its top edge to say which way is up.
+      outline.positions = {c, c + fwd - right - down, c + fwd + right - down, c + fwd + right + down, c + fwd - right + down,
+                           c + fwd - 1.6f * down};
+      outline.indices = {0, 1, 0, 2, 0, 3, 0, 4, 1, 2, 2, 3, 3, 4, 4, 1, 1, 5, 5, 2};
+    }
+    // Not through setItem() when the view has nothing else: the outline alone mustn't fit the camera to itself.
+    mItems.insert_or_assign(name + " camera", std::move(outline));
+    mVersions[name + " camera"] = ++mLastVersion;
   }
 
   const char *toString(UpAxis up) noexcept
@@ -561,13 +669,17 @@ namespace Ravl2::DebugDisplay
         return;
       // Points bigger than a pixel: squares, sized in the vertex shader.
       const float pointSize = source != nullptr && item.kind == Scene3DItem::Kind::Points ? source->pointSize : 1.0f;
+      // Points with times: those near the current time, one run of the buffer.
+      const auto [first, last] = source != nullptr && item.kind == Scene3DItem::Kind::Points ? shownPoints(*source) : std::pair<size_t, size_t>(0, 0);
+      if(source != nullptr && item.kind == Scene3DItem::Kind::Points && first >= last)
+        return;
       if(pointSize > 1.0f) {
         item.makeSquares(*source);
         if(bgfx::isValid(item.squares) && bgfx::isValid(item.squareIndices)) {
           const float params[4] = {0.0f, pointSize, 1.0f / float(width), 1.0f / float(height)};
           bgfx::setUniform(shared().params, params);
           bgfx::setVertexBuffer(0, item.squares);
-          bgfx::setIndexBuffer(item.squareIndices);
+          bgfx::setIndexBuffer(item.squareIndices, uint32_t(6 * first), uint32_t(6 * (last - first)));
           bgfx::setState(common);
           if(world)
             bgfx::setTransform(model.data());
@@ -587,7 +699,10 @@ namespace Ravl2::DebugDisplay
       }
       const float params[4] = {lit, 0, 0, 0};
       bgfx::setUniform(shared().params, params);
-      bgfx::setVertexBuffer(0, item.vertices);
+      if(item.kind == Scene3DItem::Kind::Points)
+        bgfx::setVertexBuffer(0, item.vertices, uint32_t(first), uint32_t(last - first));
+      else
+        bgfx::setVertexBuffer(0, item.vertices);
       if(bgfx::isValid(item.indices))
         bgfx::setIndexBuffer(item.indices);
       bgfx::setState(state);
