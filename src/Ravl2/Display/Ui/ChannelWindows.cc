@@ -442,10 +442,23 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
         // (The wrap position is in the window's coordinates.)
         const float wrapAt = std::max(childPos.x + 50.0f, childPos.x + childSize.x - 8.0f) - ImGui::GetWindowPos().x;
         ImGui::PushTextWrapPos(wrapAt);
+        // Each on a dark backing, drawn under it (draw list channel 0), so it reads over the scene.
+        ImDrawList *textList = ImGui::GetWindowDrawList();
+        textList->ChannelsSplit(2);
+        textList->ChannelsSetCurrent(1);
+        std::vector<std::pair<ImVec2, ImVec2>> backings;
+        const auto backed = [&]() { backings.emplace_back(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()); };
         ImGui::TextDisabled("drag: orbit   right, middle or shift drag: pan   scroll: zoom");
+        backed();
         ImGui::SetCursorScreenPos(ImVec2(childPos.x + 8.0f, ImGui::GetCursorScreenPos().y));
-        for(const auto &note : vp3d->notes())
+        for(const auto &note : vp3d->notes()) {
           ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.8f, 1.0f), "%s", note.c_str());
+          backed();
+        }
+        textList->ChannelsSetCurrent(0);
+        for(const auto &[lo, hi] : backings)
+          textList->AddRectFilled(ImVec2(lo.x - 3.0f, lo.y - 1.0f), ImVec2(hi.x + 3.0f, hi.y + 1.0f), IM_COL32(20, 22, 26, 190), 3.0f);
+        textList->ChannelsMerge();
         ImGui::PopTextWrapPos();
 
         // The view takes the mouse with an invisible button under the toolbar: a drag that starts on it belongs to it,

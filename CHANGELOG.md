@@ -655,7 +655,8 @@ may have relied on or worked around: check code that uses them.
 - Display 3D views can fit only what's drawn at the timeline's time: a "Fit shown" button (shown when an item has
   a time window) and `FitView3D::shownOnly`, so a mesh or points with times don't start as a speck in the whole.
   While something follows the time, only that and each pose track's camera at the time are fitted, not paths.
-  The view's hints and notes ("N of M faces, ...") wrap to its width instead of being cut off.
+  The view's hints and notes ("N of M faces, ...") wrap to its width instead of being cut off, on a dark backing so
+  they read over the scene.
 - Display textured meshes: a `TexTriMesh<float>` sent to a 3D view (`ioSave("display://map:Name=room", mesh)` or
   `SetMesh3D`) is drawn unlit with its images, with mip levels so a large texture seen from afar doesn't shimmer
   (an 8192 x 6624 image takes about 290 MB and 0.3 s to prepare, on the calling thread). Textures bigger than the
