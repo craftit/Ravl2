@@ -255,6 +255,22 @@ namespace Ravl2::DebugDisplay
     //! The pose of track 'track' nearest the current time, as its index; none when there's no such track or pose.
     [[nodiscard]] std::optional<size_t> poseAt(const std::string &track) const;
 
+    //! A place picked on a pose track's path (pickPath()).
+    struct PathPick {
+      std::string track;    //!< The track's name.
+      double time = 0;      //!< The time there: between two poses, in proportion along the path between them.
+      float pixels = 0;     //!< How far from the path the point picked was, in pixels.
+    };
+
+    //! @brief Where pixel (x, y) of the view (from its top left, as rect gives its size) is on a shown pose track's
+    //! path, as the orbit camera draws it: the nearest point on screen, within 'radius' pixels; none if there's
+    //! none that near. Parts of the path behind the camera aren't picked.
+    [[nodiscard]] std::optional<PathPick> pickPath(float x, float y, float radius = 8.0f) const;
+
+    //! A world point's pixel in the view (from its top left), as the orbit camera draws it; none if it's behind
+    //! the camera or the view has no size.
+    [[nodiscard]] std::optional<Eigen::Vector2f> toPixel(const Eigen::Vector3f &world) const;
+
     //! A pose track, by name; null when there's none.
     [[nodiscard]] const PoseTrack3D *poseTrack(const std::string &track) const;
 

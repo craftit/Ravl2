@@ -469,6 +469,21 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
           }
           changed = true;
         }
+        // A camera's path picked: hovering says the time there, a click (not a drag) goes to it.
+        if(ImGui::IsItemHovered() || ImGui::IsItemDeactivated()) {
+          const ImVec2 mouse = ImGui::GetMousePos();
+          if(const auto pick = vp3d->pickPath(mouse.x - childPos.x, mouse.y - childPos.y)) {
+            const bool clicked = ImGui::IsItemDeactivated() && ImGui::IsMouseReleased(ImGuiMouseButton_Left)
+                                 && io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < 16.0f;
+            if(clicked) {
+              channels.timeline.setTime(pick->time);
+              vp3d->setTime(pick->time);
+              invalidated.store(true, std::memory_order_release);
+            } else if(!ImGui::IsItemActive()) {
+              ImGui::SetTooltip("%s: %.3f (click to go there)", pick->track.c_str(), pick->time);
+            }
+          }
+        }
         // Dolly: scroll (a wheel, or two fingers on a trackpad), a tenth of the way to the target a step; up moves in.
         if(ImGui::IsItemHovered() && io.MouseWheel != 0.0f) {
           vp3d->camera.dolly(io.MouseWheel * 0.1f * vp3d->camera.distance);

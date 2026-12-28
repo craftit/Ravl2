@@ -646,6 +646,8 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Display 3D views: clicking a camera's path (`poseTrack()`) sets the timeline's time to the time there, in
+  proportion between poses; hovering says the time. A drag that starts on the path still orbits.
 - Display camera views (`CameraView3D.hh`): `cameraView(channel, sceneChannel, track, intrinsics)` shows another
   channel's 3D view as a pose track's camera saw it at the timeline's time, with the camera's own intrinsics
   (OpenCV pixels), in a channel of its own to sit beside the picture. It draws the scene's items without copying

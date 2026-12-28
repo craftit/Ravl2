@@ -99,8 +99,8 @@ no longer cover each other.
 
 ## Phase 3: picking and notes (about 1 day)
 
-- **Clicking in 3D**: the nearest path vertex or point within a few pixels gives its item and index, shown in
-  the readout; a pose track's or timed point's sets the time.
+- **Clicking in 3D** (paths done 2026-12-28): a click within 8 pixels of a pose track's path sets the time there
+  (in proportion between poses, in 3D); hovering says it. Timed points and faces not yet.
 - **Hidden data said on screen** (done): missing values and gaps between spans drawn and read as such; the 3D
   view says what's hidden ("2 items hidden", points outside a time
   window), so a hidden ceiling doesn't look like missing points.

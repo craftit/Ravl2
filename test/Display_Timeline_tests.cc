@@ -394,6 +394,40 @@ namespace Ravl2::DebugDisplay
     CHECK(scene.poseTrack("walk")->centres[1].x() == 1.0f);
   }
 
+  TEST_CASE("Clicking a camera's path picks the time there")
+  {
+    // A path from (0, 0, 0) to (2, 0, 4) and on, at 10, 11 and 13 s, seen with each way up.
+    PoseTrack3D track;
+    track.times = {10.0, 11.0, 13.0};
+    track.rotations.assign(3, Eigen::Matrix3f::Identity());
+    track.centres = {Eigen::Vector3f(0, 0, 0), Eigen::Vector3f(2, 0, 4), Eigen::Vector3f(4, 1, 4)};
+    for(UpAxis up : {UpAxis::PlusY, UpAxis::PlusZ}) {
+      Viewport3DNode view;
+      view.setUp(up);
+      view.setPoseTrack("walk", track);
+      view.setViewportRect(0, 0, 400, 300);
+      view.fitCamera();
+      // A pose: its own time.
+      const auto pose = view.toPixel(track.centres[1]);
+      REQUIRE(pose);
+      auto pick = view.pickPath(pose->x(), pose->y());
+      REQUIRE(pick);
+      CHECK(pick->track == "walk");
+      CHECK(std::abs(pick->time - 11.0) < 1e-6);
+      CHECK(pick->pixels < 0.01f);
+      // 30 % of the way from the first pose to the second in 3D (not on screen): 10.3 s.
+      const auto between = view.toPixel(track.centres[0] + 0.3f * (track.centres[1] - track.centres[0]));
+      REQUIRE(between);
+      pick = view.pickPath(between->x(), between->y());
+      REQUIRE(pick);
+      CHECK(std::abs(pick->time - 10.3) < 1e-3);
+      // Away from the path, or with it hidden: nothing.
+      CHECK_FALSE(view.pickPath(between->x() + 40.0f, between->y() + 40.0f));
+      view.setVisible("walk", false);
+      CHECK_FALSE(view.pickPath(between->x(), between->y()));
+    }
+  }
+
   TEST_CASE("An image sequence shows the frame nearest the time, reading ahead")
   {
     setHeadless(true);

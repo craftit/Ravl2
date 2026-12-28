@@ -1023,6 +1023,65 @@ namespace Ravl2::DebugDisplay
 #endif
   }
 
+  std::optional<Eigen::Vector2f> Viewport3DNode::toPixel(const Eigen::Vector3f &world) const
+  {
+    if(rect.w <= 0 || rect.h <= 0)
+      return std::nullopt;
+    OrbitCamera cam = camera;
+    cam.aspect = float(rect.w) / float(rect.h);
+    const Eigen::Vector4f clip = cam.buildProjMatrix() * cam.buildViewMatrix() * (upRotation(mUp) * world).homogeneous();
+    if(!(clip.w() > 0.0f))
+      return std::nullopt;
+    return Eigen::Vector2f((clip.x() / clip.w() + 1.0f) * 0.5f * float(rect.w), (1.0f - clip.y() / clip.w()) * 0.5f * float(rect.h));
+  }
+
+  std::optional<Viewport3DNode::PathPick> Viewport3DNode::pickPath(float x, float y, float radius) const
+  {
+    if(rect.w <= 0 || rect.h <= 0)
+      return std::nullopt;
+    OrbitCamera cam = camera;
+    cam.aspect = float(rect.w) / float(rect.h);
+    const Eigen::Matrix4f m = cam.buildProjMatrix() * cam.buildViewMatrix();
+    const Eigen::Matrix3f u = upRotation(mUp);
+    const Eigen::Vector2f at(x, y);
+    std::optional<PathPick> best;
+    for(const auto &[name, entry] : mTracks) {
+      if(mHidden.contains(name))
+        continue;
+      const PoseTrack3D &t = entry.track;
+      // Each pose's pixel and clip w (none behind the camera).
+      std::vector<Eigen::Vector3f> px(t.centres.size());
+      for(size_t i = 0; i < t.centres.size(); ++i) {
+        const Eigen::Vector4f clip = m * (u * t.centres[i]).homogeneous();
+        px[i] = Eigen::Vector3f((clip.x() / clip.w() + 1.0f) * 0.5f * float(rect.w), (1.0f - clip.y() / clip.w()) * 0.5f * float(rect.h), clip.w());
+      }
+      const auto consider = [&](float pixels, double time) {
+        if(pixels <= radius && (!best || pixels < best->pixels))
+          best = PathPick {name, time, pixels};
+      };
+      for(size_t i = 0; i < px.size(); ++i) {
+        if(!(px[i].z() > 0.0f))
+          continue;
+        consider((px[i].head<2>() - at).norm(), t.times[i]);
+        if(i + 1 == px.size() || !(px[i + 1].z() > 0.0f))
+          continue;
+        // The nearest point on the segment on screen, then its place along the segment in 3D (perspective
+        // undone with the clip w at each end), for the time between the two poses.
+        const Eigen::Vector2f a = px[i].head<2>();
+        const Eigen::Vector2f d = px[i + 1].head<2>() - a;
+        const float len2 = d.squaredNorm();
+        if(len2 <= 0.0f)
+          continue;
+        const float s = std::clamp((at - a).dot(d) / len2, 0.0f, 1.0f);
+        const float w0 = px[i].z();
+        const float w1 = px[i + 1].z();
+        const float along = (s / w1) / ((1.0f - s) / w0 + s / w1);
+        consider((a + s * d - at).norm(), t.times[i] + double(along) * (t.times[i + 1] - t.times[i]));
+      }
+    }
+    return best;
+  }
+
   const PoseTrack3D *Viewport3DNode::poseTrack(const std::string &track) const
   {
     const auto at = mTracks.find(track);

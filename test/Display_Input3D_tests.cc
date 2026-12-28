@@ -114,6 +114,35 @@ namespace Ravl2::DebugDisplay
       frame();
       CHECK(view.camera.distance < distance);
 
+      // A click on a camera's path goes to the time there; a drag that starts on it orbits as before.
+      PoseTrack3D track;
+      track.times = {20.0, 30.0};
+      track.rotations.assign(2, Eigen::Matrix3f::Identity());
+      // Through the point the camera looks at (the view's up is +Y, so its coordinates are the world's).
+      const Eigen::Vector3f target = view.camera.target;
+      track.centres = {target - Eigen::Vector3f(0.3f, 0, 0), target + Eigen::Vector3f(0.3f, 0, 0)};
+      view.setPoseTrack("walk", track);
+      frame();
+      const auto onPath = view.toPixel(target);// half way in 3D
+      REQUIRE(onPath);
+      const ImVec2 at(float(view.rect.x) + onPath->x(), float(view.rect.y) + onPath->y());
+      auto click = [&](ImVec2 move) {
+        io.AddMousePosEvent(at.x, at.y);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frame();
+        io.AddMousePosEvent(at.x + move.x, at.y + move.y);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        frame();
+      };
+      click(ImVec2(0, 0));
+      CHECK(std::abs(channels.timeline.time() - 25.0) < 0.01);
+      CHECK(view.time() == channels.timeline.time());
+      channels.timeline.setTime(0.0);
+      click(ImVec2(40, 0));
+      CHECK(channels.timeline.time() == 0.0);// dragged: not a click
+
       // An image is fitted to its window, and fitted again when the window changes size; not once the user has
       // zoomed or panned.
       SetBaseImage2D<float> image("picture");
