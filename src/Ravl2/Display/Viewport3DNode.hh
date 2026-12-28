@@ -194,6 +194,17 @@ namespace Ravl2::DebugDisplay
     //! (1 - keep) / 2 quantile to the (1 + keep) / 2. With keep 1, bounds(). None when there are no positions.
     [[nodiscard]] std::optional<Range<float, 3>> bounds(float keep) const;
 
+    //! @brief As bounds(float), of only what's drawn at the current time: of items with times, the points or faces
+    //! within their window (see Scene3DItem::times); of others, all. None when nothing is drawn.
+    [[nodiscard]] std::optional<Range<float, 3>> shownBounds(float keep) const;
+
+    //! True if an item shown has times and a finite window, so shownBounds() can differ from bounds().
+    [[nodiscard]] bool hasTimeWindow() const;
+
+    //! Point the camera at what's drawn at the current time (shownBounds(fitKeep)), as fitCamera() does; does
+    //! nothing when nothing is drawn.
+    void fitShown();
+
     //! @brief How much of the items fitCamera() fits: the middle fitKeep of the positions on each axis (see
     //! bounds(float)), so a few stray points far away don't shrink the rest to a dot. 1, the default, fits all.
     //! Set by FitView3D (URL :Fit=0.98). Strays are still drawn.

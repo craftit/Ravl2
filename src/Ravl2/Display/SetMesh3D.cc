@@ -301,7 +301,10 @@ namespace Ravl2::DebugDisplay
       vp.fitKeep = std::isfinite(*keep) ? std::clamp(*keep, 0.0f, 1.0f) : 1.0f;
     if(box)
       vp.fitCamera(*box);
-    else
+    else if(shownOnly) {
+      vp.setTime(channels.timeline.time());
+      vp.fitShown();
+    } else
       vp.fitCamera();
   }
 }// namespace Ravl2::DebugDisplay

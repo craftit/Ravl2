@@ -646,11 +646,16 @@ namespace Ravl2::DebugDisplay
     return all;
   }
 
+  namespace
+  {
+    //! The box from the (1 - keep) / 2 quantile to the (1 + keep) / 2 of positions, axis by axis.
+    std::optional<Range<float, 3>> quantileBox(std::array<std::vector<float>, 3> &along, float keep);
+  }// namespace
+
   std::optional<Range<float, 3>> Viewport3DNode::bounds(float keep) const
   {
     if(!(keep < 1.0f))
       return bounds();
-    keep = std::max(keep, 0.0f);
     std::array<std::vector<float>, 3> along;
     for(const auto &[name, item] : mItems)
       if(!mHidden.contains(name))
@@ -658,6 +663,61 @@ namespace Ravl2::DebugDisplay
         if(p.allFinite())
           for(unsigned i = 0; i < 3; ++i)
             along[i].push_back(p[i]);
+    return quantileBox(along, keep);
+  }
+
+  bool Viewport3DNode::hasTimeWindow() const
+  {
+    return std::ranges::any_of(mItems, [&](const auto &entry) {
+      return !mHidden.contains(entry.first) && !entry.second.times.empty() && !std::isinf(entry.second.timeWindow);
+    });
+  }
+
+  std::optional<Range<float, 3>> Viewport3DNode::shownBounds(float keep) const
+  {
+    std::array<std::vector<float>, 3> along;
+    const auto add = [&](const Eigen::Vector3f &p) {
+      if(p.allFinite())
+        for(unsigned i = 0; i < 3; ++i)
+          along[i].push_back(p[i]);
+    };
+    for(const auto &[name, item] : mItems) {
+      if(mHidden.contains(name))
+        continue;
+      if(item.times.empty() || item.kind == Scene3DItem::Kind::Lines) {
+        for(const auto &p : item.positions)
+          add(p);
+      } else if(item.kind == Scene3DItem::Kind::Points) {
+        const auto [first, last] = shownPoints(item);
+        for(size_t i = first; i < last; ++i)
+          add(item.positions[i]);
+      } else if(item.textured()) {
+        for(size_t t = 0; t + 1 < item.textureFaces.size(); ++t) {
+          const auto [first, last] = shownIn(item, item.textureFaces[t], item.textureFaces[t + 1]);
+          for(size_t i = 3 * first; i < 3 * last; ++i)
+            add(item.positions[i]);
+        }
+      } else {
+        const auto [first, last] = shownPoints(item);
+        for(size_t i = 3 * first; i < 3 * last; ++i)
+          if(item.indices[i] < item.positions.size())
+            add(item.positions[item.indices[i]]);
+      }
+    }
+    return quantileBox(along, keep);
+  }
+
+  void Viewport3DNode::fitShown()
+  {
+    if(const auto box = shownBounds(fitKeep))
+      fitCamera(*box);
+  }
+
+  namespace
+  {
+    std::optional<Range<float, 3>> quantileBox(std::array<std::vector<float>, 3> &along, float keep)
+    {
+    keep = std::isnan(keep) ? 1.0f : std::clamp(keep, 0.0f, 1.0f);
     const size_t n = along[0].size();
     if(n == 0)
       return std::nullopt;
@@ -675,7 +735,8 @@ namespace Ravl2::DebugDisplay
       high[i] = v[hi];
     }
     return Range<float, 3>(Point<float, 3>(low), Point<float, 3>(high));
-  }
+    }
+  }// namespace
 
   void Viewport3DNode::fitCamera()
   {

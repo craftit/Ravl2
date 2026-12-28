@@ -296,6 +296,20 @@ namespace Ravl2::DebugDisplay
     CHECK(std::find(notes.begin(), notes.end(), "plain: 2 of 4 faces, those within 1.1 of the time") != notes.end());
     CHECK(std::find(notes.begin(), notes.end(), "plain: 1 left out (faces without a time)") != notes.end());
     CHECK(std::find(notes.begin(), notes.end(), "room: 1 left out (faces with vertices or textures that aren't there)") != notes.end());
+    // Fitting what's shown: faces 4 (vertices 4 to 6) and 2 (2 to 4) of each, so x 2 to 6 of 0 to 6.
+    CHECK(view.hasTimeWindow());
+    REQUIRE(view.shownBounds(1.0f));
+    CHECK(view.shownBounds(1.0f)->min(0) == 2.0f);
+    CHECK(view.shownBounds(1.0f)->max(0) == 6.0f);
+    CHECK(view.bounds()->min(0) == 0.0f);
+    FitView3D fit("map");
+    fit.shownOnly = true;
+    fit.apply(channels);
+    CHECK(view.camera.target.x() == 4.0f);
+    view.setTime(100.0);
+    CHECK_FALSE(view.shownBounds(1.0f));// nothing drawn
+    view.setTime(1.5);
+
     CHECK(view.setTimeWindow("room", std::numeric_limits<double>::infinity()));
     CHECK(view.shownCount(room) == std::pair<size_t, size_t>(4, 4));
   }

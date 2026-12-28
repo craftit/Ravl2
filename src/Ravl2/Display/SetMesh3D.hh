@@ -68,6 +68,7 @@ namespace Ravl2::DebugDisplay
     std::string channel;
     std::optional<float> keep;           //!< 0 to 1; 1 fits everything.
     std::optional<Range<float, 3>> box;  //!< Fit this box instead of the items.
+    bool shownOnly = false;              //!< Fit only what's drawn at the timeline's time (Viewport3DNode::fitShown()).
     explicit FitView3D(std::string ch) : channel(std::move(ch)) {}
     void apply(ChannelRegistry &channels) override;
   };

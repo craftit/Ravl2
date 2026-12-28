@@ -382,11 +382,24 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
           vp3d->fitCamera();
           invalidated.store(true, std::memory_order_release);
         }
+        if(vp3d->hasTimeWindow()) {
+          // Only what's drawn near the time (a timed mesh or points can be a speck in the whole).
+          ImGui::SameLine();
+          if(ImGui::Button("Fit shown")) {
+            vp3d->fitShown();
+            invalidated.store(true, std::memory_order_release);
+          }
+        }
+        // The hints, and what isn't drawn (so nothing is hidden without saying), wrapped to the view's width.
         ImGui::SameLine();
+        // (The wrap position is in the window's coordinates.)
+        const float wrapAt = std::max(childPos.x + 50.0f, childPos.x + childSize.x - 8.0f) - ImGui::GetWindowPos().x;
+        ImGui::PushTextWrapPos(wrapAt);
         ImGui::TextDisabled("drag: orbit   right, middle or shift drag: pan   scroll: zoom");
-        // What isn't drawn, so nothing is hidden without saying.
+        ImGui::SetCursorScreenPos(ImVec2(childPos.x + 8.0f, ImGui::GetCursorScreenPos().y));
         for(const auto &note : vp3d->notes())
           ImGui::TextColored(ImVec4(0.75f, 0.75f, 0.8f, 1.0f), "%s", note.c_str());
+        ImGui::PopTextWrapPos();
 
         // The view takes the mouse with an invisible button under the toolbar: a drag that starts on it belongs to it,
         // and keeps going outside the view. (A click on a window's background makes the window's move the active
