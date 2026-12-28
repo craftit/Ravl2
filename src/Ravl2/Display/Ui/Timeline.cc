@@ -102,7 +102,7 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
 
   void build(TimelineState &timeline, View &view, float fbw, float fbh, std::atomic_bool &invalidated)
   {
-    if(timeline.rows().empty())
+    if(timeline.empty())
       return;
     ImGuiIO &io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(0.0f, fbh * 0.66f), ImGuiCond_FirstUseEver);

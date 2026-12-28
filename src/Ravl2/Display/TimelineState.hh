@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -54,10 +55,20 @@ namespace Ravl2::DebugDisplay
     //! The rows, in the order they were first given.
     [[nodiscard]] const std::vector<TimelineRow> &rows() const { return mRows; }
 
+    //! @brief Set the times of a sequence's frames (an image sequence), under its name: not drawn as a row, but
+    //! counted in the range and stepped to, and its frame at the time in the readout. Empty times remove it.
+    void setFrames(const std::string &name, std::vector<double> times);
+
+    //! The sequences' frame times, by name; each sorted.
+    [[nodiscard]] const std::map<std::string, std::vector<double>> &frames() const { return mFrames; }
+
+    //! Nothing to show: no rows and no frames.
+    [[nodiscard]] bool empty() const { return mRows.empty() && mFrames.empty(); }
+
     //! Set the range shown and stepped through; otherwise it's that of the rows.
     void setRange(double start, double end);
 
-    //! The range: as set, or from the first to the last time in the rows; [0, 1] with nothing.
+    //! The range: as set, or from the first to the last time in the rows and frames; [0, 1] with nothing.
     [[nodiscard]] std::pair<double, double> range() const;
 
     //! The current time.
@@ -70,7 +81,7 @@ namespace Ravl2::DebugDisplay
     //! sample (one picture). With none, a hundredth of the range. Stays within the range; false if it didn't move.
     bool step(int direction);
 
-    //! The times steps go to: every value's and event's time, sorted, each once.
+    //! The times steps go to: every value's, event's and frame's time, sorted, each once.
     [[nodiscard]] const std::vector<double> &stepTimes() const;
 
     //! Playing: the time moves on at 'speed' seconds a second.
@@ -89,6 +100,7 @@ namespace Ravl2::DebugDisplay
 
   private:
     std::vector<TimelineRow> mRows;
+    std::map<std::string, std::vector<double>> mFrames;
     std::optional<std::pair<double, double>> mRange;
     double mTime = 0.0;
     bool mPlaying = false;

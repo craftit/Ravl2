@@ -1,14 +1,15 @@
 # Timeline: one current time shared by the display's views
 
 > **Status: phase 1 done (2026-12-27): `Timeline.hh`, `TimelineState.hh`, `Ui/Timeline.cc`. Phase 2's pose
-> tracks and points with times done (2026-12-27): `Timed3D.hh`; image sequences next.** Replaces phase 7f of `PHASE7_TIMESERIES_PLAN.md`. Asked for by EnkiVision, from a
+> tracks and points with times done (2026-12-27): `Timed3D.hh`. Image sequences and numbered files done
+> (2026-12-28): `ImageSequence.hh`, `IO/NumberedFiles.hh`.** Replaces phase 7f of `PHASE7_TIMESERIES_PLAN.md`. Asked for by EnkiVision, from a
 > throwaway web page for a 143 s walk (713 pictures, ~100,000 points, a camera path, signals per picture), where
 > linking a 3D map, the picture, a timeline and a few lines of text to one moment showed map faults in minutes.
 
 ## Using it
 
 Three ideas: **one current time**, **timeline rows** (signals against time), and **things that follow the
-time** (a picture, a camera). Each is one call, in `Ravl2/Display/Timeline.hh`:
+time** (a picture, a camera). Each is one call, in `Timeline.hh`, `ImageSequence.hh` and `Timed3D.hh`:
 
 ```cpp
 namespace dd = Ravl2::DebugDisplay;
@@ -23,7 +24,9 @@ dd::timelineEvents("loop closed", loopTimes);
 // Things that follow the time.
 auto video = openInputStream<Array<PixelRGB8, 2>>("walk.mp4");  // any RavlIO image stream: video, numbered files...
 dd::imageSequence("picture", times, video);              // shows the frame at the time
+dd::imageSequence("picture", openInputStream<Array<PixelRGB8, 2>>("pic/{}.jpg"));  // numbered files, frame n at n
 dd::poseTrack("map", "camera", times, cameraToWorld);   // the path, and the camera's outline at the time
+dd::timedPoints("map", "seen", points, pointTimes, {.window = 3.0});  // points seen near the time
 ioSave("display://map:Name=points:PointSize=2", points); // anything else, as before
 
 // The time: set it, read it, or be told when the user moves it.
@@ -71,12 +74,12 @@ no longer cover each other.
 
 ## Phase 2: things that follow the time (about 2 days)
 
-- **Image sequences** (`imageSequence`): a channel given times and a RavlIO input stream
+- **Image sequences** (`imageSequence`, done; times from `TimedImage` streams and live streams not yet): a channel given times and a RavlIO input stream
   (`openInputStream<ImageT>(url)`), so anything Ravl2 reads in sequence works: video files, numbered image
   files, and the formats added later. Frame *n* is read at stream position *n* (video seeks with
   `seekToIndex()`). Times can be left out for a `TimedImage` stream (each frame's own time) or a plain index.
   Streams that can't seek (live cameras) show the latest frame instead of following the cursor.
-- **Numbered image files as a stream** (an IO format, useful beyond the display): `pic/{}.jpg` read as a
+- **Numbered image files as a stream** (done; an IO format, useful beyond the display): `pic/{}.jpg` read as a
   sequence, frame *n* from file *n*, so a folder of pictures plays like a video. It shows the picture nearest the cursor.
   Pictures are read on a worker thread, with a small cache and the next few read ahead, so a long recording isn't
   held in memory and dragging doesn't stall the window.

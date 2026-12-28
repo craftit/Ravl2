@@ -56,7 +56,7 @@ The library is organized into modules under `src/Ravl2/`:
   `MarchingCubes.hh`; the `doVolume` tool), rays through voxels (`VoxelRayIter.hh`), meshes into voxels
   (`VoxeliseMesh.hh`), triangulating points from views (`Triangulate.hh`), drawing meshes into a view (depth, face, barycentrics; `Rasterise.hh`)
 - **Display**: Debug visualization system with multiple backends (SDL2+bgfx+ImGui); a timeline with one current time
-  and rows of signals (`Timeline.hh`, `TIMELINE_PLAN.md`), camera tracks and points that follow it (`Timed3D.hh`); volumes shown a slice at a
+  and rows of signals (`Timeline.hh`, `TIMELINE_PLAN.md`), camera tracks, points and pictures that follow it (`Timed3D.hh`, `ImageSequence.hh`); volumes shown a slice at a
   time (`SetVolume3D.hh`), meshes, points and lines in 3D views (`SetMesh3D.hh`, `SetPointCloud3D.hh`, `SetLines3D.hh`,
   `Viewport3DNode.hh`; shaders compiled in)
   - `Backends/`: Rendering backend implementations
@@ -69,7 +69,8 @@ The library is organized into modules under `src/Ravl2/`:
   along a normal; `EdgeDetector.hh`), Hough lines (PPHT; `PPHT.hh`), calibration charts from regions
   (`ChartDetector.hh`), morphology (`Morphology.hh`), distance transforms (`DistanceTransform.hh`), remapping and
   undistorting images (`Remap.hh`); measurements against OpenCV in `src/Ravl2/Image/ReadMe.md`
-- **IO**: File handling and input/output operations
+- **IO**: File handling and input/output operations; numbered files (`pic/{}.jpg`) read as one stream
+  (`NumberedFiles.hh`)
 - **Math**: Linear algebra, statistics, optimization algorithms
 - **LeastSquares**: Non-linear least squares: `solveLM` (fixed size, real time), `SparseLM` (bundle adjustment),
   manifolds, robust kernels, residuals with Jacobians (or by differences, `NumericJacobian.hh`), bounds, RANSAC, robust fits, fundamental and essential matrices, camera intrinsics

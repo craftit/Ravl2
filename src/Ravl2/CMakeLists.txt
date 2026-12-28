@@ -103,6 +103,7 @@ add_library(Ravl2Core
     IO/OutputFormat.cc IO/OutputFormat.hh
     IO/TypeConverter.cc IO/TypeConverter.hh
     IO/Load.cc IO/Load.hh
+    IO/NumberedFiles.cc IO/NumberedFiles.hh
     IO/Save.cc IO/Save.hh
     IO/Url.cc IO/Url.hh
     IO/InputFormat.cc IO/InputFormat.hh

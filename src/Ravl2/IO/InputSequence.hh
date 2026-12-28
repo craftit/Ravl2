@@ -146,6 +146,24 @@ namespace Ravl2
       return value.value();
     }
 
+    //! @brief Read the object at stream position 'pos', and move 'pos' to the next. What a position means is the
+    //! stream's (a frame number for video and numbered files); live streams give their next object whatever it is.
+    //! None at the end, or if the stream isn't valid.
+    std::optional<ObjectT> read(std::streampos &pos) const
+    {
+      if(!mStream)
+        return std::nullopt;
+      return mStream->next(pos);
+    }
+
+    //! The number of objects, for a stream that knows it (numbered files); none otherwise.
+    [[nodiscard]] std::optional<std::int64_t> size() const
+    {
+      if(!mStream || mStream->endOffset() == streamPosEnd())
+        return std::nullopt;
+      return std::int64_t(mStream->endOffset() - mStream->beginOffset());
+    }
+
     //! @brief Test if the stream is valid.
     //! @return True if the stream is valid.
     [[nodiscard]] bool valid() const

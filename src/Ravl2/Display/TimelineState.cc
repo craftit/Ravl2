@@ -48,6 +48,18 @@ namespace Ravl2::DebugDisplay
     return removed > 0;
   }
 
+  void TimelineState::setFrames(const std::string &name, std::vector<double> times)
+  {
+    std::erase_if(times, [](double t) { return !std::isfinite(t); });
+    mStepTimes.reset();
+    if(times.empty()) {
+      mFrames.erase(name);
+      return;
+    }
+    std::sort(times.begin(), times.end());
+    mFrames[name] = std::move(times);
+  }
+
   void TimelineState::setRange(double start, double end)
   {
     if(!(std::isfinite(start) && std::isfinite(end)))
@@ -70,6 +82,10 @@ namespace Ravl2::DebugDisplay
       for(double t : row.ends)
         if(std::isfinite(t))
           hi = std::max(hi, t);
+    }
+    for(const auto &[name, times] : mFrames) {
+      lo = std::min(lo, times.front());
+      hi = std::max(hi, times.back());
     }
     if(!(lo <= hi))
       return {0.0, 1.0};
@@ -95,6 +111,8 @@ namespace Ravl2::DebugDisplay
           for(double t : row.times)
             if(std::isfinite(t))
               all.push_back(t);
+      for(const auto &[name, times] : mFrames)
+        all.insert(all.end(), times.begin(), times.end());
       std::sort(all.begin(), all.end());
       all.erase(std::unique(all.begin(), all.end()), all.end());
       mStepTimes = std::move(all);
@@ -193,6 +211,14 @@ namespace Ravl2::DebugDisplay
         }
       }
       out.push_back(std::move(reading));
+    }
+    // Each sequence's frame nearest the time.
+    for(const auto &[name, times] : mFrames) {
+      const auto at = std::lower_bound(times.begin(), times.end(), mTime);
+      auto i = size_t(at - times.begin());
+      if(i == times.size() || (i > 0 && mTime - times[i - 1] <= times[i] - mTime))
+        --i;
+      out.push_back(TimelineReading {name, fmt::format("frame {} of {}", i, times.size()), false});
     }
     return out;
   }

@@ -1,4 +1,9 @@
 // The display's timeline: its state (rows, range, stepping, playing, readout) and the calls that send to it.
+#include <mutex>
+#include <thread>
+#include <chrono>
+#include <algorithm>
+#include <any>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -10,6 +15,7 @@
 #include "Ravl2/Display/Timeline.hh"
 #include "Ravl2/Display/TimelineState.hh"
 #include "Ravl2/Display/Timed3D.hh"
+#include "Ravl2/Display/ImageSequence.hh"
 #include "Ravl2/Display/Viewport3DNode.hh"
 #include "Ravl2/Display/SetMesh3D.hh"
 
@@ -223,5 +229,85 @@ namespace Ravl2::DebugDisplay
     // Removing the track removes its outline.
     CHECK(view.removeItem("walk"));
     CHECK_FALSE(view.items().contains("walk camera"));
+  }
+
+  TEST_CASE("An image sequence shows the frame nearest the time, reading ahead")
+  {
+    setHeadless(true);
+    setWindowClosedForTests(false);
+    ChannelRegistry earlier;
+    applyQueuedForTests(earlier);
+    setTime(0.0);
+
+    // A stream of 20 frames, frame n all n, read on the sequence's thread; what's read and shown is noted.
+    std::mutex mutex;
+    std::vector<std::int64_t> reads;
+    std::vector<float> shown;
+    detail::SequenceSource source;
+    source.read = [&](std::int64_t n) -> std::optional<std::any> {
+      std::lock_guard lock(mutex);
+      reads.push_back(n);
+      if(n >= 18)
+        return std::nullopt;// the stream ends early
+      return std::any(float(n));
+    };
+    source.show = [&](const std::any &frame) {
+      std::lock_guard lock(mutex);
+      shown.push_back(std::any_cast<float>(frame));
+    };
+    std::vector<double> times(20);
+    for(size_t i = 0; i < times.size(); ++i)
+      times[i] = 0.5 * double(i);// a frame every 0.5 s
+    CHECK_THROWS_AS(detail::startImageSequence("pictures", {1.0, 1.0}, source), std::invalid_argument);
+    detail::startImageSequence("pictures", times, source);
+
+    auto waitFor = [&](std::int64_t frame) {
+      for(int i = 0; i < 400 && imageSequenceShown("pictures") != frame; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      return imageSequenceShown("pictures") == frame;
+    };
+    auto readCount = [&](std::int64_t n) {
+      std::lock_guard lock(mutex);
+      return std::count(reads.begin(), reads.end(), n);
+    };
+    CHECK(waitFor(0));
+    ChannelRegistry channels;
+    applyQueuedForTests(channels);
+    // The frames are on the timeline: its range, steps and readout.
+    REQUIRE(channels.timeline.frames().contains("pictures"));
+    CHECK(channels.timeline.range() == std::pair(0.0, 9.5));
+    CHECK_FALSE(channels.timeline.empty());
+    channels.timeline.setTime(3.1);// the user drags to 3.1 s: frame 6
+    publishTime(channels.timeline);
+    CHECK(waitFor(6));
+    CHECK(channels.timeline.readout().back().text == "frame 6 of 20");
+    channels.timeline.step(1);// one frame on
+    CHECK(channels.timeline.time() == 3.5);
+    publishTime(channels.timeline);
+    CHECK(waitFor(7));
+    // Frame 7 was read ahead while 6 was shown: read once.
+    for(int i = 0; i < 100 && readCount(9) == 0; ++i)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    CHECK(readCount(7) == 1);
+    CHECK(readCount(9) == 1);// read ahead of 7
+    // Back to 6: kept, not read again.
+    setTime(3.0);
+    applyQueuedForTests(channels);// the display takes the time, and tells the sequence
+    CHECK(waitFor(6));
+    CHECK(readCount(6) == 1);
+    // Past what the stream has: nothing new shown, and no harm.
+    setTime(9.5);
+    applyQueuedForTests(channels);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    CHECK(imageSequenceShown("pictures") == 6);
+    {
+      std::lock_guard lock(mutex);
+      CHECK(shown.back() == 6.0f);
+    }
+
+    CHECK(stopImageSequence("pictures"));
+    CHECK_FALSE(stopImageSequence("pictures"));
+    applyQueuedForTests(channels);
+    CHECK(channels.timeline.empty());
   }
 }// namespace Ravl2::DebugDisplay

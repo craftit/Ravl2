@@ -56,6 +56,17 @@ for(const auto &image : input) {
 }
 ```
 
+`read(pos)` reads the object at a stream position and moves `pos` on: a frame number for video and numbered
+files, so they can be read from any frame (live streams give their next object). `size()` is the number of
+objects where the stream knows it (numbered files; not video).
+
+### Numbered files
+
+A file name with one `{}` field that no file has, such as `pic/{}.jpg` or `img_{:05}.png`, reads the numbered
+files as one stream (`NumberedFiles.hh`), so a folder of pictures reads like a video. The number is written as fmt
+writes an integer. The files run from the first that's there of 0 to 9 to the last before a gap; position *n* is
+the *n*-th. Each is read with `ioLoad()`, so any type and format that loads can be read this way.
+
 The output path writes successive objects and can explicitly finalize the
 stream:
 

@@ -1,5 +1,6 @@
 
 #include <any>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <cstdint>
@@ -12,6 +13,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include <fmt/format.h>
 #include <spdlog/spdlog.h>
 #include "Ravl2/Array.hh"
 #include "Ravl2/Assert.hh"
@@ -24,6 +26,7 @@
 #include "Ravl2/IO/InputSequence.hh"
 #include "Ravl2/IO/OutputFormat.hh"
 #include "Ravl2/IO/OutputSequence.hh"
+#include "Ravl2/IO/NumberedFiles.hh"
 
 namespace Ravl2
 {
@@ -130,6 +133,45 @@ namespace Ravl2
       CHECK(rng == rng2);
       CHECK(std::remove(filename.c_str()) == 0);
     }
+  }
+
+  TEST_CASE("Numbered files read as one stream, from any file")
+  {
+    initCerealIO();
+    const auto dir = std::filesystem::temp_directory_path() / fmt::format("ravl2-numbered-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    std::filesystem::create_directories(dir);
+    // Files 1, 2 and 3 (none numbered 0), then a gap and 5, which isn't part of the run.
+    for(int n : {1, 2, 3, 5}) {
+      Array<float, 2> image({2, 3});
+      fill(image, float(n));
+      REQUIRE(ioSave((dir / fmt::format("frame_{:03}.json", n)).string(), image));
+    }
+    const std::string pattern = (dir / "frame_{:03}.json").string();
+    CHECK(isNumberedFiles(pattern));
+    CHECK_FALSE(isNumberedFiles((dir / "frame_001.json").string()));
+    CHECK_FALSE(isNumberedFiles((dir / "frame_{}_{}.json").string()));
+    CHECK(numberedFileName(pattern, 7) == (dir / "frame_007.json").string());
+
+    auto stream = openInputStream<Array<float, 2>>(pattern);
+    REQUIRE(stream.valid());
+    CHECK(stream.size() == 3);
+    std::vector<float> seen;
+    for(auto &image : stream)
+      seen.push_back(image(0, 0));
+    CHECK(seen == std::vector<float> {1, 2, 3});
+    // Any file, in any order, and again.
+    std::streampos pos(2);
+    auto third = stream.read(pos);
+    REQUIRE(third.has_value());
+    CHECK((*third)(1, 2) == 3.0f);
+    CHECK(pos == std::streampos(3));
+    pos = 0;
+    CHECK(stream.read(pos).value()(0, 0) == 1.0f);
+    pos = 3;
+    CHECK_FALSE(stream.read(pos).has_value());// past the end
+
+    CHECK_FALSE(openInputStream<Array<float, 2>>((dir / "none_{}.json").string()).valid());
+    std::filesystem::remove_all(dir);
   }
 
   TEST_CASE("IO format selection")

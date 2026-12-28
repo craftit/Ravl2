@@ -47,6 +47,7 @@ add_library(Ravl2Display
     SetMesh3D.cc SetMesh3D.hh
     SetLines3D.cc SetLines3D.hh
     Timed3D.cc Timed3D.hh
+    ImageSequence.cc ImageSequence.hh
     TimelineState.cc TimelineState.hh
     Timeline.cc Timeline.hh
     AddSeriesData.hh

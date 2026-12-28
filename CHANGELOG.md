@@ -631,6 +631,12 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Numbered files read as one stream (`IO/NumberedFiles.hh`): a file name with a `{}` field, such as `pic/{}.jpg`,
+  opens pic/0.jpg, pic/1.jpg, ... (or from 1) with `openInputStream`, any type `ioLoad` reads. `StreamInputProxy`
+  gains `read(pos)`, to read from any position (a frame of a video or numbered files), and `size()`.
+- Display image sequences that follow the timeline (`ImageSequence.hh`): `imageSequence(channel, times, stream)`
+  shows the frame of any RavlIO input stream nearest the current time, read on a thread of its own with the next
+  frames read ahead; the frames' times count in the timeline's range and steps, and its readout says the frame.
 - Display 3D views that follow the timeline (`Timed3D.hh`): a camera's poses against time (`poseTrack()`), drawn
   as its path and its outline at the pose nearest the current time; and points with the time each was seen
   (`timedPoints()`, `SetPointCloud3D::times`), only those within a window of the current time shown (a slider in

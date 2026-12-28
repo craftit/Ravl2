@@ -1,5 +1,6 @@
 
 #include "Ravl2/IO/Load.hh"
+#include "Ravl2/IO/NumberedFiles.hh"
 #include "Ravl2/IO/InputFormat.hh"
 #include "Ravl2/IO/Url.hh"
 
@@ -35,6 +36,10 @@ namespace Ravl2
 
     // Do we want to be verbose?
     ctx.mVerbose = verbose;
+
+    // Numbered files (pic/{}.jpg) read as one stream.
+    if(protocol == "file" && isNumberedFiles(rawFilename))
+      return openNumberedFiles(ctx);
 
     // Should we try and read data from the file into memory?
     if(protocol == "file") {
