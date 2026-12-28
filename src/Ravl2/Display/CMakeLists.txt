@@ -197,30 +197,33 @@ if(TARGET shaderc)
     VERBATIM
   )
 
-  # The 3D view's shaders, compiled into C arrays for each renderer bgfx may pick (no files to find at run time).
-  # shaderc can't make Direct3D shaders off Windows, so there the 3D view isn't drawn.
-  set(MESH3D_SRC_DIR ${RAVL2_SHADER_SRC_DIR}/mesh3d)
+  # The 3D view's shaders, compiled into C arrays for each renderer bgfx may pick (no files to find at run time):
+  # mesh3d for lit meshes, points and lines, meshtex for textured meshes. shaderc can't make Direct3D shaders off
+  # Windows, so there the 3D view isn't drawn.
   set(MESH3D_HEADERS)
-  foreach(stage vs fs)
-    if(stage STREQUAL "vs")
-      set(stageType vertex)
-    else()
-      set(stageType fragment)
-    endif()
-    foreach(target "glsl;linux;120" "essl;android;100_es" "spv;linux;spirv" "mtl;osx;metal")
-      list(GET target 0 suffix)
-      list(GET target 1 platform)
-      list(GET target 2 profile)
-      set(header ${RAVL2_SHADER_BIN_DIR}/${stage}_mesh3d_${suffix}.bin.h)
-      add_custom_command(
-        OUTPUT ${header}
-        COMMAND $<TARGET_FILE:shaderc> -f ${MESH3D_SRC_DIR}/${stage}_mesh3d.sc -o ${header} --type ${stageType}
-                --platform ${platform} --profile ${profile} --varyingdef ${MESH3D_SRC_DIR}/varying.def.sc
-                -i ${MESH3D_SRC_DIR} ${BGFX_SHADER_INC_ARGS} --bin2c ${stage}_mesh3d_${suffix}
-        DEPENDS ${MESH3D_SRC_DIR}/${stage}_mesh3d.sc ${MESH3D_SRC_DIR}/varying.def.sc shaderc
-        VERBATIM
-      )
-      list(APPEND MESH3D_HEADERS ${header})
+  foreach(shader mesh3d meshtex)
+    set(shaderDir ${RAVL2_SHADER_SRC_DIR}/${shader})
+    foreach(stage vs fs)
+      if(stage STREQUAL "vs")
+        set(stageType vertex)
+      else()
+        set(stageType fragment)
+      endif()
+      foreach(target "glsl;linux;120" "essl;android;100_es" "spv;linux;spirv" "mtl;osx;metal")
+        list(GET target 0 suffix)
+        list(GET target 1 platform)
+        list(GET target 2 profile)
+        set(header ${RAVL2_SHADER_BIN_DIR}/${stage}_${shader}_${suffix}.bin.h)
+        add_custom_command(
+          OUTPUT ${header}
+          COMMAND $<TARGET_FILE:shaderc> -f ${shaderDir}/${stage}_${shader}.sc -o ${header} --type ${stageType}
+                  --platform ${platform} --profile ${profile} --varyingdef ${shaderDir}/varying.def.sc
+                  -i ${shaderDir} ${BGFX_SHADER_INC_ARGS} --bin2c ${stage}_${shader}_${suffix}
+          DEPENDS ${shaderDir}/${stage}_${shader}.sc ${shaderDir}/varying.def.sc shaderc
+          VERBATIM
+        )
+        list(APPEND MESH3D_HEADERS ${header})
+      endforeach()
     endforeach()
   endforeach()
 

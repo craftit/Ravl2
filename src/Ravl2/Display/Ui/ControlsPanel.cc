@@ -84,8 +84,8 @@ namespace Ravl2::DebugDisplay::Ui
         if(auto *vp3d = dynamic_cast<Viewport3DNode *>(ch.sceneContent.get())) {
           // Each item with a box to show or hide it.
           for(const auto &[name, item] : vp3d->items()) {
-            const char *kind = item.kind == Scene3DItem::Kind::Triangles ? "triangles" : (item.kind == Scene3DItem::Kind::Points ? "points" : "lines");
-            const size_t count = item.kind == Scene3DItem::Kind::Triangles ? item.indices.size() / 3 : (item.kind == Scene3DItem::Kind::Lines ? item.indices.size() / 2 : item.positions.size());
+            const char *kind = item.textured() ? "textured triangles" : (item.kind == Scene3DItem::Kind::Triangles ? "triangles" : (item.kind == Scene3DItem::Kind::Points ? "points" : "lines"));
+            const size_t count = item.textured() ? item.positions.size() / 3 : (item.kind == Scene3DItem::Kind::Triangles ? item.indices.size() / 3 : (item.kind == Scene3DItem::Kind::Lines ? item.indices.size() / 2 : item.positions.size()));
             bool shown = vp3d->visible(name);
             const std::string label = fmt::format("{}: {} {}, {} vertices##item_{}", name, count, kind, item.positions.size(), name);
             if(ImGui::Checkbox(label.c_str(), &shown)) {
@@ -101,9 +101,15 @@ namespace Ravl2::DebugDisplay::Ui
                 vp3d->setPointSize(name, std::round(size));
                 invalidated.store(true, std::memory_order_release);
               }
-              if(!item.times.empty()) {
-                // How far either side of the current time they're shown: at the right end, all.
-                const double span = std::max(item.times.back() - item.times.front(), 1e-9);
+              ImGui::Unindent();
+            }
+            if(!item.times.empty()) {
+              ImGui::Indent();
+              {
+                // How far either side of the current time they're shown: at the right end, all. (A textured
+                // mesh's times are sorted within each texture's faces, so not end to end.)
+                const auto [lo, hi] = std::ranges::minmax_element(item.times);
+                const double span = std::max(*hi - *lo, 1e-9);
                 const bool all = std::isinf(item.timeWindow) || item.timeWindow >= span;
                 float window = all ? float(span) : float(item.timeWindow);
                 const std::string windowLabel = fmt::format("+/- time##window_{}", name);

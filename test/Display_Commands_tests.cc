@@ -341,7 +341,70 @@ namespace Ravl2::DebugDisplay
       const Eigen::Vector4f clip = camera.buildProjMatrix() * camera.buildViewMatrix() * Eigen::Vector4f(p.x(), p.y(), p.z(), 1.0f);
       return clip.head<3>() / clip.w();
     }
-  }// namespace
+  
+  TEST_CASE("Textured meshes reach a 3D view with their images and mip levels")
+  {
+    // A 3 x 5 image whose range doesn't start at 0, as a texture: levels 5 x 3, 2 x 1 and 1 x 1, RGBA.
+    Array<PixelRGB8, 2> image(IndexRange<2>({{10, 12}, {-2, 2}}));
+    for(int r : image.range(0))
+      for(int c : image.range(1))
+        image[r][c] = PixelRGB8(uint8_t(10 * (r - 10)), uint8_t(c + 2), 200);
+    const ItemTexture texture = makeItemTexture(image);
+    CHECK(texture.width == 5);
+    CHECK(texture.height == 3);
+    CHECK(texture.levels == 3);
+    REQUIRE(texture.rgba);
+    CHECK(texture.rgba->size() == size_t(5 * 3 + 2 * 1 + 1) * 4);
+    const auto &bytes = *texture.rgba;
+    CHECK(bytes[0] == 0);// row 10, col -2
+    CHECK(bytes[1] == 0);
+    CHECK(bytes[3] == 255);
+    CHECK(bytes[(5 * 2 + 4) * 4 + 0] == 20);// row 12, col 2
+    CHECK(bytes[(5 * 2 + 4) * 4 + 1] == 4);
+    // Level 1, pixel 0: the mean of rows 0-1, cols 0-1 of level 0: red (0 + 0 + 10 + 10) / 4, green (0 + 1 + 0 + 1) / 4.
+    CHECK(bytes[15 * 4 + 0] == 5);
+    CHECK(bytes[15 * 4 + 1] == 1);// (2 + 2) / 4
+    CHECK(bytes[15 * 4 + 2] == 200);
+
+    // A mesh with two textures: faces on texture 1, 0, 1, and one on a texture it hasn't got.
+    std::vector<Vertex<float>> vertices;
+    for(int i = 0; i < 4; ++i)
+      vertices.emplace_back(toPoint<float>(float(i), 0, 0));
+    const auto rc = [](float r, float c) { return toPoint<float>(r, c); };
+    std::vector<Tri<float>> faces {Tri<float>(0, 1, 2, rc(0.1f, 0.2f), rc(0.3f, 0.4f), rc(0.5f, 0.6f), 1),
+                                   Tri<float>(1, 2, 3, rc(0, 0), rc(0, 1), rc(1, 1), 0),
+                                   Tri<float>(0, 2, 3, rc(0, 0), rc(1, 0), rc(1, 1), 1),
+                                   Tri<float>(0, 1, 3, rc(0, 0), rc(1, 0), rc(1, 1), 7)};
+    TexTriMesh<float> mesh(vertices, faces, std::vector<Array<PixelRGB8, 2>> {image, image});
+    const Scene3DItem item = texMeshItem(mesh);
+    REQUIRE(item.textured());
+    CHECK(item.positions.size() == 9);
+    CHECK(item.textureFaces == std::vector<uint32_t> {0, 1, 3});// texture 0's one face, then texture 1's two
+    CHECK(item.textures.size() == 2);
+    CHECK(item.leftOut == 1);
+    // Texture 1's first face is the mesh's first: (row, col) given, (u, v) = (col, row) taken.
+    CHECK(item.positions[3].x() == 0.0f);
+    CHECK(item.texcoords[3].x() == 0.2f);
+    CHECK(item.texcoords[3].y() == 0.1f);
+
+    // Through display://, as any mesh.
+    setHeadless(true);
+    ChannelRegistry earlier;
+    applyQueuedForTests(earlier);
+    REQUIRE(ioSave("display://texmesh:Name=room", mesh));
+    ChannelRegistry channels;
+    applyQueuedForTests(channels);
+    auto *view = dynamic_cast<Viewport3DNode *>(channels.getOrCreateChannel("texmesh").sceneContent.get());
+    REQUIRE(view != nullptr);
+    REQUIRE(view->items().contains("room"));
+    CHECK(view->items().at("room").textured());
+    CHECK(view->items().at("room").textures.size() == 2);
+    // Without textures, a plain lit mesh.
+    SetMesh3D plain("texmesh", TexTriMesh<float>(TriMesh<float>(vertices, {Tri<float>(0, 1, 2)})));
+    CHECK(plain.textured == nullptr);
+    CHECK(plain.mesh.faces().size() == 1);
+  }
+}// namespace
 
   TEST_CASE("A mesh shown in 3D gets vertex normals and the camera fits it")
   {

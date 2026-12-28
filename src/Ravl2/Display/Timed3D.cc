@@ -66,4 +66,28 @@ namespace Ravl2::DebugDisplay
     cmd->colour = style.colour;
     (void)enqueue(cmd);
   }
+
+  void timedMesh(const std::string &channel, const std::string &name, const TexTriMesh<float> &mesh,
+                 std::span<const double> faceTimes, const TimedMeshStyle &style)
+  {
+    if(faceTimes.size() != mesh.faces().size())
+      throw std::invalid_argument(fmt::format("timedMesh '{}': {} times for {} faces", name, faceTimes.size(), mesh.faces().size()));
+    auto cmd = std::make_shared<SetMesh3D>(channel, mesh, faceTimes, style.window);
+    cmd->name = name;
+    cmd->colour = style.colour;
+    (void)enqueue(cmd);
+  }
+
+  void timedMesh(const std::string &channel, const std::string &name, const TriMesh<float> &mesh,
+                 std::span<const double> faceTimes, const TimedMeshStyle &style)
+  {
+    if(faceTimes.size() != mesh.faces().size())
+      throw std::invalid_argument(fmt::format("timedMesh '{}': {} times for {} faces", name, faceTimes.size(), mesh.faces().size()));
+    auto cmd = std::make_shared<SetMesh3D>(channel, mesh);
+    cmd->name = name;
+    cmd->faceTimes.assign(faceTimes.begin(), faceTimes.end());
+    cmd->timeWindow = style.window;
+    cmd->colour = style.colour;
+    (void)enqueue(cmd);
+  }
 }// namespace Ravl2::DebugDisplay

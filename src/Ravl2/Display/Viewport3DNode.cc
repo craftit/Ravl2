@@ -26,6 +26,14 @@
 #include "fs_mesh3d_spv.bin.h"
 #include "vs_mesh3d_mtl.bin.h"
 #include "fs_mesh3d_mtl.bin.h"
+#include "vs_meshtex_glsl.bin.h"
+#include "fs_meshtex_glsl.bin.h"
+#include "vs_meshtex_essl.bin.h"
+#include "fs_meshtex_essl.bin.h"
+#include "vs_meshtex_spv.bin.h"
+#include "fs_meshtex_spv.bin.h"
+#include "vs_meshtex_mtl.bin.h"
+#include "fs_meshtex_mtl.bin.h"
 #endif
 #endif
 
@@ -62,6 +70,10 @@ namespace Ravl2::DebugDisplay
       bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
       bgfx::UniformHandle params = BGFX_INVALID_HANDLE;
       bgfx::VertexLayout layout;
+      //! Textured meshes: their program (invalid without one for this renderer), sampler and vertices.
+      bgfx::ProgramHandle texProgram = BGFX_INVALID_HANDLE;
+      bgfx::UniformHandle texSampler = BGFX_INVALID_HANDLE;
+      bgfx::VertexLayout texLayout;
       ViewIdPool viewIds;
 
       //! The program, made on first use; invalid when this renderer has no 3D shaders.
@@ -74,6 +86,10 @@ namespace Ravl2::DebugDisplay
           .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
           .add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
           .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
+          .end();
+        texLayout.begin()
+          .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+          .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
           .end();
 #if defined(RAVL2_WITH_MESH3D_SHADERS)
         const uint8_t *vs = nullptr;
@@ -102,6 +118,18 @@ namespace Ravl2::DebugDisplay
         params = bgfx::createUniform("u_params", bgfx::UniformType::Vec4);
         if(!bgfx::isValid(program))
           SPDLOG_ERROR("DebugDisplay: the 3D shader program could not be made");
+        // The textured meshes' program, for the same renderers.
+        switch(bgfx::getRendererType()) {
+          case bgfx::RendererType::OpenGL: use(vs_meshtex_glsl, fs_meshtex_glsl); break;
+          case bgfx::RendererType::OpenGLES: use(vs_meshtex_essl, fs_meshtex_essl); break;
+          case bgfx::RendererType::Vulkan: use(vs_meshtex_spv, fs_meshtex_spv); break;
+          case bgfx::RendererType::Metal: use(vs_meshtex_mtl, fs_meshtex_mtl); break;
+          default: break;
+        }
+        texProgram = bgfx::createProgram(bgfx::createShader(bgfx::copy(vs, vsSize)), bgfx::createShader(bgfx::copy(fs, fsSize)), true);
+        texSampler = bgfx::createUniform("s_texColour", bgfx::UniformType::Sampler);
+        if(!bgfx::isValid(texProgram))
+          SPDLOG_ERROR("DebugDisplay: the textured mesh shader program could not be made");
 #else
         SPDLOG_WARN("DebugDisplay: built without the 3D shaders (no shaderc); 3D views show only their grid");
 #endif
@@ -114,8 +142,14 @@ namespace Ravl2::DebugDisplay
           bgfx::destroy(program);
         if(bgfx::isValid(params))
           bgfx::destroy(params);
+        if(bgfx::isValid(texProgram))
+          bgfx::destroy(texProgram);
+        if(bgfx::isValid(texSampler))
+          bgfx::destroy(texSampler);
         program = BGFX_INVALID_HANDLE;
         params = BGFX_INVALID_HANDLE;
+        texProgram = BGFX_INVALID_HANDLE;
+        texSampler = BGFX_INVALID_HANDLE;
         tried = false;
       }
     };
@@ -131,6 +165,12 @@ namespace Ravl2::DebugDisplay
       float x, y, z;
       float nx, ny, nz;
       uint32_t abgr;
+    };
+
+    //! A textured mesh's vertex.
+    struct TexVertex {
+      float x, y, z;
+      float u, v;
     };
 
     //! The projection for this renderer: OrbitCamera's maps depth to [0, 1], OpenGL's clip space is [-1, 1].
@@ -150,17 +190,29 @@ namespace Ravl2::DebugDisplay
     //! For points bigger than a pixel: a square of four vertices each (made when first wanted).
     bgfx::VertexBufferHandle squares = BGFX_INVALID_HANDLE;
     bgfx::IndexBufferHandle squareIndices = BGFX_INVALID_HANDLE;
+    //! Textured triangles: 'vertices' has positions and texture coordinates; a texture each (invalid where one
+    //! couldn't be made).
+    std::vector<bgfx::TextureHandle> textures;
+    bool textured = false;
     Scene3DItem::Kind kind = Scene3DItem::Kind::Triangles;
 
     GpuItem() = default;
     GpuItem(const GpuItem &) = delete;
     GpuItem &operator=(const GpuItem &) = delete;
-    GpuItem(GpuItem &&other) noexcept : vertices(other.vertices), indices(other.indices), squares(other.squares), squareIndices(other.squareIndices), kind(other.kind)
+    GpuItem(GpuItem &&other) noexcept
+        : vertices(other.vertices),
+          indices(other.indices),
+          squares(other.squares),
+          squareIndices(other.squareIndices),
+          textures(std::move(other.textures)),
+          textured(other.textured),
+          kind(other.kind)
     {
       other.vertices = BGFX_INVALID_HANDLE;
       other.indices = BGFX_INVALID_HANDLE;
       other.squares = BGFX_INVALID_HANDLE;
       other.squareIndices = BGFX_INVALID_HANDLE;
+      other.textures.clear();
     }
     GpuItem &operator=(GpuItem &&other) noexcept
     {
@@ -168,6 +220,8 @@ namespace Ravl2::DebugDisplay
       std::swap(indices, other.indices);
       std::swap(squares, other.squares);
       std::swap(squareIndices, other.squareIndices);
+      std::swap(textures, other.textures);
+      textured = other.textured;
       kind = other.kind;
       return *this;
     }
@@ -179,6 +233,38 @@ namespace Ravl2::DebugDisplay
       for(auto h : {indices, squareIndices})
         if(bgfx::isValid(h))
           bgfx::destroy(h);
+      for(auto h : textures)
+        if(bgfx::isValid(h))
+          bgfx::destroy(h);
+    }
+
+    //! A texture from its levels, without copying them (bgfx holds the bytes until it has them). Levels too big
+    //! for this GPU are left out: the texture starts at the first that fits.
+    static bgfx::TextureHandle makeTexture(const ItemTexture &texture)
+    {
+      if(!texture.rgba || texture.levels <= 0)
+        return BGFX_INVALID_HANDLE;
+      const auto maxSize = int(bgfx::getCaps()->limits.maxTextureSize);
+      int w = texture.width;
+      int h = texture.height;
+      size_t offset = 0;
+      int skip = 0;
+      while(skip + 1 < texture.levels && (w > maxSize || h > maxSize)) {
+        offset += size_t(w) * size_t(h) * 4;
+        w = std::max(1, w / 2);
+        h = std::max(1, h / 2);
+        ++skip;
+      }
+      if(skip > 0)
+        SPDLOG_WARN("DebugDisplay: a {} x {} texture is over this GPU's {}; shown at {} x {}", texture.width, texture.height, maxSize, w, h);
+      const size_t size = texture.rgba->size() - offset;
+      if(size > std::numeric_limits<uint32_t>::max())
+        return BGFX_INVALID_HANDLE;
+      auto *keep = new std::shared_ptr<const std::vector<uint8_t>>(texture.rgba);
+      const bgfx::Memory *mem = bgfx::makeRef(texture.rgba->data() + offset, uint32_t(size),
+                                              [](void *, void *user) { delete static_cast<std::shared_ptr<const std::vector<uint8_t>> *>(user); }, keep);
+      return bgfx::createTexture2D(uint16_t(w), uint16_t(h), texture.levels - skip > 1, 1, bgfx::TextureFormat::RGBA8,
+                                   BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP, mem);
     }
 
     //! Make the squares for points bigger than a pixel, if not made yet: each point's four corners (in the
@@ -213,6 +299,21 @@ namespace Ravl2::DebugDisplay
     {
       if(item.positions.empty())
         return;
+      if(item.textured()) {
+        // Positions and texture coordinates, three a face; no indices.
+        textured = true;
+        const size_t n = item.positions.size();
+        if(item.texcoords.size() != n || n > std::numeric_limits<uint32_t>::max() / sizeof(TexVertex))
+          return;
+        const bgfx::Memory *mem = bgfx::alloc(uint32_t(n * sizeof(TexVertex)));
+        auto *out = reinterpret_cast<TexVertex *>(mem->data);
+        for(size_t i = 0; i < n; ++i)
+          out[i] = TexVertex {item.positions[i].x(), item.positions[i].y(), item.positions[i].z(), item.texcoords[i].x(), item.texcoords[i].y()};
+        vertices = bgfx::createVertexBuffer(mem, shared().texLayout);
+        for(const auto &texture : item.textures)
+          textures.push_back(makeTexture(texture));
+        return;
+      }
       const bgfx::Memory *mem = bgfx::alloc(uint32_t(item.positions.size() * sizeof(GpuVertex)));
       auto *out = reinterpret_cast<GpuVertex *>(mem->data);
       const bool haveNormals = item.normals.size() == item.positions.size();
@@ -337,14 +438,46 @@ namespace Ravl2::DebugDisplay
     return true;
   }
 
+  namespace
+  {
+    //! The number of points, or faces, an item has.
+    size_t elements(const Scene3DItem &item)
+    {
+      if(item.kind == Scene3DItem::Kind::Points)
+        return item.positions.size();
+      if(item.textured())
+        return item.positions.size() / 3;
+      return item.kind == Scene3DItem::Kind::Triangles ? item.indices.size() / 3 : item.indices.size() / 2;
+    }
+  }// namespace
+
+  std::pair<size_t, size_t> Viewport3DNode::shownIn(const Scene3DItem &item, size_t begin, size_t end) const
+  {
+    if(item.times.size() != elements(item) || std::isinf(item.timeWindow) || end > item.times.size() || begin >= end)
+      return {begin, std::max(begin, end)};
+    const auto from = item.times.begin() + std::ptrdiff_t(begin);
+    const auto to = item.times.begin() + std::ptrdiff_t(end);
+    const auto first = std::lower_bound(from, to, mTime - item.timeWindow);
+    const auto last = std::upper_bound(first, to, mTime + item.timeWindow);
+    return {size_t(first - item.times.begin()), size_t(last - item.times.begin())};
+  }
+
   std::pair<size_t, size_t> Viewport3DNode::shownPoints(const Scene3DItem &item) const
   {
-    const size_t n = item.positions.size();
-    if(item.times.size() != n || std::isinf(item.timeWindow))
-      return {0, n};
-    const auto first = std::lower_bound(item.times.begin(), item.times.end(), mTime - item.timeWindow);
-    const auto last = std::upper_bound(first, item.times.end(), mTime + item.timeWindow);
-    return {size_t(first - item.times.begin()), size_t(last - item.times.begin())};
+    return shownIn(item, 0, elements(item));
+  }
+
+  std::pair<size_t, size_t> Viewport3DNode::shownCount(const Scene3DItem &item) const
+  {
+    const size_t n = elements(item);
+    if(!item.textured())
+      return {shownPoints(item).second - shownPoints(item).first, n};
+    size_t shown = 0;
+    for(size_t t = 0; t + 1 < item.textureFaces.size(); ++t) {
+      const auto [first, last] = shownIn(item, item.textureFaces[t], item.textureFaces[t + 1]);
+      shown += last - first;
+    }
+    return {shown, n};
   }
 
   std::vector<std::string> Viewport3DNode::notes() const
@@ -358,8 +491,9 @@ namespace Ravl2::DebugDisplay
       out.push_back("hidden: " + hidden);
     for(const auto &[name, item] : mItems) {
       if(!mHidden.contains(name) && !item.times.empty() && !std::isinf(item.timeWindow)) {
-        const auto [first, last] = shownPoints(item);
-        out.push_back(fmt::format("{}: {} of {} points, those within {:.3g} of the time", name, last - first, item.positions.size(), item.timeWindow));
+        const auto [shown, of] = shownCount(item);
+        out.push_back(fmt::format("{}: {} of {} {}, those within {:.3g} of the time", name, shown, of,
+                                  item.kind == Scene3DItem::Kind::Points ? "points" : "faces", item.timeWindow));
       }
       if(item.leftOut > 0)
         out.push_back(fmt::format("{}: {} left out ({})", name, item.leftOut, item.leftOutWhy));
@@ -688,11 +822,32 @@ namespace Ravl2::DebugDisplay
     auto submit = [&](GpuItem &item, bool world, const Scene3DItem *source) {
       if(!bgfx::isValid(item.vertices))
         return;
+      // Textured triangles: each texture's faces, with their texture, unlit.
+      if(item.textured) {
+        const bgfx::ProgramHandle texProgram = shared().texProgram;
+        if(source == nullptr || !bgfx::isValid(texProgram))
+          return;
+        for(size_t t = 0; t < item.textures.size() && t + 1 < source->textureFaces.size(); ++t) {
+          // The faces near the time (all, without times): one run of this texture's.
+          const auto [first, last] = shownIn(*source, source->textureFaces[t], source->textureFaces[t + 1]);
+          if(first >= last || !bgfx::isValid(item.textures[t]))
+            continue;
+          bgfx::setVertexBuffer(0, item.vertices, uint32_t(3 * first), uint32_t(3 * (last - first)));
+          bgfx::setTexture(0, shared().texSampler, item.textures[t]);
+          bgfx::setState(common);
+          if(world)
+            bgfx::setTransform(model.data());
+          bgfx::submit(view, texProgram);
+        }
+        return;
+      }
       // Points bigger than a pixel: squares, sized in the vertex shader.
       const float pointSize = source != nullptr && item.kind == Scene3DItem::Kind::Points ? source->pointSize : 1.0f;
       // Points with times: those near the current time, one run of the buffer.
-      const auto [first, last] = source != nullptr && item.kind == Scene3DItem::Kind::Points ? shownPoints(*source) : std::pair<size_t, size_t>(0, 0);
-      if(source != nullptr && item.kind == Scene3DItem::Kind::Points && first >= last)
+      // Points, and faces of meshes, with times: those near the time, one run of the buffer.
+      const bool timed = source != nullptr && !source->times.empty() && item.kind != Scene3DItem::Kind::Lines;
+      const auto [first, last] = source != nullptr ? shownPoints(*source) : std::pair<size_t, size_t>(0, 0);
+      if(timed && first >= last)
         return;
       if(pointSize > 1.0f) {
         item.makeSquares(*source);
@@ -724,8 +879,12 @@ namespace Ravl2::DebugDisplay
         bgfx::setVertexBuffer(0, item.vertices, uint32_t(first), uint32_t(last - first));
       else
         bgfx::setVertexBuffer(0, item.vertices);
-      if(bgfx::isValid(item.indices))
-        bgfx::setIndexBuffer(item.indices);
+      if(bgfx::isValid(item.indices)) {
+        if(timed && item.kind == Scene3DItem::Kind::Triangles)
+          bgfx::setIndexBuffer(item.indices, uint32_t(3 * first), uint32_t(3 * (last - first)));
+        else
+          bgfx::setIndexBuffer(item.indices);
+      }
       bgfx::setState(state);
       if(world)
         bgfx::setTransform(model.data());

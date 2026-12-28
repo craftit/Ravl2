@@ -638,6 +638,12 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Display textured meshes: a `TexTriMesh<float>` sent to a 3D view (`ioSave("display://map:Name=room", mesh)` or
+  `SetMesh3D`) is drawn unlit with its images, with mip levels so a large texture seen from afar doesn't shimmer
+  (an 8192 x 6624 image takes about 290 MB and 0.3 s to prepare, on the calling thread). Textures bigger than the
+  GPU takes are shown at the first level that fits.
+- Display meshes with a time per face (`timedMesh()`, `Timed3D.hh`), textured or not: only the faces seen within a
+  window of the timeline's time are drawn (a "+/- time" slider), and the view says how many of how many.
 - Display says what it isn't showing. Timeline: a missing value (NaN) breaks the line, is drawn as a grey "missing"
   band and counted in the row's name, and reads "missing"; a gap between spans is a grey "none" band and reads
   "none, 22.2 to 38.2" (it was blank). 3D views: a line under the toolbar names hidden items, says how many points

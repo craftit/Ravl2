@@ -5,6 +5,7 @@
 //! namespace dd = Ravl2::DebugDisplay;
 //! dd::poseTrack("map", "camera", times, cameraToWorld);      // the path, and the camera at the cursor
 //! dd::timedPoints("map", "seen", points, pointTimes, {.window = 2.0});  // points seen within 2 s of the cursor
+//! dd::timedMesh("map", "room", texturedMesh, faceTimes, {.window = 2.0});  // faces seen within 2 s
 //! @endcode
 //! Every call here is thread-safe and returns at once. The view is fitted to its first item; to fit it again, or
 //! leave out strays, enqueue FitView3D (in SetMesh3D.hh, with the 3D view's other settings: SetView3D for up and
@@ -18,6 +19,7 @@
 #include <string>
 #include "Ravl2/Types.hh"
 #include "Ravl2/Geometry/Isometry3.hh"
+#include "Ravl2/3D/TexTriMesh.hh"
 
 namespace Ravl2::DebugDisplay
 {
@@ -48,4 +50,21 @@ namespace Ravl2::DebugDisplay
   //! its point out. Sizes must agree (else std::invalid_argument). Sending points again under their name replaces them.
   void timedPoints(const std::string &channel, const std::string &name, std::span<const Point<float, 3>> positions,
                    std::span<const double> times, const TimedPointsStyle &style = {});
+
+  //! How a mesh with times is drawn.
+  struct TimedMeshStyle {
+    double window = std::numeric_limits<double>::infinity();//!< Faces shown within this of the time, either side; all by default.
+    std::optional<uint32_t> colour = std::nullopt;           //!< A plain mesh's colour (IM_COL32 packing); light grey by default.
+  };
+
+  //! @brief Show a mesh in a channel's 3D view with a time for each face (when it was seen, say): only the faces
+  //! within style.window of the timeline's time are drawn. 'faceTimes' has one time for each of mesh.faces() (else
+  //! std::invalid_argument); a face with a NaN time is never drawn, and is counted under the view. A textured
+  //! mesh is drawn unlit with its images; its item, with the textures' mip levels, is made on the calling thread
+  //! (a few hundred milliseconds for an 8192 x 6624 image). Sending a mesh again under its name replaces it.
+  void timedMesh(const std::string &channel, const std::string &name, const TexTriMesh<float> &mesh,
+                 std::span<const double> faceTimes, const TimedMeshStyle &style = {});
+  //! @brief As above, for a plain (lit) mesh.
+  void timedMesh(const std::string &channel, const std::string &name, const TriMesh<float> &mesh,
+                 std::span<const double> faceTimes, const TimedMeshStyle &style = {});
 }// namespace Ravl2::DebugDisplay

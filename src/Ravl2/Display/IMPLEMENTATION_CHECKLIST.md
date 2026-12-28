@@ -48,8 +48,9 @@ Use the preconfigured Ninja build directory at the project root: `cmake-build-de
   shown as an ImGui image; the grid drawn with depth; fit to bounds (camera and grid size); near and far planes
   from the scene each frame
 - `OrbitCamera`: orbit/pan/dolly with view/projection matrix math (depth converted for OpenGL's clip space)
-- Shaders `shaders/mesh3d/` compiled by shaderc into C arrays (GLSL, ESSL, SPIR-V, Metal) at build time
-- `SetMesh3D` (`TriMesh<float>`, `display://...:Name=..:Color=..`), `SetPointCloud3D` (`PointSet<float, 3>`,
+- Shaders `shaders/mesh3d/` (and `shaders/meshtex/`, textured meshes drawn unlit) compiled by shaderc into C arrays (GLSL, ESSL, SPIR-V, Metal) at build time
+- `SetMesh3D` (`TriMesh<float>`, `display://...:Name=..:Color=..`; `TexTriMesh<float>` with its images, mip
+  levels made when sent; a time per face with `timedMesh()`), `SetPointCloud3D` (`PointSet<float, 3>`,
   named and coloured the same way), `SetLines3D` (`PolyLine<float, 3>` as a path, `:Closed=1`; or segments, for
   camera outlines), `FitView3D` (all, the middle fraction on each axis so strays are left out, or a given box;
   `:Fit=0.98` on any of them); `SetView3D`: items hidden and shown by name (`:Hide=`, `:Show=`, boxes in the

@@ -15,6 +15,16 @@
 
 namespace Ravl2::DebugDisplay
 {
+  //! @brief A texture's image as the GPU takes it: RGBA bytes with every mip level, largest first (each half the
+  //! last, rounded down, to 1 by 1). Made off the display's thread (makeItemTexture(), SetMesh3D.hh); shared, not
+  //! copied, by copies of the item.
+  struct ItemTexture {
+    int width = 0;
+    int height = 0;
+    int levels = 0;
+    std::shared_ptr<const std::vector<uint8_t>> rgba;
+  };
+
   //! @brief One thing in a 3D view: a triangle mesh, a set of points or a set of line segments.
   //! Colours are packed as IM_COL32 (0xAABBGGRR).
   struct Scene3DItem {
@@ -26,8 +36,18 @@ namespace Ravl2::DebugDisplay
     std::vector<uint32_t> colours;          //!< Per vertex; empty for 'colour' everywhere.
     uint32_t colour = 0xffd0d0d0u;          //!< Light grey.
     float pointSize = 1.0f;                 //!< For points: each a square this many pixels across (1 to 64).
-    //! For points: a time each, in increasing order (positions and colours sorted with them), or none. With
-    //! times, only the points within timeWindow of the current time are drawn (all are still fitted).
+    //! @brief Textured triangles: no indices, three positions a face, each with its texture coordinates (u along
+    //! a row, v down the image, both 0 to 1); drawn unlit in the textures' colours.
+    std::vector<Eigen::Vector2f> texcoords;
+    std::vector<ItemTexture> textures;
+    //! Textured triangles: the faces are grouped by texture; texture t's are faces textureFaces[t] to
+    //! textureFaces[t + 1] (so textures.size() + 1 entries).
+    std::vector<uint32_t> textureFaces;
+    //! True for textured triangles.
+    [[nodiscard]] bool textured() const { return !texcoords.empty(); }
+    //! @brief A time for each point, or each face of a mesh, or none. With times, only those within timeWindow of
+    //! the current time are drawn (all are still fitted). In increasing order: points (and their colours) sorted
+    //! with them; a mesh's faces (its indices) too; a textured mesh's within each texture's faces.
     std::vector<double> times;
     double timeWindow = std::numeric_limits<double>::infinity();//!< Half the width, in the timeline's units.
     //! How many of what was sent were left out (points without a time, or not finite; lines between positions
@@ -136,11 +156,17 @@ namespace Ravl2::DebugDisplay
     void setTime(double t);
     //! The current time; 0 until set.
     [[nodiscard]] double time() const noexcept { return mTime; }
-    //! Set how far either side of the current time an item's points are shown (see Scene3DItem::times); infinite
-    //! for all. False if there's no item of that name, or it has no times.
+    //! Set how far either side of the current time an item's points or faces are shown (see Scene3DItem::times);
+    //! infinite for all. False if there's no item of that name, or it has no times.
     bool setTimeWindow(const std::string &name, double halfWidth);
-    //! @brief The points of an item drawn at the current time, as [first, last) of its positions: all, without times.
+    //! @brief Of the points or faces [begin, end) of an item (one run sorted by time), those drawn at the current
+    //! time, as [first, last): all of them without times, or with an infinite window.
+    [[nodiscard]] std::pair<size_t, size_t> shownIn(const Scene3DItem &item, size_t begin, size_t end) const;
+    //! The points (or faces) of an item drawn at the current time, as [first, last); for a textured mesh, see
+    //! shownCount().
     [[nodiscard]] std::pair<size_t, size_t> shownPoints(const Scene3DItem &item) const;
+    //! How many of an item's points (or faces) are drawn at the current time, and of how many.
+    [[nodiscard]] std::pair<size_t, size_t> shownCount(const Scene3DItem &item) const;
     //! @brief Add or replace a pose track: the item 'name' is its path and "<name> camera" its camera's outline.
     //! Sizes must agree and times increase (else std::invalid_argument).
     void setPoseTrack(const std::string &name, PoseTrack3D track);

@@ -244,12 +244,19 @@ namespace Ravl2::DebugDisplay
       return std::make_shared<SetMesh3D>(std::string {}, mesh);
     }
 
+    // Converter: a textured mesh -> SetMesh3D, its item (and its textures' levels) made here.
+    std::shared_ptr<IRenderCommand> makeCmdFromTexTriMesh(const TexTriMesh<float> &mesh)
+    {
+      return std::make_shared<SetMesh3D>(std::string {}, mesh);
+    }
+
     // Register type conversions when this TU is loaded.
     [[maybe_unused]] bool g_registerConverters = []() {
       SPDLOG_DEBUG("Registering TypeConverter: Array<u8,2>/Array<f32,2>/Array<RGB8,2>/Array<i16,2>/Array<i32,2>/PolyLine2f/PointSet3f/Array<f32,1>/vector<float>/map<string,float>/map<string,vector<float>> -> shared_ptr<IRenderCommand>");
       [[maybe_unused]] bool okVolume = registerConversion(makeCmdFromF32Volume, 1.0f);
       [[maybe_unused]] bool okVoxels = registerConversion(makeCmdFromVoxelVolume, 1.0f);
       [[maybe_unused]] bool okMesh = registerConversion(makeCmdFromTriMesh, 1.0f);
+      [[maybe_unused]] bool okTexMesh = registerConversion(makeCmdFromTexTriMesh, 1.0f);
       [[maybe_unused]] bool okLines = registerConversion(makeCmdFromPolyLine3f, 1.0f);
       [[maybe_unused]] bool ok1 = registerConversion(makeCmdFromU8Array, 1.0f);
       [[maybe_unused]] bool ok2 = registerConversion(makeCmdFromF32Array, 0.95f);

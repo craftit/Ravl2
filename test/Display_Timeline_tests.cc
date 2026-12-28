@@ -244,6 +244,62 @@ namespace Ravl2::DebugDisplay
     CHECK_FALSE(view.items().contains("walk camera"));
   }
 
+  TEST_CASE("A mesh shows only the faces near the time, textured or not")
+  {
+    setHeadless(true);
+    ChannelRegistry earlier;
+    applyQueuedForTests(earlier);
+    // Five faces along x, seen at 4, 0, 2, NaN and 1 s; faces 0, 2 and 4 on texture 1, 1 on texture 0, and 3 on
+    // a texture that isn't there.
+    std::vector<Vertex<float>> vertices;
+    for(int i = 0; i < 7; ++i)
+      vertices.emplace_back(toPoint<float>(float(i), float(i % 2), 0));
+    const auto rc = [](float r, float c) { return toPoint<float>(r, c); };
+    const uint8_t texOf[5] = {1, 0, 1, 9, 1};
+    std::vector<Tri<float>> faces;
+    for(unsigned f = 0; f < 5; ++f)
+      faces.emplace_back(f, f + 1, f + 2, rc(0, float(f)), rc(0, 0), rc(1, 0), texOf[f]);
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const std::vector<double> seen {4.0, 0.0, 2.0, nan, 1.0};
+    Array<PixelRGB8, 2> image({2, 2});
+    TexTriMesh<float> mesh(vertices, faces, {image, image});
+    CHECK_THROWS_AS(timedMesh("map", "room", mesh, std::vector<double> {1.0}), std::invalid_argument);
+    timedMesh("map", "room", mesh, seen, {.window = 1.1});
+    // The same, untextured; face 3 is drawn but never shown (no time).
+    timedMesh("map", "plain", TriMesh<float>(mesh), seen, {.window = 1.1});
+
+    setTime(1.5);
+    ChannelRegistry channels;
+    applyQueuedForTests(channels);
+    Viewport3DNode &view = viewport3D(channels.getOrCreateChannel("map"));
+    view.setTime(channels.timeline.time());// as the channel's window does each frame
+    REQUIRE(view.items().contains("room"));
+    const Scene3DItem &room = view.items().at("room");
+    // Texture 0: face 1 (0 s). Texture 1: faces 4, 2, 0 (1, 2, 4 s). Face 3 has neither a texture nor a time.
+    CHECK(room.textureFaces == std::vector<uint32_t> {0, 1, 4});
+    CHECK(room.times == std::vector<double> {0.0, 1.0, 2.0, 4.0});
+    CHECK(room.positions[3].x() == 4.0f);// texture 1's first face is face 4
+    CHECK(room.texcoords[3].x() == 4.0f);// with its texture coordinates
+    CHECK(room.leftOut == 1);
+    // Within 1.1 of 1.5 s: 1 s and 2 s, both texture 1's.
+    CHECK(view.shownIn(room, 0, 1).first == view.shownIn(room, 0, 1).second);
+    CHECK(view.shownIn(room, 1, 4) == std::pair<size_t, size_t>(1, 3));
+    CHECK(view.shownCount(room) == std::pair<size_t, size_t>(2, 4));
+
+    const Scene3DItem &plain = view.items().at("plain");
+    CHECK(plain.times == std::vector<double> {0.0, 1.0, 2.0, 4.0});
+    CHECK(plain.indices.size() == 12);
+    CHECK(plain.indices[0] == 1u);// face 1 first
+    CHECK(plain.indices[3] == 4u);// then face 4
+    CHECK(view.shownPoints(plain) == std::pair<size_t, size_t>(1, 3));
+    const auto notes = view.notes();
+    CHECK(std::find(notes.begin(), notes.end(), "plain: 2 of 4 faces, those within 1.1 of the time") != notes.end());
+    CHECK(std::find(notes.begin(), notes.end(), "plain: 1 left out (faces without a time)") != notes.end());
+    CHECK(std::find(notes.begin(), notes.end(), "room: 1 left out (faces with vertices or textures that aren't there)") != notes.end());
+    CHECK(view.setTimeWindow("room", std::numeric_limits<double>::infinity()));
+    CHECK(view.shownCount(room) == std::pair<size_t, size_t>(4, 4));
+  }
+
   TEST_CASE("An image sequence shows the frame nearest the time, reading ahead")
   {
     setHeadless(true);

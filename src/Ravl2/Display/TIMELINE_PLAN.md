@@ -2,7 +2,7 @@
 
 > **Status: phase 1 done (2026-12-27): `Timeline.hh`, `TimelineState.hh`, `Ui/Timeline.cc`. Phase 2's pose
 > tracks and points with times done (2026-12-27): `Timed3D.hh`. Image sequences and numbered files done
-> (2026-12-28): `ImageSequence.hh`, `IO/NumberedFiles.hh`. Phase 3's saying what isn't shown done (2026-12-28);
+> (2026-12-28): `ImageSequence.hh`, `IO/NumberedFiles.hh`. Phase 3's saying what isn't shown, and meshes (textured too) with times, done (2026-12-28);
 > picking next.** Replaces phase 7f of `PHASE7_TIMESERIES_PLAN.md`. Asked for by EnkiVision, from a
 > throwaway web page for a 143 s walk (713 pictures, ~100,000 points, a camera path, signals per picture), where
 > linking a 3D map, the picture, a timeline and a few lines of text to one moment showed map faults in minutes.
@@ -28,6 +28,7 @@ dd::imageSequence("picture", times, video);              // shows the frame at t
 dd::imageSequence("picture", openInputStream<Array<PixelRGB8, 2>>("pic/{}.jpg"));  // numbered files, frame n at n
 dd::poseTrack("map", "camera", times, cameraToWorld);   // the path, and the camera's outline at the time
 dd::timedPoints("map", "seen", points, pointTimes, {.window = 3.0});  // points seen near the time
+dd::timedMesh("map", "room", texturedMesh, faceTimes, {.window = 3.0}); // faces seen near the time
 ioSave("display://map:Name=points:PointSize=2", points); // anything else, as before
 
 // The time: set it, read it, or be told when the user moves it.
@@ -88,6 +89,9 @@ no longer cover each other.
   the cursor, with the path itself as lines.
 - **Points with times** (`timedPoints`, done): a point cloud given a time per point can show only those within a window around the
   cursor (a slider). The points are sorted by time when sent, so those shown are one run of the buffer.
+- **Meshes with times** (`timedMesh`, done 2026-12-28; asked for by EnkiVision Mac): a mesh, textured or not, with a
+  time per face shows only the faces near the cursor. Faces are sorted by time (a textured mesh's within each
+  texture's), so those shown are one run of the buffer per texture.
 
 ## Phase 3: picking and notes (about 1 day)
 
