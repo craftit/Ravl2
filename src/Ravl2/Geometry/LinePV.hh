@@ -113,14 +113,14 @@ namespace Ravl2
       }
     }
 
-    //! Returns the distance of the point 'p' from this line.
+    //! Returns the distance of the point 'p' from this line (never negative).
     [[nodiscard]] RealT distance(const Point<RealT, N> &p) const
     {
       if constexpr(N == 3) {
 	return cross<RealT>(Direction(), Point<RealT, N>(FirstPoint() - p)).norm() / Direction().norm();
       }
       if constexpr(N == 2) {
-	return cross<RealT>(Direction(), Point<RealT, N>(FirstPoint() - p)) / Direction().norm();
+	return std::abs(cross<RealT>(Direction(), Point<RealT, N>(FirstPoint() - p))) / Direction().norm();
       }
       throw std::runtime_error("Not implemented for N != 2, 3");
     }

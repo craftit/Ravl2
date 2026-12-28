@@ -303,4 +303,11 @@ namespace Ravl2
       }
     }
   }
+
+  TEST_CASE("A 2D line's distance is the same either side")
+  {
+    auto line = LinePV<float, 2>::fromPoints(toPoint<float>(0, 0), toPoint<float>(10, 0));
+    CHECK(line.distance(toPoint<float>(5, 3)) == 3.0f);
+    CHECK(line.distance(toPoint<float>(5, -3)) == 3.0f);
+  }
 }

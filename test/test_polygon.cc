@@ -404,7 +404,6 @@ namespace Ravl2
 
   TEST_CASE("Approximate Polygon")
   {
-#if 0
     SECTION("Approx Simple")
     {
       PolyLine<float,2> poly;
@@ -442,7 +441,60 @@ namespace Ravl2
       SPDLOG_INFO("Simplified: {}", simplifed);
       CHECK(simplifed.size() == 4);
     }
-#endif
+
+    // Bends to either side are kept (the 2D line distance was signed, so bends one way were lost).
+    SECTION("An L, and the L mirrored")
+    {
+      for(bool mirrored : {false, true}) {
+        PolyLine<float,2> poly;
+        for(int i = 0; i <= 50; ++i)
+          poly.push_back(mirrored ? toPoint<float>(0, i) : toPoint<float>(i, 0));
+        for(int i = 1; i <= 50; ++i)
+          poly.push_back(mirrored ? toPoint<float>(i, 50) : toPoint<float>(50, i));
+        auto simplifed = poly.approx(1.5f);
+        REQUIRE(simplifed.size() == 3);
+        CHECK(simplifed[1] == (mirrored ? toPoint<float>(0, 50) : toPoint<float>(50, 0)));
+      }
+    }
+
+    // A closed chain (last point the first) keeps its corners: the line through the ends isn't defined.
+    SECTION("A closed square as a polyline")
+    {
+      PolyLine<float,2> poly;
+      const std::array<Point<float,2>,4> corners {toPoint<float>(0, 0), toPoint<float>(50, 0), toPoint<float>(50, 50), toPoint<float>(0, 50)};
+      for(size_t c = 0; c < 4; ++c)
+        for(int i = 0; i < 50; ++i)
+          poly.push_back(corners[c] + (corners[(c + 1) % 4] - corners[c]) * (float(i) / 50.0f));
+      poly.push_back(corners[0]);
+      auto simplifed = poly.approx(1.5f);
+      REQUIRE(simplifed.size() == 5);
+      for(size_t c = 0; c < 4; ++c)
+        CHECK(simplifed[c] == corners[c]);
+      CHECK(simplifed[4] == corners[0]);
+
+      // As a polygon, the same four corners, in either direction round.
+      for(bool reversed : {false, true}) {
+        Polygon<float> polygon;
+        for(size_t k = 0; k + 1 < poly.size(); ++k)
+          polygon.push_back(poly[reversed ? poly.size() - 2 - k : k]);
+        auto approxPolygon = polygon.approx(1.5f);
+        CHECK(approxPolygon.size() == 4);
+        for(const auto &corner : corners)
+          CHECK(std::find(approxPolygon.begin(), approxPolygon.end(), corner) != approxPolygon.end());
+      }
+    }
+
+    // A point beyond a segment's end is measured from the end, not from the line through it.
+    SECTION("A spike back along the line")
+    {
+      PolyLine<float,2> poly;
+      poly.push_back(toPoint<float>(0, 0));
+      poly.push_back(toPoint<float>(20, 0));
+      poly.push_back(toPoint<float>(-10, 0));
+      poly.push_back(toPoint<float>(10, 0));
+      auto simplifed = poly.approx(1.0f);
+      CHECK(simplifed.size() == 4);
+    }
   }
 
   TEST_CASE("ConvexHull")

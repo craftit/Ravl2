@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <vector>
 #include "Ravl2/Geometry/Polygon.hh"
 #include "Ravl2/Geometry/PolyLine.hh"
@@ -15,19 +16,35 @@ namespace Ravl2
 {
   namespace detail
   {
+    //! The distance of 'p' from the segment a to b (from a, if they're the same point).
+    template <class RealT,IndexSizeT N>
+    RealT segmentDistance(const Point<RealT,N> &a, const Point<RealT,N> &b, const Point<RealT,N> &p)
+    {
+      const Vector<RealT,N> d = b - a;
+      const RealT len2 = d.squaredNorm();
+      if(len2 <= 0)
+        return (p - a).norm();
+      const RealT t = std::clamp(RealT((p - a).dot(d) / len2), RealT(0), RealT(1));
+      return (a + t * d - p).norm();
+    }
+
+    //! Douglas-Peucker: add the points between p1 and p2 (exclusive) needed to keep every point within maxDist of
+    //! the approximation. Distances are to the segment p1 to p2, not the endless line through them, so points
+    //! beyond its ends count, and a closed chain (p1 and p2 the same point) is split at its furthest point.
     template <class RealT,IndexSizeT N>
     void approxSegment(std::vector<Point<RealT,N> > &ret, auto p1, auto p2, RealT maxDist)
     {
       auto at = p1;
       auto fp = p1;
-      auto line = LinePV<RealT,N>::fromPoints(*p1, *p2);
+      const Point<RealT,N> a = *p1;
+      const Point<RealT,N> b = *p2;
       ++at;
       if(at == p2) {
         return;
       }
       RealT largestDist = maxDist;
       for(;at != p2;++at) {
-        RealT d = line.distance(*at);
+        RealT d = segmentDistance<RealT,N>(a, b, *at);
         if(d > largestDist) {
           fp = at;
           largestDist = d;

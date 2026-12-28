@@ -411,6 +411,11 @@ may have relied on or worked around: check code that uses them.
   "Pinned dependencies" in `README_dependencies.md` for how to review and update them.
 
 ### Fixed
+- `PolyLine::approx()` and `Polygon::approx()` lost bends to one side, and a closed chain kept only its ends:
+  `LinePV<RealT,2>::distance()` was signed (now never negative, as for 3D), and the distance was to the endless
+  line through a piece's ends, undefined when they're the same point. Distances are now to the segment, so a point
+  beyond its ends counts too. Results change: more points are kept. Reported by EnkiVision, where line features
+  (`detectLineSegments`) showed false diagonals across doors and windows.
 - Display: a crash at exit, about 1 run in 10 with the tiled layout: its state (and the demo plot's) was destroyed
   while the display's thread still drew. It's now never destroyed.
 - Video: in a file without timestamps that can't seek (raw H.264), the frames after a failed decoder's lost frames
