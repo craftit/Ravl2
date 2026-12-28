@@ -236,17 +236,25 @@ namespace Ravl2
 
     //! @brief Replace the MSER margin search with a caller-provided region selection rule.
     //! The selector chooses each region's levels; minSize, maxSize, border rejection and the level filter still
-    //! apply to them, but setMinAreaRatio() and setStableLevelsOnly() are not used, and minMargin only drops
-    //! regions that merge fewer than minMargin levels after they begin. See "How the settings relate" in
-    //! SegmentExtrema.md.
-    void setRegionSelector(RegionSelector selector) { mRegionSelector = std::move(selector); }
+    //! apply to them, then a ratio set with setMinAreaRatio() thins them as MSER selection does: of levels nearer
+    //! in area than that ratio, the one with the larger margin (as MSER measures it) is kept. Unset, there's no
+    //! thinning (selectorMinAreaRatio() is 1; MSER selection's default of 1.15 isn't applied). minMargin only drops regions that merge
+    //! fewer than minMargin levels after they begin. setStableLevelsOnly(true) can't be combined with a selector
+    //! (the selector chooses the levels): it throws std::invalid_argument here, and apply() throws if it was set
+    //! afterwards. See "How the settings relate" in SegmentExtrema.md.
+    void setRegionSelector(RegionSelector selector)
+    {
+      if(selector && this->stableLevelsOnly())
+        throw std::invalid_argument(stableLevelsConflict());
+      mRegionSelector = std::move(selector);
+    }
 
     //! @brief Select the levels where the area variation is a local minimum, as Nistér and Stewénius's MSER.
     //! At level i the variation is (A(i + delta) - A(i - delta)) / A(i): delta levels each side. A level is reported
     //! where that is no more than at the level below, less than at the level above, and at most maxVariation, so a
     //! region needs at least 2 * delta + 3 levels to report any. OpenCV's code measures the same (its documentation
     //! says one side); unlike it, a region isn't measured from fewer than delta levels below i, nor past its merge.
-    //! Sets a region selector (see setRegionSelector() for the settings that then don't apply).
+    //! Sets a region selector (see setRegionSelector() for how the other settings then apply).
     void selectStableLevels(int delta, double maxVariation)
     {
       if(delta <= 0 || !std::isfinite(maxVariation) || maxVariation < 0.0)
@@ -333,6 +341,8 @@ namespace Ravl2
     void selectRegions()
     {
       if(mRegionSelector) {
+        if(this->stableLevelsOnly())
+          throw std::invalid_argument(stableLevelsConflict());
         for(size_t index = 0; index < this->mLabelAlloc; ++index) {
           auto &region = this->mRegionMap[index];
           region.mThresh.clear();
@@ -345,6 +355,7 @@ namespace Ravl2
           mRegionSelector(view, selected);
           std::sort(selected.begin(), selected.end());
           selected.erase(std::unique(selected.begin(), selected.end()), selected.end());
+          int lastMargin = 0;
           for(int level : selected) {
             if(level < view.minLevel() || level > view.lastLevel())
               continue;
@@ -361,7 +372,18 @@ namespace Ravl2
             threshold.mArea = info.area;
             threshold.mPerimeter = info.perimeter;
             threshold.mEuler = info.euler;
+            // Thinned by minAreaRatio, as MSER selection: a level nearer in area to the last kept than the ratio
+            // replaces it if its margin is larger, and is dropped otherwise.
+            const int margin = mserMargin(view, level);
+            if(!region.mThresh.empty() && double(region.mThresh.back().mArea) * this->selectorMinAreaRatio() > double(info.area)) {
+              if(margin > lastMargin) {
+                region.mThresh.back() = threshold;
+                lastMargin = margin;
+              }
+              continue;
+            }
             region.mThresh.push_back(threshold);
+            lastMargin = margin;
           }
         }
         return;
@@ -406,6 +428,27 @@ namespace Ravl2
         result.push_back({level, area, perimeter, euler, 0, level >= counts.mTouchLevel});
       }
       return result;
+    }
+
+    //! The message for a selector with setStableLevelsOnly(true).
+    static const char *stableLevelsConflict()
+    {
+      return "SegmentExtremaER: setStableLevelsOnly(true) can't be used with a region selector, which chooses the "
+             "levels itself; turn one off (see \"How the settings relate\" in SegmentExtrema.md)";
+    }
+
+    //! A level's margin as MSER selection measures it: how many levels, from this one, the area stays under
+    //! area + 2.1 sqrt(area) (within the region's levels, so to its merge at most).
+    static int mserMargin(const ExtremaRegionView &view, int level)
+    {
+      const auto levels = view.levels();
+      const size_t at = size_t(level - view.minLevel());
+      const uint32_t area = levels[at].area;
+      const auto bound = intRound<double, uint32_t>(2.1 * std::sqrt(double(area))) + area;
+      size_t up = at + 1;
+      while(up < levels.size() && levels[up].area < bound)
+        ++up;
+      return int(up - at);
     }
 
     static ExtremaLevelInfo withMargin(ExtremaLevelInfo info, int margin)

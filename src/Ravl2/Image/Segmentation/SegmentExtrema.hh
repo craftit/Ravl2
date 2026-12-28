@@ -19,6 +19,8 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <cmath>
+#include <optional>
 #include <stdexcept>
 #include <bit>
 #include <vector>
@@ -190,28 +192,43 @@ namespace Ravl2
       return mRejectBorderRegions;
     }
 
-    //! @brief How far apart in area a region's thresholds must be (default 1.15).
+    //! @brief How far apart in area a region's thresholds must be.
     //! Within one region, a threshold whose area (at the start of its margin) is less than this times the last
     //! kept one's replaces it if it is more stable, and is dropped otherwise. Larger values report fewer, more
-    //! different sizes of each region: 1.25 matches OpenCV's minDiversity of 0.2. MSER selection only: ignored with
-    //! SegmentExtremaER's region selector.
+    //! different sizes of each region: 1.25 matches OpenCV's minDiversity of 0.2; 1 thins nothing. With
+    //! SegmentExtremaER's region selector it thins the levels the selector chooses the same way.
+    //! Until set, the default depends on how levels are chosen: 1.15 for MSER selection, 1 (no thinning) with a
+    //! region selector, so each keeps its results from before the ratio applied to selectors.
+    //! @throws std::invalid_argument for a ratio under 1 or not finite.
     void setMinAreaRatio(double ratio)
     {
+      if(!std::isfinite(ratio) || ratio < 1.0)
+        throw std::invalid_argument("SegmentExtrema: minAreaRatio must be finite and at least 1 (1 thins nothing)");
       mMinAreaRatio = ratio;
     }
 
-    //! The minimum area ratio between a region's thresholds.
+    //! The minimum area ratio for MSER selection: as set, else 1.15.
     [[nodiscard]] double minAreaRatio() const
     {
-      return mMinAreaRatio;
+      return mMinAreaRatio.value_or(kDefaultMinAreaRatio);
     }
+
+    //! The minimum area ratio for a region selector: as set, else 1 (no thinning).
+    [[nodiscard]] double selectorMinAreaRatio() const
+    {
+      return mMinAreaRatio.value_or(1.0);
+    }
+
+    //! MSER selection's default minimum area ratio.
+    static constexpr double kDefaultMinAreaRatio = 1.15;
 
     //! @brief Report only the most stable levels of each region (default off).
     //! Off, every level whose margin is over the minimum is a candidate, so a region that stays stable while it
     //! grows is reported every minAreaRatio() of area. On, only levels where the margin is a local maximum (the
     //! middle of a flat top) are, as in Nistér and Stewénius's and OpenCV's MSER.
     //! (Twins come from one region record: when two regions merge, the larger keeps its record and goes on.)
-    //! MSER selection only: ignored with SegmentExtremaER's region selector.
+    //! MSER selection only: SegmentExtremaER refuses it with a region selector (std::invalid_argument from
+    //! setRegionSelector() or apply()), since the selector chooses the levels.
     void setStableLevelsOnly(bool only)
     {
       mStableLevelsOnly = only;
@@ -413,7 +430,7 @@ namespace Ravl2
     bool mMaxSizeIsImageArea = true;// Set mMaxSize to the area of each image.
     bool mRejectBorderRegions = false;
     int mMinMargin = 0;
-    double mMinAreaRatio = 1.15;
+    std::optional<double> mMinAreaRatio;//!< Unset: the default for how levels are chosen.
     bool mStableLevelsOnly = false;
     const int mLimitMaxValue = 0;// Maximum image value that will be encountered.
 

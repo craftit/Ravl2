@@ -26,6 +26,14 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- **`SegmentExtremaER` with a region selector (`selectStableLevels()` too) now honours `setMinAreaRatio()` once
+  it's called**; it was ignored. Of a region's chosen levels nearer in area than the ratio, the one with the larger
+  margin is kept, as MSER selection does. If it's never called, a selector's levels aren't thinned, as before (MSER
+  selection keeps its default of 1.15). Code that calls it whatever the algorithm changes: 1.15 about halves the
+  regions the stable selector reports (278,329 to 129,984 on 15 ride pictures, delta 5, maxVariation 0.25), and
+  `setMinAreaRatio(1)` gives the old results. `setStableLevelsOnly(true)` with a selector, also ignored before, now
+  throws `std::invalid_argument` (from `setRegionSelector()`, or from `apply()` if set afterwards), and
+  `setMinAreaRatio()` throws for a ratio under 1 or not finite. See "How the settings relate" in `src/Ravl2/Image/Segmentation/SegmentExtrema.md`.
 - `TsdfVolume::fuse()`, `ViewCounts`: about 1.5x faster on Apple M1 and 2.2x on x86-64 (17 million voxels,
   640x480 views: 52 to 35 ms a view on M1, 80 to 36 ms on a Ryzen 7950X, one thread), and now the same bytes on
   arm64 and x86-64 for the same inputs (before, Eigen's arm64 kernels and fused multiply-adds made them differ at

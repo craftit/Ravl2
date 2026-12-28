@@ -1090,4 +1090,51 @@ namespace Ravl2
     CHECK_THROWS_AS(extractor.selectStableLevels(2, -0.1), std::invalid_argument);
     CHECK_THROWS_AS(extractor.selectStableLevels(2, std::numeric_limits<double>::infinity()), std::invalid_argument);
   }
+
+  TEST_CASE("SegmentExtremaER thins a selector's levels by area ratio, and refuses stable levels only")
+  {
+    // A dark cone: one region, its area growing level by level.
+    Array<uint8_t, 2> img({64, 64});
+    for(int r = 0; r < 64; ++r)
+      for(int c = 0; c < 64; ++c)
+        img[r][c] = uint8_t(std::min(250.0, 4.0 * std::hypot(r - 31.5, c - 31.5)));
+    const auto allLevels = [](const ExtremaRegionView &region, std::vector<int> &selected) {
+      for(const auto &level : region.levels())
+        selected.push_back(level.level);
+    };
+    const auto areas = [&](double ratio) {
+      SegmentExtremaER<uint8_t> extractor(1, 0, 255);
+      if(ratio > 0)// else unset
+        extractor.setMinAreaRatio(ratio);
+      extractor.setRegionSelector(allLevels);
+      std::vector<uint32_t> out;
+      extractor.apply(img, [&](const Index<2> &, const ExtremaLevelInfo &info) { out.push_back(info.area); });
+      std::sort(out.begin(), out.end());
+      return out;
+    };
+    const auto all = areas(1.0);
+    const auto thinned = areas(1.5);
+    // Unset, a selector's levels aren't thinned (MSER selection's 1.15 is its own default).
+    CHECK(areas(0) == all);
+    CHECK(areas(1.15).size() < all.size());
+    CHECK(thinned.size() > 2);
+    CHECK(thinned.size() < all.size() / 2);
+    for(size_t i = 1; i < thinned.size(); ++i)
+      CHECK(double(thinned[i]) >= 1.5 * double(thinned[i - 1]));
+
+    // Ratios that can't be meant are refused.
+    SegmentExtremaER<uint8_t> extractor;
+    CHECK_THROWS_AS(extractor.setMinAreaRatio(0.9), std::invalid_argument);
+    CHECK_THROWS_AS(extractor.setMinAreaRatio(std::numeric_limits<double>::quiet_NaN()), std::invalid_argument);
+    // Stable levels only, with a selector, whichever is set first.
+    extractor.setStableLevelsOnly(true);
+    CHECK_THROWS_AS(extractor.setRegionSelector(allLevels), std::invalid_argument);
+    CHECK_THROWS_AS(extractor.selectStableLevels(2, 0.25), std::invalid_argument);
+    extractor.setStableLevelsOnly(false);
+    extractor.selectStableLevels(2, 0.25);
+    extractor.setStableLevelsOnly(true);
+    CHECK_THROWS_AS(extractor.apply(img), std::invalid_argument);
+    extractor.setStableLevelsOnly(false);
+    CHECK_NOTHROW(extractor.apply(img));
+  }
 }// namespace Ravl2

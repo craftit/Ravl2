@@ -38,9 +38,11 @@ twins with near-copy descriptors (EnkiVision measured 40-80% on D455 frames). Tw
 all three classes through `SegmentExtremaCore`:
 
 - `setMinAreaRatio(r)` (default 1.15): how far apart in area one region's thresholds must be. 1.25 matches OpenCV's
-  minDiversity of 0.2.
+  minDiversity of 0.2; 1 thins nothing; under 1, or not finite, throws. Once set, it thins a region selector's
+  levels too; unset, a selector's aren't thinned.
 - `setStableLevelsOnly(true)`: candidates are only the levels where the margin is a local maximum (the middle of
-  a flat top), instead of every level over the minimum margin.
+  a flat top), instead of every level over the minimum margin. Refused with a region selector (see "How the
+  settings relate").
 
 On the clip (Matas, callback): 251588 thresholds by default, 198639 with a ratio of 1.25, 237099 with stable levels
 only, 194692 with both. The benchmark takes `--min-area-ratio` and `--stable-only`.
@@ -171,7 +173,8 @@ levels from each region's per-level measurements, and `thresholds()` isn't run. 
 | border rejection | regions touching the edge are dropped | the same |
 | `setLevelFilter()` | filters the levels found | filters the levels chosen |
 | `minMargin` | the stability limit: a level's margin must be over it | **not a stability limit.** It only drops a region that merged into another fewer than `minMargin` levels after it began (its history is dropped when it closes), so the selector never sees it |
-| `setMinAreaRatio()`, `setStableLevelsOnly()` | thin each region's levels | **ignored, silently**: ratios of 1.25 and 1.5 give the same regions |
+| `setMinAreaRatio()` | thins each region's levels (default 1.15) | **only once set** (default 1, no thinning, as before): thins the levels chosen the same way. Of two levels nearer in area than the ratio, the one with the larger margin (measured as MSER selection does, over the region's levels) is kept |
+| `setStableLevelsOnly()` | keeps only the levels where the margin peaks | **refused**: `std::invalid_argument` from `setRegionSelector()` (and so `selectStableLevels()`) if it's on, or from `apply()` if it was turned on afterwards. The selector chooses the levels |
 
 **`selectStableLevels(delta, maxVariation)`** is MSER as Nistér and Stewénius, and OpenCV's code, define it. At
 level *i* of a region, the area variation is
@@ -198,9 +201,6 @@ to 9 % to the count of regions on two walks (2026-12-28).
 - **Tracer follow-up:** avoid rereading corner pixels (about 2% of time with rejection). The hole-search hash sets
   were replaced on 2026-12-27.
 - **1-bit labelled bitmap in the Matas pass:** deferred, expected gain within noise.
-- **Thinning with a selector (decision pending):** `setMinAreaRatio()` and `setStableLevelsOnly()` are ignored
-  with a region selector. Either apply a near-size limit to the levels a selector chooses too (useful with the
-  stable rule), or refuse the combination with an error. Charles's call.
 - **ER selection rules (IMP-15):** need a repeatability dataset (repeated captures, controlled intensity noise and
   transforms) to judge stability; the stable rule keeps much larger regions, so use it with rejection or a lower
   maximum size.

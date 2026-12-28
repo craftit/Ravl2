@@ -517,7 +517,7 @@ namespace Ravl2
       unsigned lastInd = 0;
       for(unsigned j = 0; j < nthresh; j++) {
         auto size = chist[size_t(thresh[j].mPos)];
-        if((lastSize * mMinAreaRatio) > size) {// Is size only slightly different ?
+        if((lastSize * minAreaRatio()) > size) {// Is size only slightly different ?
           if(thresh[j].mMargin > thresh[lastInd].mMargin) {
             newthresh.back() = thresh[j];// Move threshold if margin is bigger.
             newthresh.back().mArea = chist[size_t(thresh[j].mThresh)];
