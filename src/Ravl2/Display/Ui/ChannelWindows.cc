@@ -103,7 +103,8 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
         noteWindow(ch.name, kind, aspect);
       }
       // Disable scrollbars to avoid interaction with image pan/zoom.
-      ImGuiWindowFlags wflags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+      // No keyboard navigation either: the arrows and space go to the timeline, not between the toolbar's buttons.
+      ImGuiWindowFlags wflags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs;
       if(!ImGui::Begin(ch.name.c_str(), nullptr, wflags)) {
         ImGui::End();
         return;

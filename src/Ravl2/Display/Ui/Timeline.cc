@@ -4,9 +4,14 @@
 #include <array>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <fmt/format.h>
 #include <imgui.h>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wold-style-cast"
+#include <imgui_internal.h>
+#pragma GCC diagnostic pop
 #include <implot.h>
 
 #include "Ravl2/Display/TimelineState.hh"
@@ -144,6 +149,15 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
     }
   }// namespace
 
+  bool takesTimelineKeys()
+  {
+    const ImGuiIO &io = ImGui::GetIO();
+    if(io.WantTextInput || ImGui::GetActiveID() != 0 || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+      return false;
+    const ImGuiWindow *focused = ImGui::GetCurrentContext()->NavWindow;
+    return focused == nullptr || std::string_view(focused->RootWindow->Name) != "Controls";
+  }
+
   void build(TimelineState &timeline, View &view, float fbw, float fbh, std::atomic_bool &invalidated)
   {
     if(timeline.empty())
@@ -160,7 +174,8 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
         wanted += (rows[i].kind == TimelineRow::Kind::Values ? 56.0f : 32.0f) + (i + 1 == rows.size() ? 24.0f : 0.0f) + style.ItemSpacing.y;
       noteWindow("Timeline", DockedKind::Timeline, 0.0f, wanted);
     }
-    const bool open = ImGui::Begin("Timeline");
+    // No keyboard navigation in it: the arrows and space step and play (below), not move between its buttons.
+    const bool open = ImGui::Begin("Timeline", nullptr, ImGuiWindowFlags_NoNavInputs);
     const double before = timeline.time();
     const bool wasPlaying = timeline.playing();
     if(open) {
@@ -206,19 +221,6 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
       ImGui::SameLine();
       ImGui::TextDisabled("drag or click: set the time   arrows: step   space: play   wheel: zoom");
 
-      // Keys, while this window has the focus.
-      if(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !io.WantTextInput) {
-        if(ImGui::IsKeyPressed(ImGuiKey_RightArrow))
-          timeline.step(1);
-        if(ImGui::IsKeyPressed(ImGuiKey_LeftArrow))
-          timeline.step(-1);
-        if(ImGui::IsKeyPressed(ImGuiKey_Home, false))
-          timeline.setTime(lo);
-        if(ImGui::IsKeyPressed(ImGuiKey_End, false))
-          timeline.setTime(hi);
-        if(ImGui::IsKeyPressed(ImGuiKey_Space, false))
-          timeline.setPlaying(!timeline.playing());
-      }
 
       // The rows, on one time axis, and the readout beside them.
       constexpr float readoutWidth = 240.0f;
@@ -305,6 +307,23 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
       ImGui::EndChild();
     }
     ImGui::End();
+    // Keys, whichever pane has the focus (a click on a picture or the 3D view leaves them working), but not while
+    // text is typed, a widget is held, a popup (a combo's list) is open, or the Controls have the focus: their
+    // sliders and combos use the keys. The panes take no keyboard navigation, so the keys don't move a
+    // highlight between their buttons as well.
+    if(takesTimelineKeys()) {
+      const auto [lo, hi] = timeline.range();
+      if(ImGui::IsKeyPressed(ImGuiKey_RightArrow))
+        timeline.step(1);
+      if(ImGui::IsKeyPressed(ImGuiKey_LeftArrow))
+        timeline.step(-1);
+      if(ImGui::IsKeyPressed(ImGuiKey_Home, false))
+        timeline.setTime(lo);
+      if(ImGui::IsKeyPressed(ImGuiKey_End, false))
+        timeline.setTime(hi);
+      if(ImGui::IsKeyPressed(ImGuiKey_Space, false))
+        timeline.setPlaying(!timeline.playing());
+    }
     timeline.advance(double(io.DeltaTime));// playing goes on with the window collapsed
     if(timeline.time() != before || timeline.playing() != wasPlaying)
       invalidated.store(true, std::memory_order_release);

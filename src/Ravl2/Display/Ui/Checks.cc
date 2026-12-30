@@ -34,7 +34,8 @@ namespace Ravl2::DebugDisplay::Ui::Checks
     const ImGuiViewport *vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 10.0f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(360.0f, vp->WorkSize.y * 0.45f), ImGuiCond_FirstUseEver);
-    const bool open = ImGui::Begin("Checks");
+    // No keyboard navigation: the arrows and space go to the timeline.
+    const bool open = ImGui::Begin("Checks", nullptr, ImGuiWindowFlags_NoNavInputs);
     const double before = timeline.time();
     const auto current = timeline.currentCheck();
     if(open) {

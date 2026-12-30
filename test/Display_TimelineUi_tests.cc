@@ -100,6 +100,49 @@ namespace Ravl2::DebugDisplay
     CHECK(tl.time() > playedFrom);
     press(ImGuiKey_Space);
     CHECK_FALSE(tl.playing());
+
+    // A click in another pane: the keys still step. Not with the Controls focused (their sliders use them).
+    auto paneFrame = [&]() {
+      io.DeltaTime = 1.0f / 60.0f;
+      ImGui::NewFrame();
+      ImGui::SetNextWindowPos(ImVec2(0, 0));
+      ImGui::SetNextWindowSize(ImVec2(300, 200));
+      ImGui::Begin("Controls");
+      ImGui::End();
+      ImGui::SetNextWindowPos(ImVec2(400, 0));
+      ImGui::SetNextWindowSize(ImVec2(300, 200));
+      ImGui::Begin("picture", nullptr, ImGuiWindowFlags_NoNavInputs);
+      ImGui::End();
+      Ui::Timeline::build(tl, view, 1280, 720, invalidated);
+      ImGui::Render();
+    };
+    auto clickAt = [&](ImVec2 where) {
+      io.AddMousePosEvent(where.x, where.y);
+      paneFrame();
+      io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+      paneFrame();
+      io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+      paneFrame();
+    };
+    auto pressIn = [&](ImGuiKey key) {
+      io.AddKeyEvent(key, true);
+      paneFrame();
+      io.AddKeyEvent(key, false);
+      paneFrame();
+    };
+    clickAt(ImVec2(550, 100));
+    tl.setTime(3.0);
+    pressIn(ImGuiKey_RightArrow);
+    CHECK(tl.time() == 4.0);
+    pressIn(ImGuiKey_LeftArrow);
+    pressIn(ImGuiKey_LeftArrow);
+    CHECK(tl.time() == 2.0);
+    pressIn(ImGuiKey_End);
+    CHECK(tl.time() == 10.0);
+    clickAt(ImVec2(150, 100));
+    pressIn(ImGuiKey_Home);
+    pressIn(ImGuiKey_LeftArrow);
+    CHECK(tl.time() == 10.0);
   }
 
   TEST_CASE("Checks go to their times: an item, again for its next, a time's button, previous and next")

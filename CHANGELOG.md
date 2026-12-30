@@ -26,6 +26,9 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- Display timeline keys (arrows step, Home and End, space plays) work whichever pane has the focus, not only the
+  Timeline window: not while text is typed, a widget is held, a popup is open, or the Controls have the focus.
+  Picture panes, 3D views, the Checks and the Timeline no longer take ImGui keyboard navigation.
 - **`SegmentExtremaER` with a region selector (`selectStableLevels()` too) now honours `setMinAreaRatio()` once
   it's called**; it was ignored. Of a region's chosen levels nearer in area than the ratio, the one with the larger
   margin is kept, as MSER selection does. If it's never called, a selector's levels aren't thinned, as before (MSER
