@@ -150,7 +150,7 @@ if(TARGET ravl2::Ravl2Display)
   endif()
   # The Timeline window's mouse and keys, under a bare ImGui and ImPlot context.
   if(TARGET imgui AND TARGET implot)
-    target_sources(tests PRIVATE Display_TimelineUi_tests.cc)
+    target_sources(tests PRIVATE Display_TimelineUi_tests.cc Display_Overlays_tests.cc)
     target_link_libraries(tests PRIVATE imgui implot)
   endif()
 endif()

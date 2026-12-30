@@ -649,6 +649,13 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Display overlays (`Overlays.hh`): points and line segments drawn over a channel's picture or camera view in named
+  layers, switched on and off in the Controls panel (with a key of their classes' colours). `overlay2D()` sets a
+  fixed layer; `timedOverlay2D()` draws the features of the frame nearest the timeline's time, read on demand on a
+  thread of the layer's own (frames kept and read ahead), so long sequences are never all in memory. Positions are
+  (row, col) picture pixels and stay on them under zoom and pan; colours per item, per class, or per layer.
+- `timedLines()` (`Timed3D.hh`): 3D line segments with a time each, shown near the timeline's time in the 3D view
+  and through the camera in camera views; `SetLines3D` takes a time per segment.
 - Display timeline: lists of things to look at (`timelineChecks()`, `Timeline.hh`), each item a title, an optional
   note and one or more times or spans, shown in a Checks window below the Controls. Clicking an item goes to its
   first time and again to its next; each time has a button; Previous and Next go through the lists. The item

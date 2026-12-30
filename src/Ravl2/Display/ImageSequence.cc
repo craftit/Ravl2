@@ -170,43 +170,62 @@ namespace Ravl2::DebugDisplay
 
   namespace detail
   {
-    void startImageSequence(const std::string &channel, std::vector<double> times, SequenceSource source)
+    void startSequence(const std::string &key, const std::string &what, std::vector<double> times, SequenceSource source,
+                       std::optional<std::string> timelineFrames)
     {
       if(times.empty())
-        throw std::invalid_argument(fmt::format("imageSequence '{}': no frames", channel));
+        throw std::invalid_argument(fmt::format("{}: no frames", what));
       for(size_t i = 1; i < times.size(); ++i)
         if(!(times[i - 1] < times[i]))
-          throw std::invalid_argument(fmt::format("imageSequence '{}': times must increase (at {})", channel, i));
-      (void)enqueue(std::make_shared<SetTimelineFrames>(channel, times));
+          throw std::invalid_argument(fmt::format("{}: times must increase (at {})", what, i));
+      if(timelineFrames)
+        (void)enqueue(std::make_shared<SetTimelineFrames>(*timelineFrames, times));
       auto player = std::make_unique<Player>(std::move(times), std::move(source));
       std::unique_ptr<Player> old;
       {
         std::lock_guard lock(g_playersMutex);
-        old = std::exchange(players()[channel], std::move(player));
+        old = std::exchange(players()[key], std::move(player));
       }
       // 'old' stops here, outside the lock.
+    }
+
+    bool stopSequence(const std::string &key)
+    {
+      std::unique_ptr<Player> old;
+      {
+        std::lock_guard lock(g_playersMutex);
+        const auto at = players().find(key);
+        if(at == players().end())
+          return false;
+        old = std::move(at->second);
+        players().erase(at);
+      }
+      return true;
+    }
+
+    std::optional<std::int64_t> sequenceShown(const std::string &key)
+    {
+      std::lock_guard lock(g_playersMutex);
+      const auto at = players().find(key);
+      return at == players().end() ? std::nullopt : at->second->shown();
+    }
+
+    void startImageSequence(const std::string &channel, std::vector<double> times, SequenceSource source)
+    {
+      startSequence(channel, fmt::format("imageSequence '{}'", channel), std::move(times), std::move(source), channel);
     }
   }// namespace detail
 
   bool stopImageSequence(const std::string &channel)
   {
-    std::unique_ptr<Player> old;
-    {
-      std::lock_guard lock(g_playersMutex);
-      const auto at = players().find(channel);
-      if(at == players().end())
-        return false;
-      old = std::move(at->second);
-      players().erase(at);
-    }
+    if(!detail::stopSequence(channel))
+      return false;
     (void)enqueue(std::make_shared<SetTimelineFrames>(channel, std::vector<double> {}));
     return true;
   }
 
   std::optional<std::int64_t> imageSequenceShown(const std::string &channel)
   {
-    std::lock_guard lock(g_playersMutex);
-    const auto at = players().find(channel);
-    return at == players().end() ? std::nullopt : at->second->shown();
+    return detail::sequenceShown(channel);
   }
 }// namespace Ravl2::DebugDisplay

@@ -1,3 +1,6 @@
+#include <vector>
+#include <cmath>
+#include <algorithm>
 #include <spdlog/spdlog.h>
 #include "Ravl2/Display/SetLines3D.hh"
 #include "Ravl2/Display/SetMesh3D.hh"
@@ -43,6 +46,28 @@ namespace Ravl2::DebugDisplay
       item.leftOutWhy = "segments between positions that aren't there";
       if(dropped > 0 || indices.size() % 2 != 0)
         SPDLOG_WARN("DebugDisplay: lines '{}': {} segments refer to positions there aren't{}; left out", name, dropped, indices.size() % 2 != 0 ? ", and an odd index at the end" : "");
+    }
+    // Times: the segments sorted by them, so those near a time are one run; those without one left out.
+    const size_t given = indices.empty() ? item.indices.size() / 2 : indices.size() / 2;
+    if(!times.empty() && (times.size() != given || item.leftOut > 0)) {
+      SPDLOG_WARN("DebugDisplay: lines '{}': {} times for {} segments{}; all drawn", name, times.size(), given, item.leftOut > 0 ? " (some left out)" : "");
+    } else if(!times.empty()) {
+      std::vector<size_t> order;
+      for(size_t s = 0; s < times.size(); ++s)
+        if(!std::isnan(times[s]))
+          order.push_back(s);
+      std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return times[a] < times[b]; });
+      std::vector<uint32_t> sorted;
+      sorted.reserve(2 * order.size());
+      for(size_t s : order) {
+        sorted.push_back(item.indices[2 * s]);
+        sorted.push_back(item.indices[2 * s + 1]);
+        item.times.push_back(times[s]);
+      }
+      item.leftOut = times.size() - order.size();
+      item.leftOutWhy = "segments without a time";
+      item.indices = std::move(sorted);
+      item.timeWindow = timeWindow;
     }
     viewport3D(ch).setItem(name, std::move(item));
     SPDLOG_DEBUG("DebugDisplay: lines '{}' ({} positions) on channel '{}'", name, n, channel);

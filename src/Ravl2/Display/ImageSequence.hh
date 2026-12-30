@@ -37,6 +37,18 @@ namespace Ravl2::DebugDisplay
     };
     //! Start following the time in 'channel'; replaces a sequence already there.
     void startImageSequence(const std::string &channel, std::vector<double> times, SequenceSource source);
+
+    //! @brief Follow the time under 'key' (a channel's pictures, or a layer's features): show the frame nearest
+    //! it, read on a thread of its own. With 'timelineFrames', the frames' times go to the timeline under that
+    //! name. Replaces a sequence under the key. Times must increase (else std::invalid_argument, naming 'what').
+    void startSequence(const std::string &key, const std::string &what, std::vector<double> times, SequenceSource source,
+                       std::optional<std::string> timelineFrames);
+
+    //! Stop following the time under 'key'; false if nothing was.
+    bool stopSequence(const std::string &key);
+
+    //! The frame last shown under 'key'.
+    [[nodiscard]] std::optional<std::int64_t> sequenceShown(const std::string &key);
   }// namespace detail
 
   //! @brief Show in 'channel' the frame of 'stream' nearest the timeline's time: frame n at times[n]. Times must

@@ -5,6 +5,7 @@
 //! namespace dd = Ravl2::DebugDisplay;
 //! dd::poseTrack("map", "camera", times, cameraToWorld);      // the path, and the camera at the cursor
 //! dd::timedPoints("map", "seen", points, pointTimes, {.window = 2.0});  // points seen within 2 s of the cursor
+//! dd::timedLines("map", "edges", segments, segmentTimes, {.window = 2.0});  // segments, the same way
 //! dd::timedMesh("map", "room", texturedMesh, faceTimes, {.window = 2.0});  // faces seen within 2 s
 //! @endcode
 //! Every call here is thread-safe and returns at once. The view is fitted to its first item; to fit it again, or
@@ -12,6 +13,7 @@
 //! hiding).
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -50,6 +52,19 @@ namespace Ravl2::DebugDisplay
   //! its point out. Sizes must agree (else std::invalid_argument). Sending points again under their name replaces them.
   void timedPoints(const std::string &channel, const std::string &name, std::span<const Point<float, 3>> positions,
                    std::span<const double> times, const TimedPointsStyle &style = {});
+
+  //! How line segments with times are drawn.
+  struct TimedLinesStyle {
+    double window = std::numeric_limits<double>::infinity();//!< Shown within this of the time, either side; all by default.
+    std::optional<uint32_t> colour = std::nullopt;           //!< IM_COL32 packing; white by default.
+  };
+
+  //! @brief Show line segments in a channel's 3D view with the time each was seen: only those within the style's
+  //! window of the timeline's time are drawn (a slider in the Controls panel changes it), here and in camera views
+  //! of the channel (CameraView3D.hh). 'colours', if given, is one per segment (IM_COL32). In any order; a NaN time
+  //! leaves its segment out. Sizes must agree (else std::invalid_argument). Sending them again replaces them.
+  void timedLines(const std::string &channel, const std::string &name, std::span<const std::array<Point<float, 3>, 2>> segments,
+                  std::span<const double> times, const TimedLinesStyle &style = {}, std::span<const uint32_t> colours = {});
 
   //! How a mesh with times is drawn.
   struct TimedMeshStyle {

@@ -536,7 +536,7 @@ namespace Ravl2::DebugDisplay
       if(!mHidden.contains(name) && !item.times.empty() && !std::isinf(item.timeWindow)) {
         const auto [shown, of] = shownCount(item);
         out.push_back(fmt::format("{}: {} of {} {}, those within {:.3g} of the time", name, shown, of,
-                                  item.kind == Scene3DItem::Kind::Points ? "points" : "faces", item.timeWindow));
+                                  item.kind == Scene3DItem::Kind::Points ? "points" : (item.kind == Scene3DItem::Kind::Lines ? "segments" : "faces"), item.timeWindow));
       }
       if(item.leftOut > 0)
         out.push_back(fmt::format("{}: {} left out ({})", name, item.leftOut, item.leftOutWhy));
@@ -736,9 +736,14 @@ namespace Ravl2::DebugDisplay
         if(!timedItem && !poseCamera)
           continue;
       }
-      if(item.times.empty() || item.kind == Scene3DItem::Kind::Lines) {
+      if(item.times.empty()) {
         for(const auto &p : item.positions)
           add(p);
+      } else if(item.kind == Scene3DItem::Kind::Lines) {
+        const auto [first, last] = shownPoints(item);
+        for(size_t i = 2 * first; i < 2 * last; ++i)
+          if(item.indices[i] < item.positions.size())
+            add(item.positions[item.indices[i]]);
       } else if(item.kind == Scene3DItem::Kind::Points) {
         const auto [first, last] = shownPoints(item);
         for(size_t i = first; i < last; ++i)
@@ -944,7 +949,7 @@ namespace Ravl2::DebugDisplay
       const float pointSize = source != nullptr && item.kind == Scene3DItem::Kind::Points ? source->pointSize : 1.0f;
       // Points with times: those near the current time, one run of the buffer.
       // Points, and faces of meshes, with times: those near the time, one run of the buffer.
-      const bool timed = source != nullptr && !source->times.empty() && item.kind != Scene3DItem::Kind::Lines;
+      const bool timed = source != nullptr && !source->times.empty();
       const auto [first, last] = source != nullptr ? shownPoints(*source) : std::pair<size_t, size_t>(0, 0);
       if(timed && first >= last)
         return;
@@ -981,6 +986,8 @@ namespace Ravl2::DebugDisplay
       if(bgfx::isValid(item.indices)) {
         if(timed && item.kind == Scene3DItem::Kind::Triangles)
           bgfx::setIndexBuffer(item.indices, uint32_t(3 * first), uint32_t(3 * (last - first)));
+        else if(timed && item.kind == Scene3DItem::Kind::Lines)
+          bgfx::setIndexBuffer(item.indices, uint32_t(2 * first), uint32_t(2 * (last - first)));
         else
           bgfx::setIndexBuffer(item.indices);
       }

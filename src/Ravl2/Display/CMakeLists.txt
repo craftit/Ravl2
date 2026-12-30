@@ -50,6 +50,7 @@ add_library(Ravl2Display
     Timed3D.cc Timed3D.hh
     ImageSequence.cc ImageSequence.hh
     CameraView3D.cc CameraView3D.hh
+    Overlays.cc Overlays.hh
     TimelineState.cc TimelineState.hh
     Timeline.cc Timeline.hh
     AddSeriesData.hh

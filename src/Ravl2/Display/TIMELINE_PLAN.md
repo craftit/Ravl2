@@ -77,6 +77,10 @@ no longer cover each other. Pictures and camera views are stacked in a column by
 the same width, so a photo sits above the view from its camera; the rest go beside them, and the Timeline takes
 only the height its rows need.
 
+Features over the pictures (`Overlays.hh`, done 2026-12-30): named layers of points and segments over a picture
+or camera view, fixed or a set a frame read on demand as the time moves; 3D segments with times (`timedLines()`),
+also seen through the camera.
+
 Lists of things to look at (`timelineChecks()`, done 2026-12-30): items with a title, a note and times or spans to
 compare, in a Checks window below the Controls; a click goes to an item's time (again, its next), Previous and
 Next go through them, and the item picked is marked on the timeline. Not yet: a verdict and a note typed against

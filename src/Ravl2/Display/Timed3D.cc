@@ -7,6 +7,7 @@
 #include "Ravl2/Display/Channel.hh"
 #include "Ravl2/Display/DebugDisplay.hh"
 #include "Ravl2/Display/IRenderCommand.hh"
+#include "Ravl2/Display/SetLines3D.hh"
 #include "Ravl2/Display/SetMesh3D.hh"
 #include "Ravl2/Display/SetPointCloud3D.hh"
 #include "Ravl2/Display/Viewport3DNode.hh"
@@ -63,6 +64,31 @@ namespace Ravl2::DebugDisplay
     cmd->times.assign(times.begin(), times.end());
     cmd->timeWindow = style.window;
     cmd->pointSize = style.pointSize;
+    cmd->colour = style.colour;
+    (void)enqueue(cmd);
+  }
+
+  void timedLines(const std::string &channel, const std::string &name, std::span<const std::array<Point<float, 3>, 2>> segments,
+                  std::span<const double> times, const TimedLinesStyle &style, std::span<const uint32_t> colours)
+  {
+    if(times.size() != segments.size())
+      throw std::invalid_argument(fmt::format("timedLines '{}': {} times for {} segments", name, times.size(), segments.size()));
+    if(!colours.empty() && colours.size() != segments.size())
+      throw std::invalid_argument(fmt::format("timedLines '{}': {} colours for {} segments", name, colours.size(), segments.size()));
+    auto cmd = std::make_shared<SetLines3D>(channel);
+    cmd->name = name;
+    cmd->positions.reserve(2 * segments.size());
+    for(const auto &s : segments)
+      cmd->addSegment(s[0], s[1]);
+    if(!colours.empty()) {
+      std::vector<uint32_t> perEnd;
+      perEnd.reserve(2 * colours.size());
+      for(uint32_t c : colours)
+        perEnd.insert(perEnd.end(), {c, c});
+      cmd->coloursAbgr = std::move(perEnd);
+    }
+    cmd->times.assign(times.begin(), times.end());
+    cmd->timeWindow = style.window;
     cmd->colour = style.colour;
     (void)enqueue(cmd);
   }

@@ -31,13 +31,40 @@
 #include "Ravl2/Display/Ui/Dockspace.hh"
 #include "Ravl2/Display/SetMesh3D.hh"
 #include <algorithm>
+#include <functional>
+#include <map>
 #include <cmath>
 #include <limits>
 #include "Ravl2/Types.hh"
 #include "Ravl2/Display/Grid3DOverlay.hh"
+#include "Ravl2/Display/Polyline2DNode.hh"
 
 namespace Ravl2::DebugDisplay::Ui::ChannelWindows
 {
+  void drawOverlays(ImDrawList *dl, const std::map<std::string, ChannelState::OverlayLayer> &layers,
+                    const std::function<ImVec2(float row, float col)> &toScreen)
+  {
+    for(const auto &[name, layer] : layers) {
+      if(!layer.visible)
+        continue;
+      const Features2D &f = layer.features;
+      const OverlayStyle &s = layer.style;
+      const auto colourOf = [&](const std::vector<uint32_t> &colours, const std::vector<uint16_t> &classes, size_t i) {
+        if(i < colours.size())
+          return colours[i];
+        if(i < classes.size() && classes[i] < s.classes.size())
+          return s.classes[classes[i]].colour;
+        return s.colour;
+      };
+      for(size_t i = 0; i < f.lines.size(); ++i)
+        dl->AddLine(toScreen(f.lines[i][0][0], f.lines[i][0][1]), toScreen(f.lines[i][1][0], f.lines[i][1][1]),
+                    colourOf(f.lineColours, f.lineClasses, i), s.lineWidth);
+      const float radius = 0.5f * s.pointSize;
+      for(size_t i = 0; i < f.points.size(); ++i)
+        dl->AddCircle(toScreen(f.points[i][0], f.points[i][1]), radius, colourOf(f.pointColours, f.pointClasses, i), 8, 1.5f);
+    }
+  }
+
 
   void build(uint16_t fbw, uint16_t fbh,
              ChannelRegistry &channels,
@@ -196,6 +223,11 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
             ImGui::SetCursorScreenPos(corner);
             ImGui::Image(bgfx::TextureHandle {*tex}, IMGUI_FLAGS_NONE, 0, size, ImVec2(0.0f, flipY ? 1.0f : 0.0f), ImVec2(1.0f, flipY ? 0.0f : 1.0f));
             drawn = true;
+            // The layers, on the camera's pixels: (row, col) with centres at whole numbers.
+            ImDrawList *dl = ImGui::GetWindowDrawList();
+            dl->PushClipRect(corner, ImVec2(corner.x + size.x, corner.y + size.y), true);
+            drawOverlays(dl, ch.overlays, [&](float row, float col) { return ImVec2(corner.x + (col + 0.5f) * scale, corner.y + (row + 0.5f) * scale); });
+            dl->PopClipRect();
           }
 #endif
           if(!drawn)
@@ -386,6 +418,11 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
 
           // Render the scene content (includes overlays if using CompositeNode)
           ch.sceneContent->render(rc);
+          // The layers, on the image's pixels as it's zoomed and panned.
+          drawOverlays(rc.imguiDrawList, ch.overlays, [&](float row, float col) {
+            const SDL_FPoint p = imageToScreen(rc.origin, rc.view2D, SDL_FPoint {col, row}, rc.firstPixel);
+            return ImVec2(p.x, p.y);
+          });
 #endif
         }
       }

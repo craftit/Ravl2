@@ -147,6 +147,26 @@ namespace Ravl2::DebugDisplay::Ui
         return;
       }
 
+      if(!ch.overlays.empty()) {
+        // Each layer with a box to show or hide it, what it has, and its classes' colours.
+        ImGui::SeparatorText("Layers");
+        for(auto &[name, layer] : ch.overlays) {
+          const std::string frame = layer.frame ? fmt::format(", frame {}", *layer.frame) : std::string();
+          const std::string label = fmt::format("{}: {} points, {} lines{}##layer_{}", name, layer.features.points.size(),
+                                                layer.features.lines.size(), frame, name);
+          if(ImGui::Checkbox(label.c_str(), &layer.visible))
+            invalidated.store(true, std::memory_order_release);
+          for(const auto &cls : layer.style.classes) {
+            ImGui::Indent();
+            ImGui::ColorButton(fmt::format("##{}_{}", name, cls.name).c_str(), ImGui::ColorConvertU32ToFloat4(cls.colour),
+                               ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker, ImVec2(ImGui::GetFontSize(), ImGui::GetFontSize()));
+            ImGui::SameLine();
+            ImGui::TextUnformatted(cls.name.c_str());
+            ImGui::Unindent();
+          }
+        }
+      }
+
       ImGui::SeparatorText("View");
       // Uniform scale control mapped to both axes
       float sx = ch.view2D.scaleVector()[0];

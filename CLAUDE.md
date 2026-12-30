@@ -57,7 +57,7 @@ The library is organized into modules under `src/Ravl2/`:
   (`VoxeliseMesh.hh`), triangulating points from views (`Triangulate.hh`), drawing meshes into a view (depth, face, barycentrics; `Rasterise.hh`)
 - **Display**: Debug visualization system with multiple backends (SDL2+bgfx+ImGui); a timeline with one current time
   and rows of signals (`Timeline.hh`, `TIMELINE_PLAN.md`), camera tracks, points, meshes and pictures that follow it (`Timed3D.hh`, `ImageSequence.hh`), and the scene seen
-  from a track's camera (`CameraView3D.hh`); textured meshes; volumes shown a slice at a
+  from a track's camera (`CameraView3D.hh`), features over pictures and camera views in layers (`Overlays.hh`); textured meshes; volumes shown a slice at a
   time (`SetVolume3D.hh`), meshes, points and lines in 3D views (`SetMesh3D.hh`, `SetPointCloud3D.hh`, `SetLines3D.hh`,
   `Viewport3DNode.hh`; shaders compiled in)
   - `Backends/`: Rendering backend implementations

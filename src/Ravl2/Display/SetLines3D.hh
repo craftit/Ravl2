@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <limits>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -29,6 +30,11 @@ namespace Ravl2::DebugDisplay
     bool closed = false;                             //!< For a path: join the last position to the first.
     std::optional<uint32_t> colour;                  //!< IM_COL32 packing (URL :Color=#RRGGBBAA); default white.
     std::optional<std::vector<uint32_t>> coloursAbgr;//!< Per position, IM_COL32; ignored unless one each.
+    //! A time each segment (when it was seen), or none. With times, only the segments within timeWindow of the
+    //! timeline's time are drawn (Timed3D.hh's timedLines()); a NaN time leaves its segment out. Ignored, with a
+    //! warning, unless one each.
+    std::vector<double> times;
+    double timeWindow = std::numeric_limits<double>::infinity();//!< Half the width; infinite shows all.
 
     SetLines3D() = default;
     explicit SetLines3D(std::string ch) : channel(std::move(ch)) {}

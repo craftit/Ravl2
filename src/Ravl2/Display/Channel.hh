@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -9,6 +10,7 @@
 
 #include <SDL2/SDL.h>
 
+#include "Ravl2/Display/Overlays.hh"
 #include "Ravl2/Display/TimelineState.hh"
 #include "Ravl2/Display/SetVolume3D.hh"
 #include "Ravl2/Display/ISceneNode.hh"
@@ -112,6 +114,15 @@ namespace Ravl2::DebugDisplay
 
     //! A volume shown a slice at a time (SetVolume3D), whose current slice is the base image.
     std::optional<VolumeSlices> volume;
+
+    //! Features drawn over the picture or camera view, by layer name (Overlays.hh).
+    struct OverlayLayer {
+      Features2D features;
+      OverlayStyle style;
+      bool visible = true;
+      std::optional<std::int64_t> frame;//!< A timed layer's frame shown.
+    };
+    std::map<std::string, OverlayLayer> overlays;
 
     // Single scene content node - either 2D or 3D based on viewMode
     // For 2D: typically a CompositeNode containing Image2DNode + Overlay2DNodes
