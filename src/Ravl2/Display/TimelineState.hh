@@ -9,6 +9,8 @@
 #include <utility>
 #include <vector>
 
+#include "Ravl2/Display/Timeline.hh"
+
 namespace Ravl2::DebugDisplay
 {
   //! @brief One row of the timeline: values at times, named spans, or named moments.
@@ -83,6 +85,46 @@ namespace Ravl2::DebugDisplay
     //! The range: as set, or from the first to the last time in the rows and frames; [0, 1] with nothing.
     [[nodiscard]] std::pair<double, double> range() const;
 
+    //! A list of checks, by name (timelineChecks()).
+    struct CheckList {
+      std::string name;
+      std::vector<TimelineCheck> items;
+    };
+
+    //! The check picked: its list's, item's and time's places.
+    struct CheckPlace {
+      size_t list = 0;
+      size_t item = 0;
+      size_t time = 0;
+      bool operator==(const CheckPlace &) const = default;
+    };
+
+    //! Set a list of checks under its name (replacing one of that name, keeping its place); empty removes it.
+    void setChecks(const std::string &name, std::vector<TimelineCheck> items);
+
+    //! Remove a list of checks; false if there was none.
+    bool removeChecks(const std::string &name);
+
+    //! The lists, in the order they were first sent.
+    [[nodiscard]] const std::vector<CheckList> &checks() const { return mChecks; }
+
+    //! The check picked, if any (still in its list).
+    [[nodiscard]] std::optional<CheckPlace> currentCheck() const;
+
+    //! The picked check's item, or null.
+    [[nodiscard]] const TimelineCheck *currentItem() const;
+
+    //! @brief Pick a check's time and go there (to a span's start). False, and nothing changes, if there's no
+    //! such place; an item without times is picked without moving the time.
+    bool goToCheck(CheckPlace place);
+
+    //! A click on an item: picked and at its first time, or, already picked, at its next time (round again).
+    bool clickCheck(size_t list, size_t item);
+
+    //! The next (direction > 0) or previous item through all the lists, at its first time; from none, the first or
+    //! last. False at either end.
+    bool stepCheck(int direction);
+
     //! The current time.
     [[nodiscard]] double time() const { return mTime; }
 
@@ -112,6 +154,8 @@ namespace Ravl2::DebugDisplay
 
   private:
     std::vector<TimelineRow> mRows;
+    std::vector<CheckList> mChecks;
+    std::optional<std::pair<std::string, CheckPlace>> mCurrentCheck;//!< By list name, so a list sent again keeps it.
     std::map<std::string, std::vector<double>> mFrames;
     std::optional<std::pair<double, double>> mRange;
     double mTime = 0.0;

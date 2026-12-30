@@ -9,6 +9,7 @@
 #include <implot.h>
 
 #include "Ravl2/Display/TimelineState.hh"
+#include "Ravl2/Display/Ui/Checks.hh"
 #include "Ravl2/Display/Ui/Timeline.hh"
 
 namespace Ravl2::DebugDisplay
@@ -99,6 +100,114 @@ namespace Ravl2::DebugDisplay
     CHECK(tl.time() > playedFrom);
     press(ImGuiKey_Space);
     CHECK_FALSE(tl.playing());
+  }
+
+  TEST_CASE("Checks go to their times: an item, again for its next, a time's button, previous and next")
+  {
+    TimelineState tl;
+    tl.setChecks("rebuild", {{.title = "Stairs", .times = {{116.0, 134.0}, {281.0, 300.0}}},
+                             {.title = "Bump", .note = "A step or a ramp?", .times = {{250.0, 265.0}}},
+                             {.title = "No time"}});
+    tl.setChecks("door", {{.title = "The door", .times = {{203.0}}}});
+    CHECK_FALSE(tl.currentCheck());
+    CHECK(tl.range() == std::pair {116.0, 300.0});// the checks' times are on the timeline
+
+    // An item: its first time; again: its next, then round to the first.
+    CHECK(tl.clickCheck(0, 0));
+    CHECK(tl.time() == 116.0);
+    CHECK(tl.clickCheck(0, 0));
+    CHECK(tl.time() == 281.0);
+    CHECK(tl.currentCheck()->time == 1);
+    CHECK(tl.clickCheck(0, 0));
+    CHECK(tl.time() == 116.0);
+    // Next goes through the lists in order; one without times is picked and the time stays.
+    CHECK(tl.stepCheck(1));
+    CHECK(tl.time() == 250.0);
+    CHECK(tl.currentItem()->title == "Bump");
+    CHECK(tl.stepCheck(1));
+    CHECK(tl.time() == 250.0);
+    CHECK(tl.currentItem()->title == "No time");
+    CHECK(tl.stepCheck(1));
+    CHECK(tl.time() == 203.0);
+    CHECK_FALSE(tl.stepCheck(1));// the last
+    CHECK(tl.stepCheck(-1));
+    CHECK(tl.currentItem()->title == "No time");
+    // A time's own button; no such place changes nothing.
+    CHECK(tl.goToCheck({0, 0, 1}));
+    CHECK(tl.time() == 281.0);
+    CHECK_FALSE(tl.goToCheck({0, 0, 2}));
+    CHECK_FALSE(tl.goToCheck({2, 0, 0}));
+    CHECK(tl.time() == 281.0);
+    // Sent again, a list keeps the place picked; removed, nothing is picked.
+    tl.setChecks("rebuild", {{.title = "Stairs, again", .times = {{116.0, 134.0}, {281.0, 300.0}}}});
+    REQUIRE(tl.currentItem() != nullptr);
+    CHECK(tl.currentItem()->title == "Stairs, again");
+    CHECK(tl.removeChecks("rebuild"));
+    CHECK_FALSE(tl.currentCheck());
+    tl.setChecks("door", {});
+    CHECK(tl.checks().empty());
+
+    // Through the window: a click on an item's title goes to its first time, a time's button to that time.
+    struct Contexts {
+      Contexts() { ImGui::CreateContext(); }
+      ~Contexts() { ImGui::DestroyContext(); }
+      Contexts(const Contexts &) = delete;
+      Contexts &operator=(const Contexts &) = delete;
+    } contexts;
+    ImGuiIO &io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280, 720);
+    io.IniFilename = nullptr;
+    unsigned char *pixels = nullptr;
+    int width = 0;
+    int height = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    tl.setChecks("rebuild", {{.title = "Stairs", .times = {{116.0, 134.0}, {281.0, 300.0}}},
+                             {.title = "Bump", .note = "A step or a ramp?", .times = {{250.0, 265.0}}}});
+    std::atomic_bool invalidated {false};
+    auto frame = [&]() {
+      io.DeltaTime = 1.0f / 60.0f;
+      ImGui::NewFrame();
+      Ui::Checks::build(tl, invalidated);
+      ImGui::Render();
+    };
+    auto click = [&](ImVec2 at) {
+      io.AddMousePosEvent(at.x, at.y);
+      frame();
+      io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+      frame();
+      io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+      frame();
+    };
+    frame();
+    frame();
+    ImGuiWindow *items = nullptr;
+    for(ImGuiWindow *w : ImGui::GetCurrentContext()->Windows)
+      if(std::string(w->Name).find("##items") != std::string::npos)
+        items = w;
+    REQUIRE(items != nullptr);
+    const float lineHeight = ImGui::GetTextLineHeightWithSpacing();
+    const ImVec2 top = items->InnerRect.Min;
+    // The first item's title; then the second time's button of the first item, on the line below it.
+    // Under the list's name: the title's line, then the times' buttons.
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const float titleY = top.y + ImGui::GetFontSize() + 2.0f * style.SeparatorTextPadding.y + style.ItemSpacing.y + 0.5f * ImGui::GetFontSize();
+    click(ImVec2(top.x + 60.0f, titleY));
+    CHECK(tl.time() == 116.0);
+    CHECK(invalidated.load());
+    REQUIRE(tl.currentItem() != nullptr);
+    CHECK(tl.currentItem()->title == "Stairs");
+    const std::string first = "116.0 - 134.0";
+    const float buttonX = top.x + ImGui::CalcTextSize(first.c_str()).x + 2.0f * ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ItemSpacing.x + 20.0f;
+    click(ImVec2(buttonX, titleY + lineHeight));
+    CHECK(tl.time() == 281.0);
+    // Next, at the top of the window.
+    ImGuiWindow *window = ImGui::FindWindowByName("Checks");
+    REQUIRE(window != nullptr);
+    const ImVec2 next(window->InnerRect.Min.x + ImGui::CalcTextSize("< Previous").x + 2.0f * ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ItemSpacing.x + 15.0f,
+                      window->InnerRect.Min.y + 0.5f * ImGui::GetFrameHeight());
+    click(next);
+    CHECK(tl.time() == 250.0);
+    CHECK(tl.currentItem()->title == "Bump");
   }
 }// namespace Ravl2::DebugDisplay
 
@@ -227,12 +336,18 @@ namespace Ravl2::DebugDisplay
                                {"map", Ui::DockedKind::Channel, 0.0f},
                                {"photo", Ui::DockedKind::Picture, 16.0f / 9.0f}};
     float timelineHeight = 110.0f;
+    bool showChecksWindow = false;
     auto frame = [&]() {
       io.DeltaTime = 1.0f / 60.0f;
       ImGui::NewFrame();
       Ui::buildDockspace();
       ImGui::Begin("Controls");
       ImGui::End();
+      Ui::showChecks(showChecksWindow);
+      if(showChecksWindow) {
+        ImGui::Begin("Checks");
+        ImGui::End();
+      }
       for(const auto &p : panes) {
         Ui::noteWindow(p.name, p.kind, p.aspect);
         ImGui::Begin(p.name.c_str());
@@ -275,6 +390,14 @@ namespace Ravl2::DebugDisplay
       frame();
     CHECK(rect("photo").Max.x <= rect("seen").Min.x + 1.0f);
     CHECK(rect("Timeline").GetHeight() <= 0.42f * 720.0f + 2.0f);
+
+    // A Checks window goes below the Controls, in the left column.
+    showChecksWindow = true;
+    for(int i = 0; i < 4; ++i)
+      frame();
+    CHECK(rect("Checks").Min.y >= rect("Controls").Max.y - 1.0f);
+    CHECK(std::abs(rect("Checks").Min.x - rect("Controls").Min.x) <= 1.0f);
+    CHECK(rect("Checks").Max.y > 700.0f);
     Ui::forgetWindows();
   }
 }// namespace Ravl2::DebugDisplay

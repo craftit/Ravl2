@@ -35,6 +35,9 @@ namespace Ravl2::DebugDisplay::Ui
   //! Make the tiled layout again on the next frame, whatever the user has moved.
   void retile();
 
+  //! Note whether the Checks window is shown, each frame: it's tiled below the Controls while it is.
+  void showChecks(bool shown);
+
   //! Forget the windows noted, as at the start (for tests); the layout is made again from those noted next.
   void forgetWindows();
 }// namespace Ravl2::DebugDisplay::Ui

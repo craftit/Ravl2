@@ -101,6 +101,106 @@ namespace Ravl2::DebugDisplay
     mRange = std::pair(std::min(start, end), std::max(start, end));
   }
 
+  void TimelineState::setChecks(const std::string &name, std::vector<TimelineCheck> items)
+  {
+    if(items.empty()) {
+      removeChecks(name);
+      return;
+    }
+    const auto at = std::find_if(mChecks.begin(), mChecks.end(), [&](const CheckList &l) { return l.name == name; });
+    if(at == mChecks.end())
+      mChecks.push_back(CheckList {name, std::move(items)});
+    else
+      at->items = std::move(items);
+  }
+
+  bool TimelineState::removeChecks(const std::string &name)
+  {
+    const auto at = std::find_if(mChecks.begin(), mChecks.end(), [&](const CheckList &l) { return l.name == name; });
+    if(at == mChecks.end())
+      return false;
+    mChecks.erase(at);
+    if(mCurrentCheck && mCurrentCheck->first == name)
+      mCurrentCheck.reset();
+    return true;
+  }
+
+  std::optional<TimelineState::CheckPlace> TimelineState::currentCheck() const
+  {
+    if(!mCurrentCheck)
+      return std::nullopt;
+    for(size_t l = 0; l < mChecks.size(); ++l) {
+      if(mChecks[l].name != mCurrentCheck->first)
+        continue;
+      CheckPlace place = mCurrentCheck->second;
+      place.list = l;
+      if(place.item >= mChecks[l].items.size())
+        return std::nullopt;
+      if(place.time >= mChecks[l].items[place.item].times.size())
+        place.time = 0;
+      return place;
+    }
+    return std::nullopt;
+  }
+
+  const TimelineCheck *TimelineState::currentItem() const
+  {
+    const auto place = currentCheck();
+    return place ? &mChecks[place->list].items[place->item] : nullptr;
+  }
+
+  bool TimelineState::goToCheck(CheckPlace place)
+  {
+    if(place.list >= mChecks.size() || place.item >= mChecks[place.list].items.size())
+      return false;
+    const TimelineCheck &item = mChecks[place.list].items[place.item];
+    if(item.times.empty())
+      place.time = 0;
+    else if(place.time >= item.times.size())
+      return false;
+    mCurrentCheck = std::pair {mChecks[place.list].name, place};
+    if(!item.times.empty())
+      setTime(item.times[place.time].start);
+    return true;
+  }
+
+  bool TimelineState::clickCheck(size_t list, size_t item)
+  {
+    CheckPlace place {list, item, 0};
+    if(const auto current = currentCheck(); current && current->list == list && current->item == item) {
+      const size_t n = mChecks[list].items[item].times.size();
+      place.time = n > 0 ? (current->time + 1) % n : 0;
+    }
+    return goToCheck(place);
+  }
+
+  bool TimelineState::stepCheck(int direction)
+  {
+    // All the items in one sequence: the current one's place in it, then the next or previous.
+    std::vector<std::pair<size_t, size_t>> all;
+    for(size_t l = 0; l < mChecks.size(); ++l)
+      for(size_t i = 0; i < mChecks[l].items.size(); ++i)
+        all.emplace_back(l, i);
+    if(all.empty() || direction == 0)
+      return false;
+    std::optional<size_t> at;
+    if(const auto current = currentCheck())
+      at = size_t(std::find(all.begin(), all.end(), std::pair {current->list, current->item}) - all.begin());
+    size_t next = 0;
+    if(!at)
+      next = direction > 0 ? 0 : all.size() - 1;
+    else if(direction > 0) {
+      if(*at + 1 >= all.size())
+        return false;
+      next = *at + 1;
+    } else {
+      if(*at == 0)
+        return false;
+      next = *at - 1;
+    }
+    return goToCheck(CheckPlace {all[next].first, all[next].second, 0});
+  }
+
   std::pair<double, double> TimelineState::range() const
   {
     if(mRange)
@@ -121,6 +221,13 @@ namespace Ravl2::DebugDisplay
       lo = std::min(lo, times.front());
       hi = std::max(hi, times.back());
     }
+    // The checks' times too, so each is on the timeline.
+    for(const auto &list : mChecks)
+      for(const auto &item : list.items)
+        for(const auto &span : item.times) {
+          lo = std::min(lo, span.start);
+          hi = std::max(hi, span.end.value_or(span.start));
+        }
     if(!(lo <= hi))
       return {0.0, 1.0};
     if(lo == hi)

@@ -646,6 +646,10 @@ may have relied on or worked around: check code that uses them.
   `submodule.recurse=true`; ImGui header warnings broke `-Werror` builds.
 
 ### Added
+- Display timeline: lists of things to look at (`timelineChecks()`, `Timeline.hh`), each item a title, an optional
+  note and one or more times or spans, shown in a Checks window below the Controls. Clicking an item goes to its
+  first time and again to its next; each time has a button; Previous and Next go through the lists. The item
+  picked is highlighted and its times marked on the timeline. Sending a list again under its name replaces it.
 - Display tiled layout: pictures and camera views are stacked in a column by their shape (pictures first, then
   camera views, each the same width, so a photo and the view from its camera can be compared by eye), with the
   other windows beside them; with only pictures, a column or a row, whichever shows them larger. The Timeline

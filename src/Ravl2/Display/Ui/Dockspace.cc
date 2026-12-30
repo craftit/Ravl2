@@ -30,6 +30,7 @@ namespace Ravl2::DebugDisplay::Ui
       std::vector<Window> channels;//!< In the order they appeared.
       bool timeline = false;
       float timelineHeight = 0.0f;
+      bool checks = false;
     };
 
     //! Never destroyed: the display's thread draws until the process ends, after static destructors have run.
@@ -102,6 +103,14 @@ namespace Ravl2::DebugDisplay::Ui
       ImGuiID area = 0;
       const float controlsShare = std::clamp(kControlsWidth / std::max(vp->WorkSize.x, 1.0f), 0.15f, 0.5f);
       ImGui::DockBuilderSplitNode(root, ImGuiDir_Left, controlsShare, &left, &area);
+      if(l.checks) {
+        // The Checks below the Controls.
+        ImGuiID controls = 0;
+        ImGuiID checks = 0;
+        ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.55f, &checks, &controls);
+        ImGui::DockBuilderDockWindow("Checks", checks);
+        left = controls;
+      }
       ImGui::DockBuilderDockWindow("Controls", left);
       ImVec2 areaSize(vp->WorkSize.x * (1.0f - controlsShare), vp->WorkSize.y);
       if(l.timeline) {
@@ -226,9 +235,19 @@ namespace Ravl2::DebugDisplay::Ui
     layout().dirty = true;
   }
 
+  void showChecks(bool shown)
+  {
+    Layout &l = layout();
+    if(l.checks != shown) {
+      l.checks = shown;
+      l.dirty = true;
+    }
+  }
+
   void forgetWindows()
   {
     Layout &l = layout();
+    l.checks = false;
     l.channels.clear();
     l.timeline = false;
     l.timelineHeight = 0.0f;

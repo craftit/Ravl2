@@ -258,6 +258,24 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
             dl->AddText(ImVec2(at.x + 2.0f, at.y), IM_COL32(230, 230, 230, 255), label.c_str());
             ImPlot::PopPlotClipRect();
           }
+          // The check picked: its spans shaded, its moments a line.
+          if(const TimelineCheck *check = timeline.currentItem()) {
+            ImDrawList *dl = ImPlot::GetPlotDrawList();
+            const float top = ImPlot::GetPlotPos().y;
+            const float bottom = top + ImPlot::GetPlotSize().y;
+            ImPlot::PushPlotClipRect();
+            for(const TimeSpan &span : check->times) {
+              const float x0 = ImPlot::PlotToPixels(span.start, 0.0).x;
+              if(span.end) {
+                const float x1 = std::max(x0 + 2.0f, ImPlot::PlotToPixels(*span.end, 0.0).x);
+                dl->AddRectFilled(ImVec2(x0, top), ImVec2(x1, bottom), IM_COL32(70, 150, 230, 60));
+                dl->AddRect(ImVec2(x0, top), ImVec2(x1, bottom), IM_COL32(70, 150, 230, 160));
+              } else {
+                dl->AddLine(ImVec2(x0, top), ImVec2(x0, bottom), IM_COL32(70, 150, 230, 200), 2.0f);
+              }
+            }
+            ImPlot::PopPlotClipRect();
+          }
           // The cursor, to drag; a click elsewhere (not a pan) puts it there.
           double t = timeline.time();
           bool held = false;

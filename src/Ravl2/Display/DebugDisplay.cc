@@ -28,6 +28,7 @@
 #include "Ravl2/Display/Ui/ChannelWindows.hh"
 #include "Ravl2/Display/Ui/StatusBar.hh"
 #include "Ravl2/Display/Ui/Plots.hh"
+#include "Ravl2/Display/Ui/Checks.hh"
 #include "Ravl2/Display/Ui/Timeline.hh"
 #include "Ravl2/Display/Timeline.hh"
 #include "Ravl2/Display/InputController2D.hh"
@@ -974,6 +975,8 @@ namespace Ravl2::DebugDisplay
 
         // The timeline, when it has rows; then those who asked are told if the time moved.
         Ui::Timeline::build(g_channels.timeline, g_timelineView, static_cast<float>(fbw), static_cast<float>(fbh), g_invalidated);
+        // Its lists of things to look at, when there are any.
+        Ui::Checks::build(g_channels.timeline, g_invalidated);
 
         // Bottom status bar with live inspector info
         Ui::StatusBar::build(g_lastRects, g_imageOrigins, g_channels);

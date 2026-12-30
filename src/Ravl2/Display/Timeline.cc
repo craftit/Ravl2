@@ -1,6 +1,7 @@
 #include "Ravl2/Display/Timeline.hh"
 
 #include <atomic>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -41,6 +42,13 @@ namespace Ravl2::DebugDisplay
       double time;
       explicit SetTimelineTime(double t) : time(t) {}
       void apply(ChannelRegistry &channels) override { channels.timeline.setTime(time); }
+    };
+
+    struct SetTimelineChecks final : IRenderCommand {
+      std::string name;
+      std::vector<TimelineCheck> items;
+      SetTimelineChecks(std::string n, std::vector<TimelineCheck> i) : name(std::move(n)), items(std::move(i)) {}
+      void apply(ChannelRegistry &channels) override { channels.timeline.setChecks(name, std::move(items)); }
     };
 
     struct SetTimelineRange final : IRenderCommand {
@@ -108,6 +116,24 @@ namespace Ravl2::DebugDisplay
     r.times.assign(times.begin(), times.end());
     labelsFor(r, names);
     send(std::move(r));
+  }
+
+  void timelineChecks(const std::string &list, std::vector<TimelineCheck> items)
+  {
+    for(size_t i = 0; i < items.size(); ++i) {
+      const TimelineCheck &item = items[i];
+      if(item.title.empty())
+        throw std::invalid_argument(fmt::format("Timeline checks '{}': item {} has no title", list, i));
+      for(const TimeSpan &span : item.times)
+        if(!std::isfinite(span.start) || (span.end && !(std::isfinite(*span.end) && *span.end >= span.start)))
+          throw std::invalid_argument(fmt::format("Timeline checks '{}': '{}' has a time that isn't finite, or ends before it starts", list, item.title));
+    }
+    (void)enqueue(std::make_shared<SetTimelineChecks>(list, std::move(items)));
+  }
+
+  void removeTimelineChecks(const std::string &list)
+  {
+    (void)enqueue(std::make_shared<SetTimelineChecks>(list, std::vector<TimelineCheck> {}));
   }
 
   void removeTimelineRow(const std::string &row)

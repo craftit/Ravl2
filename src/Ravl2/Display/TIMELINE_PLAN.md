@@ -77,6 +77,11 @@ no longer cover each other. Pictures and camera views are stacked in a column by
 the same width, so a photo sits above the view from its camera; the rest go beside them, and the Timeline takes
 only the height its rows need.
 
+Lists of things to look at (`timelineChecks()`, done 2026-12-30): items with a title, a note and times or spans to
+compare, in a Checks window below the Controls; a click goes to an item's time (again, its next), Previous and
+Next go through them, and the item picked is marked on the timeline. Not yet: a verdict and a note typed against
+each, handed back to the program; a 3D place or view to go to with the time.
+
 ## Phase 2: things that follow the time (about 2 days)
 
 - **Image sequences** (`imageSequence`, done; times from `TimedImage` streams and live streams not yet): a channel given times and a RavlIO input stream

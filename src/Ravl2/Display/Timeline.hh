@@ -14,6 +14,12 @@
 //! dd::timelineEvents("loop closed", loopTimes);
 //! dd::onTimeChanged([](double t) { SPDLOG_INFO("at {:.2f} s", t); });
 //! dd::setTime(12.5);
+//! // Places to look at, listed under the Controls: a click goes to the time.
+//! dd::timelineChecks("after rebuild", {
+//!   {.title = "Do the two trips on the stairs line up?", .times = {{116, 134}, {281, 300}}},
+//!   {.title = "Half a metre bump on the ground floor", .note = "A step or a ramp?", .times = {{250, 265}}},
+//!   {.title = "The door", .times = {{203.0}}},   // a moment: no end
+//! });
 //! @endcode
 //! Times are seconds, or frame numbers (0, 1, 2...): anything that increases. Every call here is thread-safe
 //! and returns at once.
@@ -25,6 +31,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace Ravl2::DebugDisplay
 {
@@ -50,6 +57,29 @@ namespace Ravl2::DebugDisplay
 
   //! Remove a row of the timeline.
   void removeTimelineRow(const std::string &row);
+
+  //! A span of time, or a moment (no end).
+  struct TimeSpan {
+    double start = 0.0;
+    std::optional<double> end = std::nullopt;
+  };
+
+  //! Something to look at: a title, an optional note, and the times or spans it's about (two to compare, say).
+  struct TimelineCheck {
+    std::string title;
+    std::string note = {};
+    std::vector<TimeSpan> times = {};
+  };
+
+  //! @brief Show a list of things to look at, under a name, in a Checks window below the Controls: clicking one
+  //! goes to its first time, clicking it again to its next; each time has a button of its own, and Previous and
+  //! Next go through the list. The one picked is highlighted, and its times marked on the timeline. Sending a
+  //! list again under its name replaces it; an empty one removes it. Each item needs a title; times must be
+  //! finite, and an end no earlier than its start (else std::invalid_argument).
+  void timelineChecks(const std::string &list, std::vector<TimelineCheck> items);
+
+  //! Remove a list of checks.
+  void removeTimelineChecks(const std::string &list);
 
   //! Set the range the timeline shows and steps through; by default it's that of the rows.
   void setTimeRange(double start, double end);
