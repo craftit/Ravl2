@@ -10,10 +10,12 @@
 //! dd::timedOverlay2D("seen", "corners", times, ...);   // the same pixels on the view from the camera
 //! dd::overlay2D("picture", "grid", gridLines, {.colour = 0xff00ff00u});   // fixed: green
 //! @endcode
-//! Positions are the picture's pixels as (row, col), Ravl2's order (not OpenCV's (x, y)), with pixel centres at
-//! whole numbers, in the image's own coordinates (an image whose range starts at (100, 200) has its first pixel
-//! there); on a camera view, the camera's pixels from (0, 0). They stay on their pixels as the view is zoomed and
-//! panned. Colours are IM_COL32 packing (0xAABBGGRR). Calls are thread-safe and return at once.
+//! Positions are the pixels of the picture shown, as (row, col), Ravl2's order (not OpenCV's (x, y)), with pixel
+//! centres at whole numbers, in the image's own coordinates (an image whose range starts at (100, 200) has its
+//! first pixel there); on a camera view, the pixels of its CameraIntrinsics (width x height) from (0, 0). Features
+//! measured on a picture of another size must be scaled to the one shown first (from 1600 wide to a 960 wide
+//! picture: times 0.6); nothing here scales them. They stay on their pixels as the view is zoomed and panned.
+//! Colours are IM_COL32 packing (0xAABBGGRR). Calls are thread-safe and return at once.
 #pragma once
 
 #include <array>
