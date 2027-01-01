@@ -548,7 +548,15 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
               vp3d->setTime(pick->time);
               invalidated.store(true, std::memory_order_release);
             } else if(!ImGui::IsItemActive()) {
-              ImGui::SetTooltip("%s: %.3f (click to go there)", pick->track.c_str(), pick->time);
+              // Where a click would go: a ring on the path, and its time.
+              ImDrawList *dl = ImGui::GetWindowDrawList();
+              const ImVec2 ring(childPos.x + pick->pixel.x(), childPos.y + pick->pixel.y());
+              dl->AddCircle(ring, 6.0f, IM_COL32(0, 0, 0, 200), 16, 4.0f);
+              dl->AddCircle(ring, 6.0f, IM_COL32(255, 255, 255, 255), 16, 2.0f);
+              if(pick->passes > 1)
+                ImGui::SetTooltip("%s: %.3f (click to go there; of %zu passes here, the nearest the time)", pick->track.c_str(), pick->time, pick->passes);
+              else
+                ImGui::SetTooltip("%s: %.3f (click to go there)", pick->track.c_str(), pick->time);
             }
           }
         }

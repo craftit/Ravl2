@@ -1051,7 +1051,8 @@ namespace Ravl2::DebugDisplay
     const Eigen::Matrix4f m = cam.buildProjMatrix() * cam.buildViewMatrix();
     const Eigen::Matrix3f u = upRotation(mUp);
     const Eigen::Vector2f at(x, y);
-    std::optional<PathPick> best;
+    // Each pass: its point nearest on screen.
+    std::vector<PathPick> passes;
     for(const auto &[name, entry] : mTracks) {
       if(mHidden.contains(name))
         continue;
@@ -1062,14 +1063,27 @@ namespace Ravl2::DebugDisplay
         const Eigen::Vector4f clip = m * (u * t.centres[i]).homogeneous();
         px[i] = Eigen::Vector3f((clip.x() / clip.w() + 1.0f) * 0.5f * float(rect.w), (1.0f - clip.y() / clip.w()) * 0.5f * float(rect.h), clip.w());
       }
-      const auto consider = [&](float pixels, double time) {
-        if(pixels <= radius && (!best || pixels < best->pixels))
-          best = PathPick {name, time, pixels};
+      // Along the path, pose, segment, pose...: a pass is a run of them within reach.
+      std::optional<PathPick> pass;
+      const auto endPass = [&]() {
+        if(pass)
+          passes.push_back(std::move(*pass));
+        pass.reset();
+      };
+      const auto consider = [&](float pixels, double time, const Eigen::Vector3f &world, const Eigen::Vector2f &pixel) {
+        if(pixels > radius) {
+          endPass();
+          return;
+        }
+        if(!pass || pixels < pass->pixels)
+          pass = PathPick {name, time, pixels, world, pixel, 0};
       };
       for(size_t i = 0; i < px.size(); ++i) {
-        if(!(px[i].z() > 0.0f))
+        if(!(px[i].z() > 0.0f)) {
+          endPass();
           continue;
-        consider((px[i].head<2>() - at).norm(), t.times[i]);
+        }
+        consider((px[i].head<2>() - at).norm(), t.times[i], t.centres[i], px[i].head<2>());
         if(i + 1 == px.size() || !(px[i + 1].z() > 0.0f))
           continue;
         // The nearest point on the segment on screen, then its place along the segment in 3D (perspective
@@ -1083,10 +1097,22 @@ namespace Ravl2::DebugDisplay
         const float w0 = px[i].z();
         const float w1 = px[i + 1].z();
         const float along = (s / w1) / ((1.0f - s) / w0 + s / w1);
-        consider((a + s * d - at).norm(), t.times[i] + double(along) * (t.times[i + 1] - t.times[i]));
+        consider((a + s * d - at).norm(), t.times[i] + double(along) * (t.times[i + 1] - t.times[i]),
+                 t.centres[i] + along * (t.centres[i + 1] - t.centres[i]), a + s * d);
       }
+      endPass();
     }
-    return best;
+    if(passes.empty())
+      return std::nullopt;
+    // The pass nearest the time; of two as near, the nearer on screen.
+    const auto best = std::min_element(passes.begin(), passes.end(), [&](const PathPick &p, const PathPick &q) {
+      const double dp = std::abs(p.time - mTime);
+      const double dq = std::abs(q.time - mTime);
+      return dp != dq ? dp < dq : p.pixels < q.pixels;
+    });
+    PathPick pick = *best;
+    pick.passes = passes.size();
+    return pick;
   }
 
   const PoseTrack3D *Viewport3DNode::poseTrack(const std::string &track) const

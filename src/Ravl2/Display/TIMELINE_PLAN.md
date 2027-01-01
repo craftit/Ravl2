@@ -111,7 +111,8 @@ each, handed back to the program; a 3D place or view to go to with the time.
 ## Phase 3: picking and notes (about 1 day)
 
 - **Clicking in 3D** (paths done 2026-12-28): a click within 8 pixels of a pose track's path sets the time there
-  (in proportion between poses, in 3D); hovering says it. Timed points and faces not yet.
+  (in proportion between poses, in 3D); hovering rings the place and says the time. Where the path passes more
+  than once, the pass nearest the current time is picked. Timed points and faces not yet.
 - **Hidden data said on screen** (done): missing values and gaps between spans drawn and read as such; the 3D
   view says what's hidden ("2 items hidden", points outside a time
   window), so a hidden ceiling doesn't look like missing points.

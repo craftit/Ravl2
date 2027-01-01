@@ -426,6 +426,40 @@ namespace Ravl2::DebugDisplay
       view.setVisible("walk", false);
       CHECK_FALSE(view.pickPath(between->x(), between->y()));
     }
+
+    // Out along x from 0 to 10 s, and back beside itself from 10 to 20 s: where both pass, the pass nearest the
+    // view's time is picked, at the nearest point on screen of that pass.
+    PoseTrack3D there;
+    for(int i = 0; i <= 8; ++i) {
+      there.times.push_back(2.5 * i);
+      there.centres.push_back(i <= 4 ? Eigen::Vector3f(float(i), 0, 0) : Eigen::Vector3f(float(8 - i), 0.02f, 0));
+    }
+    there.rotations.assign(there.times.size(), Eigen::Matrix3f::Identity());
+    Viewport3DNode view;
+    view.setPoseTrack("walk", there);
+    view.setViewportRect(0, 0, 400, 300);
+    view.fitCamera();
+    const auto middle = view.toPixel(Eigen::Vector3f(2.0f, 0.0f, 0.0f));
+    REQUIRE(middle);
+    view.setTime(2.0);
+    auto pick = view.pickPath(middle->x(), middle->y());
+    REQUIRE(pick);
+    CHECK(pick->passes == 2);
+    CHECK(std::abs(pick->time - 5.0) < 0.2);
+    CHECK((pick->world - Eigen::Vector3f(2.0f, 0.0f, 0.0f)).norm() < 0.05f);
+    CHECK((pick->pixel - *middle).norm() <= pick->pixels + 1e-3f);
+    view.setTime(18.0);
+    pick = view.pickPath(middle->x(), middle->y());
+    REQUIRE(pick);
+    CHECK(std::abs(pick->time - 15.0) < 0.2);
+    CHECK(pick->world.y() > 0.01f);
+    // Near the far end, where the path turns, it's one pass.
+    const auto end = view.toPixel(Eigen::Vector3f(4.0f, 0.0f, 0.0f));
+    REQUIRE(end);
+    pick = view.pickPath(end->x(), end->y());
+    REQUIRE(pick);
+    CHECK(pick->passes == 1);
+    CHECK(std::abs(pick->time - 10.0) < 0.2);
   }
 
   TEST_CASE("An image sequence shows the frame nearest the time, reading ahead")

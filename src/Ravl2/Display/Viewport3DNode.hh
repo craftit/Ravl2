@@ -260,11 +260,16 @@ namespace Ravl2::DebugDisplay
       std::string track;    //!< The track's name.
       double time = 0;      //!< The time there: between two poses, in proportion along the path between them.
       float pixels = 0;     //!< How far from the path the point picked was, in pixels.
+      Eigen::Vector3f world = Eigen::Vector3f::Zero();//!< The point on the path (world coordinates).
+      Eigen::Vector2f pixel = Eigen::Vector2f::Zero();//!< Its pixel in the view, from its top left.
+      size_t passes = 0;    //!< How many times the paths pass within 'radius' (this one among them).
     };
 
     //! @brief Where pixel (x, y) of the view (from its top left, as rect gives its size) is on a shown pose track's
-    //! path, as the orbit camera draws it: the nearest point on screen, within 'radius' pixels; none if there's
-    //! none that near. Parts of the path behind the camera aren't picked.
+    //! path, as the orbit camera draws it. Each pass of a path within 'radius' pixels (a run of it that near: where
+    //! paths cross or come back, there are several) offers its point nearest on screen; of those, the one whose
+    //! time is nearest the view's time (time()) is picked, so a click stays on the trip being watched. None if no
+    //! path is that near. Parts of a path behind the camera aren't picked.
     [[nodiscard]] std::optional<PathPick> pickPath(float x, float y, float radius = 8.0f) const;
 
     //! A world point's pixel in the view (from its top left), as the orbit camera draws it; none if it's behind

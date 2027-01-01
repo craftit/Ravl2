@@ -26,6 +26,9 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- Display 3D views: where a camera's path passes a click more than once (crossing itself, or coming back), the
+  pass whose time is nearest the current time is picked, so a click stays on the trip being watched; hovering
+  shows a ring where a click would go, and says when there were several passes.
 - Display timeline keys (arrows step, Home and End, space plays) work whichever pane has the focus, not only the
   Timeline window: not while text is typed, a widget is held, a popup is open, or the Controls have the focus.
   Picture panes, 3D views, the Checks and the Timeline no longer take ImGui keyboard navigation.
