@@ -26,6 +26,12 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- Display window: opens at 80 % of the screen's usable area (at least 1280 x 720 where it fits) instead of always
+  1280 x 720, or at `RAVL2_DISPLAY_SIZE=WxH`; text and widgets are scaled to the screen (the usable height over
+  1080, to a quarter: 2 on a 4K screen, 1 on a Mac's Retina screen, whose size is in points), or by
+  `RAVL2_DISPLAY_SCALE`. The font is made at that size, so it stays sharp. Overlay rings and lines, and how near a
+  click on a path must be, scale with it. The status bar has room of its own, so the Timeline's time axis is no
+  longer drawn under it; the speed box fits its text.
 - Display 3D views: where a camera's path passes a click more than once (crossing itself, or coming back), the
   pass whose time is nearest the current time is picked, so a click stays on the trip being watched; hovering
   shows a ring where a click would go, and says when there were several passes.

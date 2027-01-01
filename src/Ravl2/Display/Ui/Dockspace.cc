@@ -1,4 +1,5 @@
 #include "Ravl2/Display/Ui/Dockspace.hh"
+#include "Ravl2/Display/Ui/Scale.hh"
 
 #include <algorithm>
 #include <cmath>
@@ -101,7 +102,7 @@ namespace Ravl2::DebugDisplay::Ui
       ImGui::DockBuilderSetNodeSize(root, vp->WorkSize);
       ImGuiID left = 0;
       ImGuiID area = 0;
-      const float controlsShare = std::clamp(kControlsWidth / std::max(vp->WorkSize.x, 1.0f), 0.15f, 0.5f);
+      const float controlsShare = std::clamp(kControlsWidth * uiScale() / std::max(vp->WorkSize.x, 1.0f), 0.15f, 0.5f);
       ImGui::DockBuilderSplitNode(root, ImGuiDir_Left, controlsShare, &left, &area);
       if(l.checks) {
         // The Checks below the Controls.
@@ -126,7 +127,8 @@ namespace Ravl2::DebugDisplay::Ui
         areaSize.y *= 1.0f - share;
       }
 
-      // Pictures (then camera views) and the rest.
+      // Pictures (then camera views) and the rest; a pane's toolbar or caption, at the display's scale.
+      const float paneExtra = kPaneExtra * uiScale();
       std::vector<std::string> pictures;
       std::vector<float> aspects;
       std::vector<std::string> others;
@@ -144,7 +146,7 @@ namespace Ravl2::DebugDisplay::Ui
         ImGui::DockBuilderFinish(root);
         return;
       }
-      // Stacked in a column of width w, the panes are w / aspect + kPaneExtra high each: the width that fills the
+      // Stacked in a column of width w, the panes are w / aspect + paneExtra high each: the width that fills the
       // height, and the panes' heights at it.
       float inverse = 0.0f;
       float across = 0.0f;
@@ -153,15 +155,15 @@ namespace Ravl2::DebugDisplay::Ui
         across += a;
       }
       const float n = float(pictures.size());
-      const float fill = std::max(1.0f, areaSize.y - n * kPaneExtra) / inverse;
+      const float fill = std::max(1.0f, areaSize.y - n * paneExtra) / inverse;
       if(others.empty()) {
         // Only pictures: a column or a row, whichever shows them larger (by the area of the first).
         const float columnWidth = std::min(areaSize.x, fill);
-        const float rowHeight = std::min(areaSize.y - kPaneExtra, areaSize.x / across);
+        const float rowHeight = std::min(areaSize.y - paneExtra, areaSize.x / across);
         const bool column = columnWidth / aspects[0] >= rowHeight;
         std::vector<float> weights;
         for(float a : aspects)
-          weights.push_back(column ? columnWidth / a + kPaneExtra : a);
+          weights.push_back(column ? columnWidth / a + paneExtra : a);
         stack(area, pictures, weights, column);
         ImGui::DockBuilderFinish(root);
         return;
@@ -173,7 +175,7 @@ namespace Ravl2::DebugDisplay::Ui
       ImGui::DockBuilderSplitNode(area, ImGuiDir_Left, share, &column, &rest);
       std::vector<float> weights;
       for(float a : aspects)
-        weights.push_back(width / a + kPaneExtra);
+        weights.push_back(width / a + paneExtra);
       stack(column, pictures, weights, true);
       tile(rest, ImVec2(areaSize.x - width, areaSize.y), others);
       ImGui::DockBuilderFinish(root);

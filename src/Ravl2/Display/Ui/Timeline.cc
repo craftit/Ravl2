@@ -15,6 +15,7 @@
 #include <implot.h>
 
 #include "Ravl2/Display/TimelineState.hh"
+#include "Ravl2/Display/Ui/Scale.hh"
 #include "Ravl2/Display/Ui/Dockspace.hh"
 
 namespace Ravl2::DebugDisplay::Ui::Timeline
@@ -149,6 +150,15 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
     }
   }// namespace
 
+  namespace
+  {
+    //! A row's height: values need room for a curve, spans and events a band; the last has the time axis.
+    float rowHeight(bool values, bool last)
+    {
+      return ((values ? 56.0f : 32.0f) + (last ? 24.0f : 0.0f)) * uiScale();
+    }
+  }// namespace
+
   bool takesTimelineKeys()
   {
     const ImGuiIO &io = ImGui::GetIO();
@@ -171,7 +181,7 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
       float wanted = ImGui::GetFrameHeightWithSpacing() + 2.0f * style.WindowPadding.y + 8.0f;
       const auto &rows = timeline.rows();
       for(size_t i = 0; i < rows.size(); ++i)
-        wanted += (rows[i].kind == TimelineRow::Kind::Values ? 56.0f : 32.0f) + (i + 1 == rows.size() ? 24.0f : 0.0f) + style.ItemSpacing.y;
+        wanted += rowHeight(rows[i].kind == TimelineRow::Kind::Values, i + 1 == rows.size()) + style.ItemSpacing.y;
       noteWindow("Timeline", DockedKind::Timeline, 0.0f, wanted);
     }
     // No keyboard navigation in it: the arrows and space step and play (below), not move between its buttons.
@@ -203,7 +213,7 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
         timeline.setTime(hi);
       ImGui::SameLine();
       static constexpr std::array<double, 7> speeds = {0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 10.0};
-      ImGui::SetNextItemWidth(70.0f);
+      ImGui::SetNextItemWidth(ImGui::CalcTextSize("0.25x").x + ImGui::GetFrameHeight() + 2.0f * ImGui::GetStyle().FramePadding.x);
       const std::string speedText = std::to_string(timeline.speed).substr(0, 4) + "x";
       if(ImGui::BeginCombo("##speed", speedText.c_str())) {
         for(double s : speeds) {
@@ -223,7 +233,7 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
 
 
       // The rows, on one time axis, and the readout beside them.
-      constexpr float readoutWidth = 240.0f;
+      const float readoutWidth = 240.0f * uiScale();
       const ImVec2 avail = ImGui::GetContentRegionAvail();
       ImGui::BeginChild("##rows", ImVec2(std::max(100.0f, avail.x - readoutWidth), 0.0f));
       const auto &rows = timeline.rows();
@@ -234,7 +244,7 @@ namespace Ravl2::DebugDisplay::Ui::Timeline
         const bool values = row.kind == TimelineRow::Kind::Values;
         const bool last = i + 1 == rows.size();
         // Values need room for a curve; spans and events, a band.
-        const float height = (values ? 56.0f : 32.0f) + (last ? 24.0f : 0.0f);
+        const float height = rowHeight(values, last);
         ImGui::PushID(int(i));
         if(ImPlot::BeginPlot("##row", ImVec2(-1.0f, height), ImPlotFlags_CanvasOnly)) {
           const ImPlotAxisFlags xFlags = last ? ImPlotAxisFlags_None : ImPlotAxisFlags_NoTickLabels;

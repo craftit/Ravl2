@@ -10,6 +10,7 @@
 
 #include "Ravl2/Display/TimelineState.hh"
 #include "Ravl2/Display/Ui/Checks.hh"
+#include "Ravl2/Display/Ui/Scale.hh"
 #include "Ravl2/Display/Ui/Timeline.hh"
 
 namespace Ravl2::DebugDisplay
@@ -442,5 +443,36 @@ namespace Ravl2::DebugDisplay
     CHECK(std::abs(rect("Checks").Min.x - rect("Controls").Min.x) <= 1.0f);
     CHECK(rect("Checks").Max.y > 700.0f);
     Ui::forgetWindows();
+  }
+
+  TEST_CASE("The display's size and scale suit the screen, or the environment's choice")
+  {
+    // 1080p and smaller, and a Mac's screen in points: 1. A 4K screen (less a panel): 2. 1440p: 1.25.
+    CHECK(Ui::scaleForScreen(1050) == 1.0f);
+    CHECK(Ui::scaleForScreen(982) == 1.0f);
+    CHECK(Ui::scaleForScreen(2100) == 2.0f);
+    CHECK(Ui::scaleForScreen(1400) == 1.25f);
+    CHECK(Ui::scaleForScreen(0) == 1.0f);
+    CHECK(Ui::scaleForScreen(100000) == 4.0f);
+    // 80 % of the usable area, at least 1280 x 720 where it fits.
+    CHECK(Ui::windowSizeForScreen(3840, 2100) == std::pair {3072, 1680});
+    CHECK(Ui::windowSizeForScreen(1366, 740) == std::pair {1280, 720});
+    CHECK(Ui::windowSizeForScreen(1024, 600) == std::pair {1024, 600});
+    CHECK(Ui::windowSizeForScreen(0, 0) == std::pair {1280, 720});
+    // The environment's text.
+    CHECK(Ui::parseScale("1.5") == 1.5f);
+    CHECK_FALSE(Ui::parseScale("5"));
+    CHECK_FALSE(Ui::parseScale("1.5x"));
+    CHECK_FALSE(Ui::parseScale(""));
+    CHECK(Ui::parseWindowSize("2560x1440") == std::pair {2560, 1440});
+    CHECK(Ui::parseWindowSize("1920X1080") == std::pair {1920, 1080});
+    CHECK_FALSE(Ui::parseWindowSize("2560"));
+    CHECK_FALSE(Ui::parseWindowSize("100x100"));
+    CHECK_FALSE(Ui::parseWindowSize("2560x1440x2"));
+    // The scale, kept within 0.5 to 4; 1 by default (the other tests here run at 1).
+    CHECK(Ui::uiScale() == 1.0f);
+    Ui::setUiScale(9.0f);
+    CHECK(Ui::uiScale() == 4.0f);
+    Ui::setUiScale(1.0f);
   }
 }// namespace Ravl2::DebugDisplay

@@ -28,6 +28,7 @@ add_library(Ravl2Display
     Ui/Plots.cc Ui/Plots.hh
     Ui/Timeline.cc Ui/Timeline.hh
     Ui/Checks.cc Ui/Checks.hh
+    Ui/Scale.cc Ui/Scale.hh
 
     # Scene nodes and controllers
     InputController2D.cc InputController2D.hh

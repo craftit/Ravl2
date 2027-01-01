@@ -194,7 +194,8 @@ Unit tests in `test/` directory use Catch2. Write concise tests covering require
   `RAVL2_DISPLAY_SCREENSHOT=file.ppm` to save the window ~2 s after start and inspect the image (window grabs with
   X tools come back black under Vulkan). Vsync is off by default (`RAVL2_DISPLAY_VSYNC=1` turns it on); with it on
   and no monitor showing the window, rendering stops after the first frame. The window comes to the front unless
-  `RAVL2_DISPLAY_NO_FOCUS=1`. Programs using `display://` must call `DebugDisplay::initDisplay()`. Closing the window doesn't end the
+  `RAVL2_DISPLAY_NO_FOCUS=1`. It opens at 80 % of the screen with text scaled to it (2x at 4K); set
+  `RAVL2_DISPLAY_SIZE=WxH` and `RAVL2_DISPLAY_SCALE=1.5` to choose. Programs using `display://` must call `DebugDisplay::initDisplay()`. Closing the window doesn't end the
   program: live loops check `DebugDisplay::windowClosed()`.
 - macOS (Apple clang) checks run in the EnkiVision_Mac session; there, ASan needs
   `ASAN_OPTIONS=detect_container_overflow=0` (the system libc++ isn't instrumented).

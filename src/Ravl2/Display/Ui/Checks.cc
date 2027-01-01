@@ -12,6 +12,7 @@
 
 #include "Ravl2/Display/TimelineState.hh"
 #include "Ravl2/Display/Ui/Dockspace.hh"
+#include "Ravl2/Display/Ui/Scale.hh"
 
 namespace Ravl2::DebugDisplay::Ui::Checks
 {
@@ -33,7 +34,7 @@ namespace Ravl2::DebugDisplay::Ui::Checks
       return;
     const ImGuiViewport *vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 10.0f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(360.0f, vp->WorkSize.y * 0.45f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(360.0f * uiScale(), vp->WorkSize.y * 0.45f), ImGuiCond_FirstUseEver);
     // No keyboard navigation: the arrows and space go to the timeline.
     const bool open = ImGui::Begin("Checks", nullptr, ImGuiWindowFlags_NoNavInputs);
     const double before = timeline.time();

@@ -29,6 +29,7 @@
 #include "Ravl2/Display/CompositeNode.hh"
 #include "Ravl2/Display/Viewport3DNode.hh"
 #include "Ravl2/Display/Ui/Dockspace.hh"
+#include "Ravl2/Display/Ui/Scale.hh"
 #include "Ravl2/Display/SetMesh3D.hh"
 #include <algorithm>
 #include <functional>
@@ -56,12 +57,13 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
           return s.classes[classes[i]].colour;
         return s.colour;
       };
+      const float lineWidth = s.lineWidth * uiScale();
       for(size_t i = 0; i < f.lines.size(); ++i)
         dl->AddLine(toScreen(f.lines[i][0][0], f.lines[i][0][1]), toScreen(f.lines[i][1][0], f.lines[i][1][1]),
-                    colourOf(f.lineColours, f.lineClasses, i), s.lineWidth);
-      const float radius = 0.5f * s.pointSize;
+                    colourOf(f.lineColours, f.lineClasses, i), lineWidth);
+      const float radius = 0.5f * s.pointSize * uiScale();
       for(size_t i = 0; i < f.points.size(); ++i)
-        dl->AddCircle(toScreen(f.points[i][0], f.points[i][1]), radius, colourOf(f.pointColours, f.pointClasses, i), 8, 1.5f);
+        dl->AddCircle(toScreen(f.points[i][0], f.points[i][1]), radius, colourOf(f.pointColours, f.pointClasses, i), 8, 1.5f * uiScale());
     }
   }
 
@@ -520,7 +522,7 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
         // and keeps going outside the view. (A click on a window's background makes the window's move the active
         // item, even with windows moved from their title bars only, so a drag on the image alone was never seen.)
         (void)imageHovered;
-        const float toolbarHeight = ImGui::GetFrameHeightWithSpacing() + 8.0f;
+        const float toolbarHeight = ImGui::GetFrameHeightWithSpacing() + 8.0f * uiScale();
         ImGui::SetCursorScreenPos(ImVec2(childPos.x, childPos.y + toolbarHeight));
         ImGui::SetNextItemAllowOverlap();
         ImGui::InvisibleButton("##3d_input", ImVec2(childSize.x, std::max(1.0f, childSize.y - toolbarHeight)),
@@ -540,7 +542,7 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
         // A camera's path picked: hovering says the time there, a click (not a drag) goes to it.
         if(ImGui::IsItemHovered() || ImGui::IsItemDeactivated()) {
           const ImVec2 mouse = ImGui::GetMousePos();
-          if(const auto pick = vp3d->pickPath(mouse.x - childPos.x, mouse.y - childPos.y)) {
+          if(const auto pick = vp3d->pickPath(mouse.x - childPos.x, mouse.y - childPos.y, 8.0f * uiScale())) {
             const bool clicked = ImGui::IsItemDeactivated() && ImGui::IsMouseReleased(ImGuiMouseButton_Left)
                                  && io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < 16.0f;
             if(clicked) {
@@ -551,8 +553,9 @@ namespace Ravl2::DebugDisplay::Ui::ChannelWindows
               // Where a click would go: a ring on the path, and its time.
               ImDrawList *dl = ImGui::GetWindowDrawList();
               const ImVec2 ring(childPos.x + pick->pixel.x(), childPos.y + pick->pixel.y());
-              dl->AddCircle(ring, 6.0f, IM_COL32(0, 0, 0, 200), 16, 4.0f);
-              dl->AddCircle(ring, 6.0f, IM_COL32(255, 255, 255, 255), 16, 2.0f);
+              const float r = 6.0f * uiScale();
+              dl->AddCircle(ring, r, IM_COL32(0, 0, 0, 200), 16, 4.0f * uiScale());
+              dl->AddCircle(ring, r, IM_COL32(255, 255, 255, 255), 16, 2.0f * uiScale());
               if(pick->passes > 1)
                 ImGui::SetTooltip("%s: %.3f (click to go there; of %zu passes here, the nearest the time)", pick->track.c_str(), pick->time, pick->passes);
               else

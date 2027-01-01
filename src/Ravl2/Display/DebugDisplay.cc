@@ -1,4 +1,5 @@
 
+#include <tuple>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -29,6 +30,7 @@
 #include "Ravl2/Display/Ui/StatusBar.hh"
 #include "Ravl2/Display/Ui/Plots.hh"
 #include "Ravl2/Display/Ui/Checks.hh"
+#include "Ravl2/Display/Ui/Scale.hh"
 #include "Ravl2/Display/Ui/Timeline.hh"
 #include "Ravl2/Display/Timeline.hh"
 #include "Ravl2/Display/InputController2D.hh"
@@ -462,10 +464,31 @@ namespace Ravl2::DebugDisplay
 #ifdef __APPLE__
         windowFlags |= SDL_WINDOW_METAL;
 #endif
+        // The size: RAVL2_DISPLAY_SIZE=WxH, or 80 % of the screen's usable area (at least 1280 x 720 where it fits).
+        // The scale of text and widgets: RAVL2_DISPLAY_SCALE, or from the screen's height (2 on a 4K screen).
+        SDL_Rect usable {0, 0, 0, 0};
+        if(SDL_GetDisplayUsableBounds(0, &usable) != 0)
+          usable = SDL_Rect {0, 0, 0, 0};
+        auto [openW, openH] = Ui::windowSizeForScreen(usable.w, usable.h);
+        if(const char *env = std::getenv("RAVL2_DISPLAY_SIZE"); env != nullptr) {
+          if(const auto size = Ui::parseWindowSize(env))
+            std::tie(openW, openH) = *size;
+          else
+            SPDLOG_WARN("DebugDisplay: RAVL2_DISPLAY_SIZE='{}' isn't a size like 2560x1440 (320 to 16384 each); using {}x{}", env, openW, openH);
+        }
+        float scale = Ui::scaleForScreen(usable.h);
+        if(const char *env = std::getenv("RAVL2_DISPLAY_SCALE"); env != nullptr) {
+          if(const auto s = Ui::parseScale(env))
+            scale = *s;
+          else
+            SPDLOG_WARN("DebugDisplay: RAVL2_DISPLAY_SCALE='{}' isn't a number from 0.5 to 4; using {}", env, scale);
+        }
+        Ui::setUiScale(scale);
+        SPDLOG_INFO("DebugDisplay: window {}x{} on a usable {}x{}, text and widgets at {}x", openW, openH, usable.w, usable.h, scale);
         g_window = SDL_CreateWindow(
           "Ravl2 Debug Display",
           SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-          1280, 720,
+          openW, openH,
           windowFlags);
         if(!g_window) {
           SPDLOG_ERROR("DebugDisplay: SDL_CreateWindow failed: {}", SDL_GetError());
@@ -481,8 +504,8 @@ namespace Ravl2::DebugDisplay
 #if !defined(__APPLE__) || true
         BGFXContext::InitParams ip {};
         ip.backend = BGFXContext::Backend::Auto;// let bgfx choose the best available backend
-        ip.width = winW > 0 ? winW : 1280;
-        ip.height = winH > 0 ? winH : 720;
+        ip.width = winW > 0 ? winW : openW;
+        ip.height = winH > 0 ? winH : openH;
         ip.nativeWindow = g_window;
         if(!g_bgfx.init(ip)) {
           SPDLOG_WARN("DebugDisplay: bgfx init failed; falling back to SDL_Renderer path");
@@ -538,7 +561,9 @@ namespace Ravl2::DebugDisplay
 #if  defined(RAVL2_WITH_BGFX)
         if(!g_imguiInitialized) {
           if(g_bgfx.initialized()) {
-            if(auto res = g_imguiBridge.initEx(18.0f); res.has_value()) {
+            // The font made at the scaled size (sharp, not stretched), and ImGui's padding and spacing scaled.
+            if(auto res = g_imguiBridge.initEx(18.0f * Ui::uiScale()); res.has_value()) {
+              ImGui::GetStyle().ScaleAllSizes(Ui::uiScale());
               // Only move windows from their title bars to avoid accidental drags while panning images.
               ImGuiIO &io = ImGui::GetIO();
               io.ConfigWindowsMoveFromTitleBarOnly = true;

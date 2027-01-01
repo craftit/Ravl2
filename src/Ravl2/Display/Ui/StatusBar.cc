@@ -6,6 +6,7 @@
 #pragma GCC diagnostic ignored "-Wgnu-zero-variadic-macro-arguments"
 #endif
 #include <imgui.h>
+#include <imgui_internal.h>
 #pragma GCC diagnostic pop
 
 namespace Ravl2::DebugDisplay::Ui::StatusBar
@@ -28,13 +29,11 @@ namespace Ravl2::DebugDisplay::Ui::StatusBar
     (void)imageOrigins;
     (void)channels;
     ImGuiViewport *vp = ImGui::GetMainViewport();
-    // Always place at the bottom of the main viewport when not docked.
-    // If the window is docked, ImGui will ignore this position.
-    ImGui::SetNextWindowViewport(vp->ID);
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x, vp->WorkPos.y + vp->WorkSize.y), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
-    ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x, 0.0f), ImGuiCond_Always);
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize;
-    if(ImGui::Begin("Status", nullptr, flags)) {
+    // A bar along the bottom that the window's work area leaves room for (from the next frame on), so the tiled
+    // windows above (the Timeline's time axis) aren't drawn under it. One line of text high, at any scale.
+    const float height = ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().WindowPadding.y;
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings;
+    if(ImGui::BeginViewportSideBar("Status", vp, ImGuiDir_Down, height, flags)) {
       // Filled in by the channel windows, which do the hit test as they draw each image.
       if(g_hoverInfo.empty())
         ImGui::TextDisabled("Hover over an image to inspect its pixels");

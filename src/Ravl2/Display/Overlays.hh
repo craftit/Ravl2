@@ -49,8 +49,8 @@ namespace Ravl2::DebugDisplay
   //! How a layer is drawn.
   struct OverlayStyle {
     uint32_t colour = 0xff00ffffu;         //!< Yellow.
-    float pointSize = 6.0f;                //!< A point's ring, pixels across on screen.
-    float lineWidth = 1.5f;                //!< Pixels on screen.
+    float pointSize = 6.0f;                //!< A point's ring, pixels across on screen (at 1080p: scaled with the display's text).
+    float lineWidth = 1.5f;                //!< Pixels on screen (at 1080p, as pointSize).
     std::vector<OverlayClass> classes = {};//!< The colours of Features2D's classes; a class past the end gets the colour.
   };
 
