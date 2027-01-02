@@ -261,6 +261,50 @@ TEST_CASE("SparseLM's fast numerics agree with its repeatable numerics, and the 
   CHECK(std::memcmp(byDefault.points.data(), fast.points.data(), sizeof(fast.points[0]) * fast.points.size()) == 0);
 }
 
+TEST_CASE("The blocked dense Cholesky agrees with Eigen's, whatever the threads, and refuses what isn't positive definite")
+{
+  // 301 unknowns in blocks of 64 (the last a part block), so every step runs, with panels and trailing strips.
+  const Eigen::Index n = 301;
+  std::mt19937 rng(7);
+  std::normal_distribution<double> normal;
+  Eigen::MatrixXd m(n, n);
+  for(Eigen::Index i = 0; i < m.size(); i++)
+    m.data()[i] = normal(rng);
+  const Eigen::MatrixXd spd = m * m.transpose() + double(n) * Eigen::MatrixXd::Identity(n, n);
+  Eigen::VectorXd b(n);
+  for(Eigen::Index i = 0; i < n; i++)
+    b[i] = normal(rng);
+  const Eigen::LLT<Eigen::MatrixXd> llt(spd);
+  const Eigen::VectorXd expected = llt.solve(b);
+  const Eigen::MatrixXd expectedL = llt.matrixL();
+
+  const auto solve = [&](unsigned threads, std::ptrdiff_t block) {
+    Eigen::MatrixXd a = spd;
+    Eigen::VectorXd x(n);
+    REQUIRE(detail::choleskySolveBlocked(a.data(), n, b.data(), x.data(), threads, block));
+    return std::pair {Eigen::MatrixXd(a.triangularView<Eigen::Lower>()), x};
+  };
+  const auto [l1, x1] = solve(1, 64);
+  CHECK((x1 - expected).norm() < 1e-12 * expected.norm());
+  CHECK((l1 - expectedL).norm() < 1e-12 * expectedL.norm());// the factor in place, as SparseLM reads its diagonal
+  // Threads share the strips: the same bits for any count.
+  const auto [l4, x4] = solve(4, 64);
+  CHECK(std::memcmp(x4.data(), x1.data(), sizeof(double) * size_t(n)) == 0);
+  CHECK(std::memcmp(l4.data(), l1.data(), sizeof(double) * size_t(n * n)) == 0);
+  // One block (the fast path for small systems) agrees too.
+  {
+    Eigen::MatrixXd a = spd;
+    Eigen::VectorXd x(n);
+    REQUIRE(detail::choleskySolveFast(a.data(), n, b.data(), x.data(), 4));
+    CHECK((x - expected).norm() < 1e-12 * expected.norm());
+  }
+  // Not positive definite in a later block: refused.
+  Eigen::MatrixXd bad = spd;
+  bad(200, 200) = -1.0;
+  Eigen::VectorXd x(n);
+  CHECK_FALSE(detail::choleskySolveBlocked(bad.data(), n, b.data(), x.data(), 4, 64));
+}
+
 TEST_CASE("SparseLM handles blocks of mixed sizes linked in a chain")
 {
   // A row of heights, each measured with noise and tied to its neighbours by a smoothness term, with one bias

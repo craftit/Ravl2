@@ -3,7 +3,8 @@
 //!
 //! Repeatable (the default) gives the same bits on every run of the same build, whatever the thread count: what
 //! benchmarks and checks against earlier results want. Fast may use code chosen for the processor it runs on (AVX2
-//! and FMA, say), so its last digits change from one machine to another; results agree with Repeatable's to
+//! and FMA, say, or Apple's Accelerate), and other orders of arithmetic (blocks), so its last digits change from
+//! one machine to another; results agree with Repeatable's to
 //! rounding. Routines that offer both take a NumericsMode, where Default means defaultNumerics().
 //! @code
 //! Ravl2::setDefaultNumerics(Ravl2::NumericsMode::Fast);   // a real-time application, at start-up

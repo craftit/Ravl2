@@ -555,7 +555,7 @@ namespace Ravl2
         Eigen::Map<Eigen::MatrixXd> S(m_dense ? m_reduced.data() : m_denseWork.data(), n, n);
         if(numericsFor(m_numerics) == NumericsMode::Fast && detail::fastCholeskyAvailable()) {
           m_delta.resize(n);
-          if(!detail::choleskySolveFast(S.data(), n, m_rhs.data(), m_delta.data()))
+          if(!detail::choleskySolveFast(S.data(), n, m_rhs.data(), m_delta.data(), threadsFor(m_threads)))
             return false;
         } else {
           const Eigen::LLT<Eigen::Ref<Eigen::MatrixXd>> llt(S);

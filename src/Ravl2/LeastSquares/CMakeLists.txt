@@ -19,6 +19,7 @@ add_library (Ravl2LeastSquares
   ManyViewStart.cc ManyViewStart.hh
   RotationAveraging.cc RotationAveraging.hh
   DenseCholesky.cc DenseCholesky.hh
+  DenseCholeskyKernels.cc DenseCholeskyKernels.inc
 )
 
 # Fast numerics (Numerics.hh) for SparseLM's dense factorisation: Eigen's Cholesky built for AVX2 and FMA in an
@@ -40,6 +41,16 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND CMAKE_CXX_COMPILE
             VISIBILITY_INLINES_HIDDEN YES)
     target_sources(Ravl2LeastSquares PRIVATE $<TARGET_OBJECTS:Ravl2DenseCholeskyFast>)
     target_compile_definitions(Ravl2LeastSquares PRIVATE RAVL2_FAST_CHOLESKY_AVX2=1)
+endif()
+
+# On Apple's systems Fast hands the dense Cholesky's panels and updates to Accelerate (part of macOS: nothing to
+# install), which uses the chips' matrix units.
+if(APPLE)
+    find_library(ACCELERATE_FRAMEWORK Accelerate)
+    if(ACCELERATE_FRAMEWORK)
+        target_link_libraries(Ravl2LeastSquares PRIVATE ${ACCELERATE_FRAMEWORK})
+        target_compile_definitions(Ravl2LeastSquares PRIVATE RAVL2_WITH_ACCELERATE=1)
+    endif()
 endif()
 
 add_library(ravl2::Ravl2LeastSquares ALIAS Ravl2LeastSquares)

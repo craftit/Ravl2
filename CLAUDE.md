@@ -206,7 +206,8 @@ Required:
 - CMake 3.21+
 - C++23 compiler (Clang/GCC/MSVC)
 - OpenCV 4.5+
-- BLAS/LAPACK
+
+Not used: BLAS/LAPACK (dropped in 267dc07; on macOS `SparseLM`'s Fast numerics use Accelerate, part of the system).
 
 Auto-downloaded if not found:
 - cereal, spdlog, xtensor, xtensor-blas, catch2, fmt, nlohmann_json, CLI11, Eigen3

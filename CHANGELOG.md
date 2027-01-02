@@ -26,6 +26,12 @@ may have relied on or worked around: check code that uses them.
   can't be read; re-create them. Single-object files are unaffected.
 
 ### Changed
+- `SparseLM` Fast numerics: a dense reduced system is factorised in blocks, the trailing updates shared among the
+  solver's threads (`setThreads()`), on every processor: AVX2 and FMA code on x86-64 that has them, the baseline
+  elsewhere (ARM's NEON), and Apple's Accelerate on macOS. 11,172 unknowns: 16.4 s Repeatable, 1.4 s Fast on 16
+  threads (dragon); 10.1 s to 1.1 s with Accelerate (an M1 Max). Fast was Repeatable on processors without AVX2 before. Results still agree with
+  Repeatable's to rounding, and don't depend on the thread count (Accelerate aside). `detail::choleskySolveFast`
+  takes a thread count.
 - Display window: opens at 80 % of the screen's usable area (at least 1280 x 720 where it fits) instead of always
   1280 x 720, or at `RAVL2_DISPLAY_SIZE=WxH`; text and widgets are scaled to the screen (the usable height over
   1080, to a quarter: 2 on a 4K screen, 1 on a Mac's Retina screen, whose size is in points), or by

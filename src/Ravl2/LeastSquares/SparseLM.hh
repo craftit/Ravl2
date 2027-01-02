@@ -408,10 +408,13 @@ namespace Ravl2
     }
 
     //! @brief Repeatable or fast arithmetic (Numerics.hh); Default (the default) follows defaultNumerics().
-    //! @details Fast factorises a dense reduced system with code built for AVX2 and FMA, where the processor has
-    //! them (x86-64): about 2.4 times as fast as Repeatable from about 1,500 unknowns (3,588 unknowns: 0.99 s to
-    //! 0.41 s on one core). Its results agree with Repeatable's to rounding but not to the bit, and differ between
-    //! machines with and without AVX2. Elsewhere, and for a sparse factorisation, Fast is Repeatable.
+    //! @details Fast factorises a dense reduced system in blocks, its updates shared among threads() threads, with
+    //! code built for AVX2 and FMA where the processor has them (x86-64), the baseline elsewhere, and Accelerate on
+    //! Apple's systems (its own threads: VECLIB_MAXIMUM_THREADS). On x86-64 with AVX2 it is 2.6 times as fast
+    //! as Repeatable on one thread and 12 times on 16 (11,172 unknowns: 16.4 s, 6.2 s, 1.4 s); on an M1 Max with
+    //! Accelerate, 9 times. Its results agree with Repeatable's to rounding but not to the bit, and differ
+    //! between machines; not with the thread count, Accelerate aside. For a sparse factorisation, Fast is
+    //! Repeatable. See the ReadMe's "Repeatable and fast numerics".
     void setNumerics(NumericsMode mode)
     {
       m_numerics = mode;

@@ -398,9 +398,30 @@ for everything above the always-dense size. Two things to know before turning it
 `SparseLM` is Repeatable by default: the same bits on every run of a build, whatever its thread count, which is
 what benchmarks and checks against earlier results want. `setNumerics(NumericsMode::Fast)`, or
 `setDefaultNumerics(NumericsMode::Fast)` (`Numerics.hh`) for every solver whose mode is left at Default, trades
-that for speed, for real-time use and quicker test runs: on x86-64 processors with AVX2 and FMA a dense reduced
-system is factorised by Eigen's Cholesky built for them (`DenseCholeskyFast.cc`, chosen at run time; one binary
-still runs on any x86-64). Elsewhere, and for sparse factorisations, Fast is Repeatable.
+that for speed, for real-time use and quicker test runs. A dense reduced system is factorised in blocks of 512
+columns (`DenseCholesky.cc`): each block factorised, the panel under it solved, and the trailing matrix updated in
+strips shared among the solver's threads (`setThreads()`; each strip is worked the same way whichever thread
+takes it, so the bits don't depend on the count). The steps are Eigen's, built for AVX2 and FMA on x86-64
+processors that have them (`DenseCholeskyFast.cc`, chosen at run time; one binary still runs on any x86-64), and
+for the baseline elsewhere (`DenseCholeskyKernels.cc`; ARM's NEON). On Apple's systems the panels and updates go
+to Accelerate, part of macOS, which uses the chips' matrix units and threads of its own (`VECLIB_MAXIMUM_THREADS`,
+not `setThreads()`). Systems under 1,024 unknowns, and any solved on one thread, are factorised in one block (on
+one thread that is 10 to 25 % faster than blocks). Sparse factorisations are the same in both modes.
+
+Factorising and solving alone (dragon, 32 CPUs, 2027-01-02, load 4 to 13; fastest of 2 or 3):
+
+| Unknowns | Repeatable | Fast, 1 thread | Fast, 8 threads | Fast, 16 threads |
+|---|---|---|---|---|
+| 1,500 | 0.041 s | 0.016 s | 0.015 s | 0.015 s |
+| 3,588 | 0.56 s | 0.22 s | 0.10 s | 0.10 s |
+| 6,000 | 2.6 s | 1.0 s | 0.32 s | 0.30 s |
+| 11,172 | 16.4 s | 6.2 s | 1.6 s | 1.4 s |
+
+Past 8 threads little is gained: the diagonal blocks and panels are factorised on one thread.
+
+EnkiVision measured Accelerate in blocks on an M1 Max (2027-01-02, with its own copy of the steps): 11,172
+unknowns factorised in 1.1 s against Eigen's 10.1 s, and a whole office-map solve in 112 s against 755 s, camera
+places within 1e-10 m of Repeatable's. The table below is the earlier, unblocked, single-threaded Fast.
 
 Factorising alone, one core (dragon, 2026-12-27, loaded; fastest of 5):
 
@@ -424,8 +445,10 @@ not factorising, is the time.
 
 Fast's results agree with Repeatable's to rounding: on a 40-pose bundle adjustment with wrong matches, the same
 iterations, points within 1e-14 and the cost within 1e-11 (the test "SparseLM's fast numerics agree with its
-repeatable numerics"). LAPACK would be faster still, but OpenBLAS starts threads of its own unless told not to,
-for the whole process, and it would be a new dependency; not done. The linker keeps one copy of each template, so
+repeatable numerics"), and the blocked factorisation agrees with Eigen's to 1e-12, with the same bits for any
+thread count ("The blocked dense Cholesky agrees with Eigen's"). LAPACK through OpenBLAS would be faster still on
+Linux, but OpenBLAS starts threads of its own unless told not to, for the whole process, and it would bring back
+a dependency Ravl2 dropped; not done. The linker keeps one copy of each template, so
 the AVX2 file renames Eigen and the test `ravl2.fast_cholesky_symbols` checks that it shares no code with the rest.
 `benchmarkCeres --fast` times whole solves in Fast.
 
