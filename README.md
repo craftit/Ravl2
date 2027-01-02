@@ -28,20 +28,26 @@ Pre-requisites:
 
  - CMake 3.21 or higher
  - A C++23 compatible compiler
- - OpenCV 4.5 or higher
- - BLAS and LAPACK libraries
 
-The code uses many other libraries, but if not present natively they will be downloaded and built as part of the build process.
-See 'Dependencies.cmake' for a full list of dependencies. Some of the libraries used include:
+BLAS and LAPACK are not used. The libraries below are used where they are installed, and otherwise downloaded and
+built as part of the build. See 'Dependencies.cmake' for the full list:
 
+ - Eigen - For vectors, matrices and linear algebra
  - cereal - For serialization
  - spdlog - For logging
- - xtensor - For multi-dimensional arrays
- - xtensor-blas - For linear algebra
- - catch2 - For unit tests
  - fmt - For formatting
  - nlohmann_json - For json parsing
  - CLI11 - For command line parsing
+ - catch2 - For unit tests
+
+Optional, each built only when it is found:
+
+ - OpenCV 4.5 or higher - The Ravl2OpenCV bridge, and the examples and tests that use it
+ - FFmpeg - Video files and streams (Video)
+ - libjpeg and libpng - JPEG and PNG files (ImageIO)
+ - SDL2 (bgfx is downloaded, ImGui comes with Ravl2) - The debug display; off with `-DRAVL2_ENABLE_DISPLAY_STACK=OFF`
+ - Qt5 or Qt6, dlib - Interoperability; `-DRAVL2_MIN_DEPS=ON` leaves them, and the display, out
+ - librealsense2 - RealSense depth cameras
 
 Project options can be found in 'ProjectOptions.cmake'.
 

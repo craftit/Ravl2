@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-RAVL2 (Recognition And Vision Library 2) is a computer vision library written in C++23. It's a modernized port of the original RAVL library with efficient interoperability with OpenCV and other vision libraries. The project is work in progress with incomplete implementations that may change significantly.
+RAVL2 (Recognition And Vision Library 2) is a computer vision library written in C++23. It's a modernized port of the original RAVL library with efficient interoperability with OpenCV (optional) and other vision libraries. The project is work in progress with incomplete implementations that may change significantly.
 
 ## Build Commands
 
@@ -78,7 +78,8 @@ The library is organized into modules under `src/Ravl2/`:
   (calibration), similarities (joining reconstructions, fixing scale), two-view starts (`TwoViewStart.hh`), a camera's pose from known points (P3P with RANSAC; `PoseFromPoints.hh`), a start from many views of a small object (`ManyViewStart.hh`), rotation averaging (`RotationAveraging.hh`); see `src/Ravl2/LeastSquares/ReadMe.md`
 - **Estimation**: Kalman filters on manifold states (`KalmanFilter.hh`), motion models, an IMU error-state filter
   for legged robots (`ImuModel.hh`); see `src/Ravl2/Estimation/ReadMe.md`
-- **OpenCV**: Interoperability with OpenCV (primary external dependency)
+- **OpenCV**: Interoperability with OpenCV (optional: built only when OpenCV is found, as are the examples and tests
+  that use it)
 - **OpenGL**: OpenGL rendering utilities
 - **Optimise**: Optimization algorithms (Bayesian, particle swarm, random search, CMA-ES with restarts for noisy
   costs in many dimensions: `CmaesOptimise.hh`)
@@ -205,17 +206,20 @@ Unit tests in `test/` directory use Catch2. Write concise tests covering require
 Required:
 - CMake 3.21+
 - C++23 compiler (Clang/GCC/MSVC)
-- OpenCV 4.5+
 
-Not used: BLAS/LAPACK (dropped in 267dc07; on macOS `SparseLM`'s Fast numerics use Accelerate, part of the system).
+Not used: BLAS/LAPACK and xtensor (dropped in 267dc07 and earlier; on macOS `SparseLM`'s Fast numerics use
+Accelerate, part of the system).
 
 Auto-downloaded if not found:
-- cereal, spdlog, xtensor, xtensor-blas, catch2, fmt, nlohmann_json, CLI11, Eigen3
+- Eigen3, cereal, spdlog, fmt, nlohmann_json, CLI11, Catch2; gpmf-parser (GoPro; `WITH_GPMF`, not with `RAVL2_MIN_DEPS`)
 
-Optional (controlled by `RAVL2_MIN_DEPS` option):
-- Qt5/Qt6 (for Qt interoperability)
-- DLib (for DLib interoperability)
-- SDL2, bgfx, ImGui (for Display stack - controlled by `RAVL2_ENABLE_DISPLAY_STACK`)
+Optional, each part built only when its library is found:
+- OpenCV 4.5+ (the Ravl2OpenCV bridge, and the examples and tests that use it; doDisplay uses it for more file formats)
+- FFmpeg (Video files and streams; `WITH_FFMPEG`)
+- libjpeg, libpng (ImageIO's JPEG and PNG)
+- Qt5/Qt6, DLib (interoperability; left out with `RAVL2_MIN_DEPS`)
+- SDL2, bgfx, ImGui (the Display stack; bgfx is downloaded, ImGui is in `Display/ThirdParty`;
+  `RAVL2_ENABLE_DISPLAY_STACK`, and left out with `RAVL2_MIN_DEPS`)
 - librealsense2 (for RealSense; also found in ROS installs under `/opt/ros/*`, or set `realsense2_DIR`)
 
 ## Project Options
