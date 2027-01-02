@@ -15,14 +15,19 @@ else()
   set(BGFX_INCLUDE_DIRS "${_BGFX_HINT_DIR}/include" "${_BGFX_HINT_DIR}/3dparty" )
 endif()
 
-# Shader include dir contains bgfx_shader.sh under <bgfx_root>/src
-set(BGFX_SHADER_INCLUDE_DIR "")
-foreach(_root "${_BGFX_CMAKE_HINT_DIR}" "${_BGFX_HINT_DIR}")
-  if(EXISTS "${_root}/src/bgfx_shader.sh")
-    set(BGFX_SHADER_INCLUDE_DIR "${_root}/src")
-    break()
-  endif()
-endforeach()
+# Shader include dir contains bgfx_shader.sh under <bgfx_root>/src. BGFX_DIR (set by bgfx.cmake) comes first: it
+# is where the sources really are, also when FETCHCONTENT_SOURCE_DIR_BGFX.CMAKE puts them outside the build.
+# A value given or found before is kept while it still holds bgfx_shader.sh; an empty or stale one is looked for again.
+if(NOT BGFX_SHADER_INCLUDE_DIR OR NOT EXISTS "${BGFX_SHADER_INCLUDE_DIR}/bgfx_shader.sh")
+  set(_bgfx_shader_dir "")
+  foreach(_root "${BGFX_DIR}" "${_BGFX_CMAKE_HINT_DIR}" "${_BGFX_HINT_DIR}")
+    if(_root AND EXISTS "${_root}/src/bgfx_shader.sh")
+      set(_bgfx_shader_dir "${_root}/src")
+      break()
+    endif()
+  endforeach()
+  set(BGFX_SHADER_INCLUDE_DIR "${_bgfx_shader_dir}" CACHE PATH "bgfx shader include directory (contains bgfx_shader.sh)" FORCE)
+endif()
 
 # If a target named bgfx already exists (provided by a package), mark as found
 if(TARGET bgfx)
@@ -38,6 +43,5 @@ endif()
 
 # Export cache variables for consumers
 set(BGFX_INCLUDE_DIRS "${BGFX_INCLUDE_DIRS}" CACHE PATH "bgfx public include directory")
-set(BGFX_SHADER_INCLUDE_DIR "${BGFX_SHADER_INCLUDE_DIR}" CACHE PATH "bgfx shader include directory (contains bgfx_shader.sh)")
 
 mark_as_advanced(BGFX_INCLUDE_DIRS BGFX_SHADER_INCLUDE_DIR _BGFX_HINT_DIR _BGFX_CMAKE_HINT_DIR)
